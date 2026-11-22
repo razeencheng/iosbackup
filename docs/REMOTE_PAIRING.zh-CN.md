@@ -1,0 +1,89 @@
+# 远程 USB 配对助手
+
+NAS 所在主机没有可用的 USB 口，或设备不便插到 NAS 旁边时，可以借助「远程 USB 配对助手」：
+把 iPhone/iPad 插到**同一网络内任意一台 Windows、macOS 或 Linux 电脑**上，由桌面上的
+助手程序把本机 USB muxer 通过加密隧道暴露给 NAS。配对在 NAS 视角执行，配对记录落
+NAS 的 `/var/lib/lockdown`，之后即使拔掉电脑，NAS 仍可通过 Wi-Fi（自动备份）继续使用该设备。
+
+## 工作原理
+
+```
+┌─────────────┐  wss 隧道   ┌──────────────────────────┐
+│ 助手桌面机   │◄──────────►│ NAS 容器                  │
+│ (Windows/   │ MUX_DATA   │  remote-mux-bridge        │
+│  macOS/     │            │  伪 usbmuxd socket        │
+│  Linux)     │            │  /var/run/usbmuxd-remote  │
+│ 本机 muxer  │            │  idevicepair（配对在 NAS） │
+└─────────────┘            └──────────────────────────┘
+      │ USB                            │ /var/lib/lockdown
+      ▼                                ▼
+   iPhone/iPad                     配对记录持久化
+```
+
+- 助手把本机 muxer（Windows 的 AMDS `tcp://127.0.0.1:27015`；macOS/Linux 的系统
+  `usbmuxd` socket `/var/run/usbmuxd`）经 wss 反向隧道暴露给 NAS。
+- NAS 容器内的 remote-mux-bridge 在伪 usbmuxd socket 上转发 usbmux 协议字节流；
+  容器内的 `idevice_id`/`idevicepair`/`ideviceinfo` 经 `USBMUXD_SOCKET_ADDRESS`
+  使用该 socket，就像设备插在 NAS 上一样。
+- 隧道凭一次性凭证建立：页面创建会话得到 6 位短码（10 分钟有效、单次消费），助手
+  用短码换取会话 token 后建立 wss 连接。token 绑定会话，仅可用于隧道。
+- 配对完成后，容器自动调用 `idevice_wifi_sync` 打开设备侧的
+  `EnableWifiConnections`，让 NAS 后续经 Wi-Fi 与设备通信。
+
+## 启用方式
+
+在 NAS 的 compose 环境变量中加：
+
+```yaml
+environment:
+  IOSBK_ASSISTANT_ENABLED: "true"
+```
+
+重启容器后，页面顶栏菜单会出现「添加设备」。
+
+## 配对步骤
+
+1. **NAS 页面**：打开「添加设备」，选择助手所在电脑的平台（Windows/macOS/Linux）。
+   页面生成一条单行命令并显示 6 位配对码。
+2. **桌面电脑**：插上 iPhone/iPad（解锁、信任弹窗先不点），按页面给出的命令执行。
+   - Windows（PowerShell）：
+     ```powershell
+     iex (iwr 'https://<NAS>/static/assistant-install.ps1' -UseBasicParsing).Content
+     # 或直接下载 Release 中的 iosbk-assistant-windows-amd64.zip 后：
+     .\iosbk-assistant.exe install --server https://<NAS>:9000 --code <NNNNNN>
+     ```
+   - macOS/Linux：
+     ```bash
+     curl -fsSL https://<NAS>/static/assistant-install.sh | sh -s -- --server https://<NAS>:9000 --code <NNNNNN>
+     # 或直接下载 Release 产物后：
+     ./iosbk-assistant install --server https://<NAS>:9000 --code <NNNNNN>
+     ```
+3. 设备弹出「信任此电脑 / 允许配件连接」时点击信任并输入锁屏密码。
+4. NAS 页面显示「配对完成」后即可拔掉电脑，之后按常规 Wi-Fi 备份流程使用。
+
+## 前置条件与限制
+
+- 桌面电脑与 NAS 必须网络互通（能访问 NAS 的 9000 端口）。
+- Windows 需要已安装 Apple Devices（Microsoft Store）或 iTunes（AMDS 服务监听
+  27015 端口）；助手检测不到时会给出 `winget install Apple.AppleDevices` 提示。
+  **不要求安装完整 iTunes。**
+- macOS/Linux 需要系统 usbmuxd（macOS 内置；Linux `sudo apt install usbmuxd`）。
+- 自签名/HTTP 部署：助手加 `--insecure` 跳过 TLS 校验（仅限可信网络）。
+- 每次一条隧道；最多同时 4 个待配对会话；短码 10 分钟过期、单次消费。
+- 首版仅覆盖「配对」；配对完成后请按 Wi-Fi 备份指南启用无线备份。
+
+## 安全边界
+
+- 短码只展示在已登录的页面上，且仅存哈希；助手与 NAS 之间不传输配对记录。
+- 隧道帧协议为 `[magic 0xA7][type][len:4B BE][payload]`（type 0x01-0x06），
+  仅承载 usbmux 协议字节流与流控制（CLAIM/MUX_DATA/MUX_OPEN/MUX_CLOSE/PING/PONG）。
+- 会话 token 以 HMAC 签名、随会话过期；隧道关闭即失效。
+- 配对流程本身复用 NAS 既有的 idevicepair 路径，不触碰 SystemConfiguration.plist。
+
+## 构建与 CI
+
+- 助手为 Go 静态编译（`cmd/iosbk-assistant` + `internal/assistant`，仅标准库）。
+- `.github/workflows/assistant.yml` 交叉编译 windows/amd64、darwin/amd64+arm64、
+  linux/amd64+arm64，产物保留在 Actions artifacts（首版不发布 Release）。
+- `tools/idevice_wifi_sync.c` 随镜像构建（Dockerfile builder 阶段编译，
+  deps-analyzer 阶段收集运行时依赖），首版不单独发布。

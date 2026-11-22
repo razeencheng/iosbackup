@@ -120,6 +120,44 @@ func (app *application) pairDeviceInTask(device *device) {
 	if app.attemptPairingInTask(device, setState, true) == pairingStateWaitingForTrust {
 		go app.retryPairAfterTrust(device.UDID)
 	}
+	// 远程配对链路：配对成功后立即回填会话状态并启用 Wi-Fi 同步（可失败，不阻塞）。
+	if device.RemoteConnection {
+		app.completeAssistantPairing(device)
+	}
+}
+
+// completeAssistantPairing 远程配对成功后：更新助手会话状态、
+// 尝试 idevice_wifi_sync on（经 bridge socket 的 USB 连接执行），并刷新设备列表。
+// WiFi 同步开启失败仅记录日志——用户仍可手动重试，不影响配对结果。
+func (app *application) completeAssistantPairing(device *device) {
+	app.mu.Lock()
+	m := app.assistantManagerUnsafe()
+	var session *assistantSession
+	for _, item := range m.sessions {
+		if item.CodeUsed && item.State == assistantStateConnected {
+			if session == nil || item.CreatedAt.After(session.CreatedAt) {
+				session = item
+			}
+		}
+	}
+	if session != nil {
+		session.State = assistantStatePaired
+		session.UDID = device.UDID
+	}
+	app.mu.Unlock()
+	if session == nil {
+		return
+	}
+	app.addInfoLog(device.UDID, "event=assistant.pairing_completed")
+	// idevice_wifi_sync on：经 runIdeviceCmd（device.RemoteConnection 注入 bridge socket）。
+	if _, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, device.UDID, "on"); err != nil {
+		app.addWarnLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enable_failed error=%v", err))
+	} else {
+		app.addInfoLog(device.UDID, "event=assistant.wifi_sync_enabled")
+	}
+	// 立即刷新设备列表，让新设备出现在页面（经 remote 后端枚举）。
+	app.remoteBridgeConnected()
+	app.broadcastStatus()
 }
 
 // 一次校验/配对流程，供手动操作和信任重试共用。网络连接始终只校验。

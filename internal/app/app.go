@@ -14,6 +14,8 @@ const (
 	cmdIdevicePair    = "/usr/local/bin/idevicepair"
 	cmdIdeviceInfo    = "/usr/local/bin/ideviceinfo"
 	cmdIdevicebackup2 = "/usr/local/bin/idevicebackup2"
+	// cmdIdeviceWiFiSync 切换设备侧 EnableWifiConnections（远程配对后启用 Wi-Fi 同步）。
+	cmdIdeviceWiFiSync = "/usr/local/bin/idevice_wifi_sync"
 	cmdUSBMuxd        = "/usr/local/bin/usbmuxd"
 
 	dirLockdown = "/var/lib/lockdown"

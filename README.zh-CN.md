@@ -55,6 +55,8 @@ Compose 默认使用官方镜像 `ghcr.io/razeencheng/iosbackup:latest`，访问
 
 用 USB 把 iPhone 或 iPad 连接到 Linux 主机，按提示解锁并点击“信任”。跟随首次使用向导，确认设备显示 **USB**，点击“立即备份”。首次 USB 备份成功后，按 [Wi-Fi 备份指南](docs/manual/wifi.zh-CN.md)启用无线备份，再设置[自动备份计划](docs/manual/scheduling.zh-CN.md)。
 
+NAS 没有 USB 口？使用[远程 USB 配对助手](docs/REMOTE_PAIRING.zh-CN.md)：把设备插到同一网络内任意一台 Windows、macOS 或 Linux 电脑上，在页面“添加设备”对话框中完成与 NAS 的配对。
+
 完整的登录、配对和备份过程见[图文快速开始](docs/QUICKSTART.zh-CN.md)，高级设置见[安装指南](docs/manual/installation.zh-CN.md)。
 
 请保留三个持久化目录：`data/backups`（设备备份）、`data/configs`（设置、密码、默认 `secret_key` 和加密秘密）、`data/lockdown`（配对记录，容器内对应 `/var/lib/lockdown`）。升级前备份这些内容、Compose 配置及实际使用的外部凭据。保护管理员密码，保持已保存秘密所用的主密钥不变。
@@ -94,6 +96,7 @@ Compose 默认使用官方镜像 `ghcr.io/razeencheng/iosbackup:latest`，访问
 - [操作手册](docs/OPERATIONS.zh-CN.md)
 - [Linux 安装](docs/manual/installation.zh-CN.md) · [群晖 DSM](docs/manual/synology.zh-CN.md)
 - [配置参考](docs/manual/configuration.zh-CN.md) · [开发指南](docs/DEVELOPMENT.zh-CN.md)
+- [远程 USB 配对助手](docs/REMOTE_PAIRING.zh-CN.md)
 - [功能状态](docs/FEATURE_STATUS.zh-CN.md)
 - [通知配置指南](docs/manual/notifications.zh-CN.md)
 - [Webhook 推送指南](docs/WEBHOOK_GUIDE.md)
