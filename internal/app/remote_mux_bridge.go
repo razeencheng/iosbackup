@@ -76,7 +76,7 @@ func newRemoteMuxBridge(socketPath string) *remoteMuxBridge {
 	}
 }
 
-func (b *remoteMuxBridge) Events() <-chan bridgeEvent { return b.eventsCh }
+func (b *remoteMuxBridge) Events() <-chan bridgeEvent  { return b.eventsCh }
 func (b *remoteMuxBridge) DataOut() <-chan bridgeChunk { return b.dataOut }
 
 // Start 监听伪 socket 并接受客户端连接。

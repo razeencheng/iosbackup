@@ -98,7 +98,7 @@ func (app *application) exchangeAssistantCode(code string, now time.Time) (strin
 }
 
 // assistantTokenPayload token 结构：base64url(payload).base64url(mac)，无 header 段
-//（自研紧凑格式，非标准 JWT；工单表述“换 JWT”指同类一次性令牌，实现取最小依赖）。
+// （自研紧凑格式，非标准 JWT；工单表述“换 JWT”指同类一次性令牌，实现取最小依赖）。
 func (app *application) signAssistantToken(sessionID string, now time.Time) (string, error) {
 	claims := map[string]any{"sid": sessionID, "exp": now.Add(assistantSessionTTL).Unix()}
 	raw, err := json.Marshal(claims)
@@ -254,7 +254,7 @@ func assistantSessionView(session *assistantSession) map[string]any {
 }
 
 // assistantStatusSnapshot SSE 快照中的 assistant_session 字段：仅活跃会话可见
-//（state/code/udid/error，与前端 IOSBKAssistant.onStatus 契约一致）。
+// （state/code/udid/error，与前端 IOSBKAssistant.onStatus 契约一致）。
 func (app *application) assistantStatusSnapshotUnsafe() map[string]any {
 	if !app.remoteBridgeEnabled() {
 		return nil

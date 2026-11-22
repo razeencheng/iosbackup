@@ -159,16 +159,16 @@ func TestRemoteDevicesMergeIntoUSBList(t *testing.T) {
 		devices: map[string]*device{
 			"local1deadbeefdeaddeaddeaddeaddeaddeaddeaddead": {UDID: "local1deadbeefdeaddeaddeaddeaddeaddeaddeaddead", Connection: connectTypeUSB, IsOnline: true},
 		},
-		err:       nil,
-		sequence:  1,
+		err:        nil,
+		sequence:   1,
 		generation: 0,
 	})
 	app.publishConnectionScan(connectionRemote, connectionScan{
 		devices: map[string]*device{
 			"remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde": {UDID: "remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde", Connection: connectTypeUSB, IsOnline: true, RemoteConnection: true},
 		},
-		err:       nil,
-		sequence:  1,
+		err:        nil,
+		sequence:   1,
 		generation: 0,
 	})
 	app.mu.RLock()
