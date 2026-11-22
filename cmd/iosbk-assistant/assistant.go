@@ -1,5 +1,7 @@
-// Package assistant 实现远程 USB 配对助手：短码兑换、wss 隧道与 muxer 转发。
-package assistant
+// assistant 实现远程 USB 配对助手：短码兑换、wss 隧道与 muxer 转发。
+// 与 main.go 同包（package main），不依赖任何 internal 包——仓库架构约束
+// 要求 cmd/* 只能依赖 internal/app，助手实现因此自包含在命令包内。
+package main
 
 import (
 	"crypto/tls"
@@ -47,7 +49,7 @@ type exchangeResponse struct {
 }
 
 // RunInstall 完整 install 流程：兑换 token → 连接隧道 → 转发直到关闭。
-func RunInstall(opts InstallOptions) error {
+func runInstall(opts InstallOptions) error {
 	base := strings.TrimRight(opts.Server, "/")
 	if !strings.Contains(base, "://") {
 		base = "https://" + base

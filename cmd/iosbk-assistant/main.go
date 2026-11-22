@@ -20,8 +20,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-
-	"iosbackup/internal/assistant"
 )
 
 const version = "dev"
@@ -44,7 +42,7 @@ func main() {
 			usage()
 			os.Exit(2)
 		}
-		if err := assistant.RunInstall(assistant.InstallOptions{
+		if err := runInstall(InstallOptions{
 			Server:   *server,
 			Code:     *code,
 			Muxer:    *muxer,

@@ -8,12 +8,10 @@ on:
     branches: [main]
     paths:
       - 'cmd/iosbk-assistant/**'
-      - 'internal/assistant/**'
       - '.github/workflows/assistant.yml'
   pull_request:
     paths:
       - 'cmd/iosbk-assistant/**'
-      - 'internal/assistant/**'
       - '.github/workflows/assistant.yml'
   workflow_dispatch:
 
@@ -59,7 +57,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Vet assistant module
-        run: go vet ./internal/assistant/ ./cmd/iosbk-assistant/
+        run: go vet ./cmd/iosbk-assistant/
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
