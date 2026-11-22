@@ -134,6 +134,15 @@ RUN cd /build/iosbk-tools && \
         -o /usr/local/bin/ideviceassertion \
         $(pkg-config --cflags --libs libimobiledevice-1.0 libplist-2.0)
 
+# idevice_wifi_sync：切换设备侧 EnableWifiConnections（远程配对后启用 Wi-Fi 同步）。
+# 仅依赖 libimobiledevice lockdown 公共 API；随远程配对助手流程在容器内调用。
+COPY tools/idevice_wifi_sync.c /build/iosbk-tools/idevice_wifi_sync.c
+RUN cd /build/iosbk-tools && \
+    cc -std=c11 -Wall -Wextra -Werror \
+        idevice_wifi_sync.c \
+        -o /usr/local/bin/idevice_wifi_sync \
+        $(pkg-config --cflags --libs libimobiledevice-1.0 libplist-2.0)
+
 # libgeneral + usbmuxd2(USB 守护进程, --without-wifi)
 # 版本化补丁: 规避继承可变参数构造函数(usbmuxd2 上游未修)。
 ARG LIBGENERAL_REF
@@ -286,6 +295,7 @@ RUN cp /usr/local/bin/ideviceinfo /collected/bin/ || true
 RUN cp /usr/local/bin/idevicepair /collected/bin/ || true
 RUN cp /usr/local/bin/idevicebackup2 /collected/bin/ || true
 RUN cp /usr/local/bin/ideviceassertion /collected/bin/ || true
+RUN cp /usr/local/bin/idevice_wifi_sync /collected/bin/ || true
 RUN cp /usr/local/bin/iproxy /collected/bin/ || true
 RUN cp /usr/local/sbin/usbmuxd /collected/bin/ || true
 RUN cp /usr/bin/sqlite3 /collected/bin/
