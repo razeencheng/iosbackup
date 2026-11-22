@@ -122,6 +122,10 @@ func (app *application) setupRoutes() http.Handler {
 	mux.HandleFunc("/api/notifications/test", app.handleNotificationTest)
 	mux.HandleFunc("/api/notifications/status", app.handleNotificationStatus)
 
+	// 远程配对助手（登录态内）：创建会话 / 查询会话状态
+	mux.HandleFunc("/api/assistant/session", app.handleAssistantSessionCreate)
+	mux.HandleFunc("/api/assistant/session/", app.handleAssistantSessionStatus)
+
 	protected := bodyLimitMiddleware(mux)
 	protected = app.csrfManager.Middleware(protected)
 	protected = app.authManager.Middleware(protected)
@@ -130,6 +134,10 @@ func (app *application) setupRoutes() http.Handler {
 	root.HandleFunc("/static/ui-messages.js", handleUIMessages)
 	root.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	root.Handle("/login", bodyLimitMiddleware(http.HandlerFunc(app.handleLogin)))
+	// 助手端点（登录中间件之外，短码/token 自认证）：
+	// exchange 消费一次性短码换 token；wss 隧道凭 token 接入。
+	root.Handle("/api/assistant/exchange", bodyLimitMiddleware(http.HandlerFunc(app.handleAssistantExchange)))
+	root.Handle("/assistant/ws", http.HandlerFunc(app.handleAssistantWS))
 	root.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)

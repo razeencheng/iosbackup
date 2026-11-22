@@ -170,8 +170,9 @@ func TestConnectionEmptyListIsHealthy(t *testing.T) {
 	if got := app.dueConnectionRecovery(time.Now()); len(got) != 0 {
 		t.Fatalf("成功空列表不应重启: %v", got)
 	}
-	for _, s := range app.connectionServices {
-		if s.health != "healthy" || s.failures != 0 {
+	// 仅断言对外可见的服务（remote 后端默认关闭，不参与健康判定）。
+	for _, s := range app.connectionServicesUnsafe() {
+		if s.Health != "healthy" || s.Attempts != 0 {
 			t.Fatalf("空列表健康状态错误: %+v", s)
 		}
 	}

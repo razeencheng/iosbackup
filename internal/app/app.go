@@ -42,6 +42,9 @@ type device struct {
 	IsCharging      bool      `json:"is_charging"`
 	// 仅标记显示用的 UDID 兜底，不序列化；不能根据名称文本猜测来源。
 	nameIsFallback bool
+	// RemoteConnection 标记该设备经远程助手隧道可见（backend=2）。
+	// 不序列化；设备命令据此注入 remote-mux-bridge socket。
+	RemoteConnection bool
 }
 
 // BackupConfig 备份配置结构
@@ -155,8 +158,8 @@ type application struct {
 	connectionRefreshPending  bool
 	connectionRefreshRevision uint64
 	connectionPublishMu       sync.Mutex
-	connectionServices        [2]connectionService
-	connectionFlights         [2]*connectionFlight
+	connectionServices        [3]connectionService
+	connectionFlights         [3]*connectionFlight
 	connectionRevision        uint64
 	connectionRecoveryActive  bool
 	connectionTasks           int
@@ -213,6 +216,8 @@ type application struct {
 	deviceRemovalPending       map[string]bool
 	// manifestRows 可注入，生产默认使用 sqlite3 流式读取 Manifest.db。
 	manifestRows backupManifestRowStreamer
+	// assistant 远程配对助手会话状态（app.mu 保护）；nil 表示禁用。
+	assistant *assistantManager
 }
 
 // NewApp 创建新的应用实例

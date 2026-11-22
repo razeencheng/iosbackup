@@ -59,6 +59,7 @@ type Runtime struct {
 	WiFiPowerAssertion           bool
 	MinFreeBytes                 uint64
 	WebhookAllowCIDRs            []netip.Prefix
+	AssistantEnabled             bool
 }
 
 // Default 返回一份独立的默认运行配置。
@@ -245,6 +246,12 @@ func Load(getenv func(string) string) (Runtime, error) {
 		cfg.MinFreeBytes, err = strconv.ParseUint(value, 10, 64)
 		if err != nil {
 			return Runtime{}, fmt.Errorf("IOSBK_MIN_FREE_BYTES: %w", err)
+		}
+	}
+	if value := strings.TrimSpace(getenv("IOSBK_ASSISTANT_ENABLED")); value != "" {
+		cfg.AssistantEnabled, err = parseStrictBool("IOSBK_ASSISTANT_ENABLED", value)
+		if err != nil {
+			return Runtime{}, err
 		}
 	}
 	if value := strings.TrimSpace(getenv("IOSBK_WEBHOOK_ALLOW_CIDRS")); value != "" {

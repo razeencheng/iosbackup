@@ -170,6 +170,26 @@
   @media(prefers-reduced-motion:reduce){.backup-overall-fill{transition:none}.backup-overall-track.indeterminate .backup-overall-fill{animation:none;transform:translateX(95%)}}
 
   .jobs-button{display:inline-flex;align-items:center;padding:8px 12px;border:1px solid #D8E2EA;background:#fff;color:#2C62C6;border-radius:9px;font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;text-decoration:none}.jobs-button:disabled{opacity:.5;cursor:wait}.jobs-button:focus-visible,.jobs-advanced summary:focus-visible{outline:2px solid #2C62C6;outline-offset:3px}.jobs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}.jobs-toolbar h3{margin:0;font-size:16px}.jobs-note{font-size:12px;color:#718090;line-height:1.6;margin:6px 0}.jobs-advanced{padding:12px 14px;border:1px solid #E7EDF2;border-radius:9px;margin-bottom:18px;font-size:13px}.jobs-advanced summary{cursor:pointer;margin-bottom:10px;color:#526778}.jobs-warning{padding:10px 13px;background:#FBF1E2;border:1px solid #F0DBB6;border-radius:9px;font-size:12.5px;color:#8A5A12;line-height:1.7;margin:10px 0}.backup-control-row{padding:0 20px}.jobs-select{display:block;width:100%;margin:8px 0 14px}.jobs-summary{padding:16px;border:1px solid #D8E2EA;border-radius:9px;background:#F7FAFC;margin:14px 0}.jobs-summary strong{font-size:16px;color:#213041}.jobs-summary p{font-size:12.5px;color:#607181;margin:8px 0 0}.jobs-events{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;border:1px solid #E7EDF2;background:#F7FAFC;border-radius:9px;padding:14px;font:12px/1.9 ui-monospace,monospace;color:#40566A}
+  /* remote pairing assistant modal */
+  .assistant-dialog{width:min(100%,560px)}
+  .assistant-title-icon{width:38px;height:38px;display:grid;place-items:center;flex:none;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8}
+  .assistant-platform-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+  .assistant-platform-card{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:14px 13px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff;color:#213041;font-family:inherit;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+  .assistant-platform-card:hover,.assistant-platform-card:focus-visible{border-color:#2C62C6;background:#F8FBFF;box-shadow:0 0 0 3px rgba(44,98,198,.12);outline:none}
+  .assistant-platform-icon{width:32px;height:32px;display:grid;place-items:center;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2C62C6;margin-bottom:10px}
+  .assistant-platform-name{font-size:14px;font-weight:700;color:#213041;line-height:1.3}
+  .assistant-platform-desc{font-size:11.5px;color:#6F7E8C;line-height:1.5;margin-top:5px}
+  .assistant-session-box{margin-top:16px;padding:12px 13px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F3F7FA;font-size:12.5px;color:#405162;line-height:1.55}
+  .assistant-cmd-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F7FAFC}
+  .assistant-cmd-code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:12.5px/1.6 'IBM Plex Mono',ui-monospace,monospace;color:#213041}
+  .assistant-copy-btn{height:34px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#fff;color:#2C62C6;font-family:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+  .assistant-copy-btn:hover{background:#EAF1FC}
+  .assistant-pending-box{display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:12px 13px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:12.5px;line-height:1.55}
+  .assistant-result-card{padding:16px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F8FAFC}
+  .assistant-result-card.success{border-color:#B9E2DA;background:#F1FAF7;color:#2E7D5B}
+  .assistant-result-card.failed{border-color:#F1C9C5;background:#FFF7F6;color:#9F231C}
+  .assistant-primary-btn{border:1px solid #2C62C6;background:#2C62C6;color:#fff}
+  @media(max-width:700px){.assistant-platform-grid{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="/static/backup-browser.css?v={{.Version}}">
 <link rel="stylesheet" href="/static/backup-history.css?v={{.Version}}">
@@ -206,6 +226,10 @@
         <div style="position:relative">
           <button id="menuBtn" class="toolbar-icon-btn" onclick="toggleMenu(event)" data-i18n-title="menu.title" style="display:inline-flex;align-items:center;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:500;cursor:pointer;font-family:inherit" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
           <div id="menuDropdown" class="hidden" style="position:absolute;right:0;top:calc(100% + 6px);z-index:50;background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);box-shadow:0 12px 28px -12px rgba(35,52,68,.3);padding:6px;min-width:248px">
+            <button id="addDeviceMenuItem" type="button" onclick="openAssistantModal()" class="menu-item">
+              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#EAF1FC;color:#2356B8"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
+              <span style="min-width:0"><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="assistant.menuTitle">{{t $.Locale "assistant.menuTitle"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="assistant.menuHint">{{t $.Locale "assistant.menuHint"}}</span></span>
+            </button>
             <button id="removedDevicesMenuItem" type="button" onclick="openRemovedDevicesDrawer()" class="menu-item">
               <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#EAF1FC;color:#2356B8"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg></span>
               <span style="min-width:0"><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="removed.title">{{t $.Locale "removed.title"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="removed.menuHint">{{t $.Locale "removed.menuHint"}}</span></span>
@@ -604,6 +628,111 @@
   </section>
 </div>
 
+<!-- ===================== ADD DEVICE (REMOTE USB PAIRING ASSISTANT) MODAL ===================== -->
+<div id="assistantModal" class="hidden remove-device-overlay" onclick="closeAssistantModal(event)">
+  <section class="remove-device-dialog assistant-dialog" role="dialog" aria-modal="true" aria-labelledby="assistantDialogTitle" onclick="event.stopPropagation()">
+    <div class="remove-dialog-head">
+      <div class="remove-dialog-title">
+        <span class="assistant-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
+        <div>
+          <h2 id="assistantDialogTitle" style="font-size:18px;margin:0" data-i18n="assistant.dialogTitle">{{t $.Locale "assistant.dialogTitle"}}</h2>
+          <div style="font-size:12px;color:#718090;line-height:1.5;margin-top:5px" data-i18n="assistant.dialogSubtitle">{{t $.Locale "assistant.dialogSubtitle"}}</div>
+        </div>
+      </div>
+      <button id="assistantClose" type="button" class="remove-dialog-close" onclick="closeAssistantModal(event)" data-i18n-title="assistant.close" title="{{t $.Locale "assistant.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
+    </div>
+    <div class="remove-dialog-body">
+      <!-- STEP 1: Platform Selection -->
+      <div id="assistantStep1">
+        <div style="font-size:13.5px;font-weight:700;color:#213041" data-i18n="assistant.step1Title">{{t $.Locale "assistant.step1Title"}}</div>
+        <div style="font-size:12px;color:#718090;margin-top:4px;line-height:1.5" data-i18n="assistant.step1Hint">{{t $.Locale "assistant.step1Hint"}}</div>
+        <div class="assistant-platform-grid">
+          <button id="assistantPlatformWindows" type="button" class="assistant-platform-card" onclick="selectAssistantPlatform('windows')">
+            <span class="assistant-platform-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-usb"></use></svg></span>
+            <span class="assistant-platform-name" data-i18n="assistant.platformWindows">{{t $.Locale "assistant.platformWindows"}}</span>
+            <span class="assistant-platform-desc" data-i18n="assistant.platformWindowsDesc">{{t $.Locale "assistant.platformWindowsDesc"}}</span>
+          </button>
+          <button id="assistantPlatformMac" type="button" class="assistant-platform-card" onclick="selectAssistantPlatform('macos')">
+            <span class="assistant-platform-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
+            <span class="assistant-platform-name" data-i18n="assistant.platformMac">{{t $.Locale "assistant.platformMac"}}</span>
+            <span class="assistant-platform-desc" data-i18n="assistant.platformMacDesc">{{t $.Locale "assistant.platformMacDesc"}}</span>
+          </button>
+          <button id="assistantPlatformLinux" type="button" class="assistant-platform-card" onclick="selectAssistantPlatform('linux')">
+            <span class="assistant-platform-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-usb"></use></svg></span>
+            <span class="assistant-platform-name" data-i18n="assistant.platformLinux">{{t $.Locale "assistant.platformLinux"}}</span>
+            <span class="assistant-platform-desc" data-i18n="assistant.platformLinuxDesc">{{t $.Locale "assistant.platformLinuxDesc"}}</span>
+          </button>
+        </div>
+        <div id="assistantSessionBox" class="assistant-session-box hidden" role="status" aria-live="polite">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <strong style="font-size:12.5px;color:#213041" data-i18n="assistant.sessionTitle">{{t $.Locale "assistant.sessionTitle"}}</strong>
+            <span style="font-size:12px;color:#607181"><span data-i18n="assistant.sessionCodeLabel">{{t $.Locale "assistant.sessionCodeLabel"}}</span>: <code id="assistantSessionCode" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:700;color:#2356B8">123456</code></span>
+          </div>
+          <div id="assistantSessionStateText" style="margin-top:6px;font-size:12px;color:#405162" data-i18n="assistant.sessionWaiting">{{t $.Locale "assistant.sessionWaiting"}}</div>
+        </div>
+      </div>
+
+      <!-- STEP 2: Command Display & Waiting -->
+      <div id="assistantStep2" class="hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div style="font-size:13.5px;font-weight:700;color:#213041" data-i18n="assistant.step2Title">{{t $.Locale "assistant.step2Title"}}</div>
+          <button type="button" class="backup-control-link" style="font-size:12px" onclick="resetAssistantStep1()" data-i18n="assistant.changePlatform">{{t $.Locale "assistant.changePlatform"}}</button>
+        </div>
+        <div style="font-size:12px;color:#718090;margin-top:4px;line-height:1.5" data-i18n="assistant.step2Hint">{{t $.Locale "assistant.step2Hint"}}</div>
+        <div style="margin-top:12px;font-size:11.5px;font-weight:600;color:#607181;display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span data-i18n="assistant.commandLabel">{{t $.Locale "assistant.commandLabel"}}</span>
+          <span id="assistantSelectedPlatformBadge" style="padding:2px 8px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700"></span>
+        </div>
+        <div class="assistant-cmd-box">
+          <code id="assistantCommandText" class="assistant-cmd-code">iosbk-assistant install --server &lt;NAS&gt; --code 123456</code>
+          <button id="assistantCopyBtn" type="button" class="assistant-copy-btn" onclick="copyAssistantCommand()">
+            <svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use id="assistantCopyIcon" href="/static/ui-icons.svg#icon-pair"></use></svg>
+            <span id="assistantCopyLabel" data-i18n="assistant.copy">{{t $.Locale "assistant.copy"}}</span>
+          </button>
+        </div>
+        <div class="assistant-pending-box" role="status" aria-live="polite">
+          <svg class="ui-icon spin" style="margin-top:2px;color:#2C62C6" aria-hidden="true"><use href="/static/ui-icons.svg#icon-loader"></use></svg>
+          <div style="min-width:0;flex:1">
+            <strong id="assistantPendingTitle" style="display:block;font-size:12.5px;color:#213041" data-i18n="assistant.waitingConnect">{{t $.Locale "assistant.waitingConnect"}}</strong>
+            <span style="display:block;margin-top:3px;font-size:11.5px;color:#526778" data-i18n="assistant.waitingTrustHint">{{t $.Locale "assistant.waitingTrustHint"}}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: Result (Success or Failure) -->
+      <div id="assistantStep3" class="hidden" role="status" aria-live="polite">
+        <div id="assistantResultSuccess" class="assistant-result-card success">
+          <div style="display:flex;align-items:flex-start;gap:11px">
+            <span style="width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:var(--iosbk-radius);background:#E2F3EF;border:1px solid #B9E2DA;color:#2E7D5B;font-weight:700">✓</span>
+            <div style="min-width:0;flex:1">
+              <strong style="display:block;font-size:14.5px;color:#2E7D5B" data-i18n="assistant.successTitle">{{t $.Locale "assistant.successTitle"}}</strong>
+              <p style="margin:5px 0 0;font-size:12.5px;color:#406B58;line-height:1.55" data-i18n="assistant.successBody">{{t $.Locale "assistant.successBody"}}</p>
+              <div style="margin-top:11px;padding:8px 10px;border:1px solid #B9E2DA;border-radius:var(--iosbk-radius);background:#fff;font-size:12px;color:#213041">
+                <span style="color:#6F7E8C" data-i18n="assistant.deviceUdidLabel">{{t $.Locale "assistant.deviceUdidLabel"}}</span>: <code id="assistantPairedUdid" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:600;color:#213041" data-i18n="assistant.deviceUdidPlaceholder">{{t $.Locale "assistant.deviceUdidPlaceholder"}}</code>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="assistantResultFailed" class="assistant-result-card failed hidden">
+          <div style="display:flex;align-items:flex-start;gap:11px">
+            <span style="width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:var(--iosbk-radius);background:#FBEBE9;border:1px solid #F1C9C5;color:#9F231C"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></span>
+            <div style="min-width:0;flex:1">
+              <strong style="display:block;font-size:14.5px;color:#9F231C" data-i18n="assistant.failedTitle">{{t $.Locale "assistant.failedTitle"}}</strong>
+              <p id="assistantErrorText" style="margin:5px 0 0;font-size:12.5px;color:#89514D;line-height:1.55" data-i18n="assistant.failedBody">{{t $.Locale "assistant.failedBody"}}</p>
+              <div style="margin-top:12px">
+                <button id="assistantRetryBtn" type="button" class="assistant-primary-btn" style="height:36px;padding:0 14px;border-radius:var(--iosbk-radius);font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer" onclick="resetAssistantStep1()" data-i18n="assistant.retry">{{t $.Locale "assistant.retry"}}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="remove-dialog-actions">
+      <button id="assistantFooterCancel" type="button" class="remove-dialog-cancel" onclick="closeAssistantModal(event)" data-i18n="assistant.cancel">{{t $.Locale "assistant.cancel"}}</button>
+    </div>
+  </section>
+</div>
+
 <!-- ===================== RESTORE MODAL ===================== -->
 <div id="restoreModal" class="hidden" style="position:fixed;inset:0;background:rgba(24,22,18,.5);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:60;padding:18px" onclick="closeRestoreModal()">
   <div onclick="event.stopPropagation()" style="background:#fff;border-radius:var(--iosbk-radius);max-width:520px;width:100%;max-height:92vh;overflow:auto;box-shadow:0 30px 60px -20px rgba(35,52,68,.5)">
@@ -683,6 +812,7 @@ function applyI18n(){
   document.querySelectorAll('[data-time]').forEach(function(el){ el.textContent=IOSBKI18n.formatDate(el.getAttribute('data-time')); });
   if(removedDevicesCache!==null) renderRemovedDevices(removedDevicesCache,'ready');
   else if(removedDevicesViewState) renderRemovedDevices(null,removedDevicesViewState);
+  renderAssistantModalState();
   renderDeviceOperationButtons();
   renderToast();
 }
@@ -817,6 +947,176 @@ function renderDeviceOperationButtons(){
   deleteDevices.forEach(renderDeleteBackupButton);
 }
 let removeDeviceUdid='', removeDeviceReturnFocus=null;
+let assistantReturnFocus=null, assistantCurrentStep=1, assistantSelectedPlatform='', assistantSessionState=null, assistantCopiedTimer=null, assistantIsCopied=false;
+function assistantServerAddress(){
+  if(window.location && window.location.origin && window.location.origin!=='null') return window.location.origin;
+  if(window.location && window.location.host) return (window.location.protocol||'http:')+'//'+window.location.host;
+  return '<NAS>';
+}
+function assistantCommandFor(platform, code){
+  var srv=assistantServerAddress(), c=code||'123456';
+  if(platform==='windows') return 'iosbk-assistant.exe install --server '+srv+' --code '+c;
+  return 'iosbk-assistant install --server '+srv+' --code '+c;
+}
+function assistantPlatformLabelKey(platform){
+  if(platform==='windows') return 'assistant.platformWindows';
+  if(platform==='macos') return 'assistant.platformMac';
+  if(platform==='linux') return 'assistant.platformLinux';
+  return '';
+}
+function showAssistantStep(step){
+  assistantCurrentStep=step;
+  var s1=document.getElementById('assistantStep1'), s2=document.getElementById('assistantStep2'), s3=document.getElementById('assistantStep3');
+  if(s1) s1.classList.toggle('hidden',step!==1);
+  if(s2) s2.classList.toggle('hidden',step!==2);
+  if(s3) s3.classList.toggle('hidden',step!==3);
+  var footerBtn=document.getElementById('assistantFooterCancel');
+  if(footerBtn){
+    var key=step===3?'assistant.close':'assistant.cancel';
+    footerBtn.setAttribute('data-i18n',key);
+    footerBtn.textContent=tr(key);
+  }
+}
+function resetAssistantStep1(){
+  assistantSelectedPlatform='';
+  assistantIsCopied=false;
+  // 重选平台时新建会话（旧短码可能已被消费或过期）。
+  assistantSessionState=null;
+  if(assistantCopiedTimer){ clearTimeout(assistantCopiedTimer); assistantCopiedTimer=null; }
+  showAssistantStep(1);
+  renderAssistantModalState();
+}
+function selectAssistantPlatform(platform){
+  assistantSelectedPlatform=platform||'windows';
+  assistantIsCopied=false;
+  if(assistantCopiedTimer){ clearTimeout(assistantCopiedTimer); assistantCopiedTimer=null; }
+  showAssistantStep(2);
+  // 平台选定即创建会话拿真实短码（失败时保留占位码并提示刷新重试）。
+  if(!assistantSessionState || !assistantSessionState.code){
+    postJSON('/api/assistant/session').then(function(data){
+      if(data && data.code){ assistantSessionState={state:'waiting',code:data.code,session_id:data.session_id}; }
+      else{ assistantSessionState={state:'failed',error:data && (data.error||data.message)||''}; }
+      renderAssistantModalState();
+    }).catch(function(){ renderAssistantModalState(); });
+  }
+  renderAssistantModalState();
+}
+function markAssistantCopied(){
+  assistantIsCopied=true;
+  renderAssistantCopyButton();
+  if(assistantCopiedTimer) clearTimeout(assistantCopiedTimer);
+  assistantCopiedTimer=setTimeout(function(){
+    assistantIsCopied=false;
+    renderAssistantCopyButton();
+  },2000);
+}
+function renderAssistantCopyButton(){
+  var label=document.getElementById('assistantCopyLabel'), icon=document.getElementById('assistantCopyIcon');
+  var key=assistantIsCopied?'assistant.copied':'assistant.copy';
+  if(label){ label.setAttribute('data-i18n',key); label.textContent=tr(key); }
+  if(icon) icon.setAttribute('href','/static/ui-icons.svg#icon-'+(assistantIsCopied?'check':'pair'));
+}
+function copyAssistantCommand(){
+  var cmdEl=document.getElementById('assistantCommandText');
+  var text=cmdEl?cmdEl.textContent:'';
+  if(window.navigator && window.navigator.clipboard && typeof window.navigator.clipboard.writeText==='function'){
+    window.navigator.clipboard.writeText(text).then(markAssistantCopied).catch(markAssistantCopied);
+    return;
+  }
+  try{
+    var ta=document.createElement('textarea');
+    ta.value=text; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta);
+    if(ta.select) ta.select();
+    if(document.execCommand) document.execCommand('copy');
+    if(ta.remove) ta.remove();
+  }catch(_){}
+  markAssistantCopied();
+}
+function renderAssistantModalState(){
+  var s=assistantSessionState;
+  var code=(s && s.code)?String(s.code):'123456';
+  var cmdEl=document.getElementById('assistantCommandText');
+  if(cmdEl) cmdEl.textContent=assistantCommandFor(assistantSelectedPlatform,code);
+  var badge=document.getElementById('assistantSelectedPlatformBadge');
+  var labelKey=assistantPlatformLabelKey(assistantSelectedPlatform);
+  if(badge) badge.textContent=labelKey?tr(labelKey):'';
+  renderAssistantCopyButton();
+
+  var sessionBox=document.getElementById('assistantSessionBox');
+  var sessionCode=document.getElementById('assistantSessionCode');
+  var sessionText=document.getElementById('assistantSessionStateText');
+  if(sessionCode) sessionCode.textContent=code;
+  if(sessionBox){
+    var showSession=!!(s && (s.active || s.state));
+    sessionBox.classList.toggle('hidden',!showSession);
+  }
+  var state=(s && s.state)||'waiting';
+  var stateKey=state==='connected'?'assistant.sessionConnected':(state==='paired'?'assistant.sessionPaired':(state==='failed'?'assistant.sessionFailed':'assistant.sessionWaiting'));
+  if(sessionText){
+    if(state==='failed' && s && s.error){
+      sessionText.removeAttribute('data-i18n');
+      sessionText.textContent=s.error;
+    }else{
+      sessionText.setAttribute('data-i18n',stateKey);
+      sessionText.textContent=tr(stateKey);
+    }
+  }
+  var pendingTitle=document.getElementById('assistantPendingTitle');
+  if(pendingTitle){
+    var pKey=state==='connected'?'assistant.sessionConnected':'assistant.waitingConnect';
+    pendingTitle.setAttribute('data-i18n',pKey);
+    pendingTitle.textContent=tr(pKey);
+  }
+  var successCard=document.getElementById('assistantResultSuccess'), failedCard=document.getElementById('assistantResultFailed');
+  var udidEl=document.getElementById('assistantPairedUdid'), errEl=document.getElementById('assistantErrorText');
+  if(state==='paired'){
+    if(successCard) successCard.classList.remove('hidden');
+    if(failedCard) failedCard.classList.add('hidden');
+    if(udidEl){
+      var udid=(s && (s.udid||s.device_udid))||'';
+      if(udid){ udidEl.removeAttribute('data-i18n'); udidEl.textContent=udid; }
+      else{ udidEl.setAttribute('data-i18n','assistant.deviceUdidPlaceholder'); udidEl.textContent=tr('assistant.deviceUdidPlaceholder'); }
+    }
+  }else if(state==='failed'){
+    if(successCard) successCard.classList.add('hidden');
+    if(failedCard) failedCard.classList.remove('hidden');
+    if(errEl){
+      if(s && s.error){ errEl.removeAttribute('data-i18n'); errEl.textContent=s.error; }
+      else{ errEl.setAttribute('data-i18n','assistant.failedBody'); errEl.textContent=tr('assistant.failedBody'); }
+    }
+  }
+  showAssistantStep(assistantCurrentStep);
+}
+function openAssistantModal(){
+  closeMenu();
+  IOSBKConsole.closeLayers();
+  assistantReturnFocus=document.activeElement;
+  resetAssistantStep1();
+  document.getElementById('assistantModal').classList.remove('hidden');
+  modalOpen=true;
+  setTimeout(function(){ document.getElementById('assistantClose').focus(); },0);
+}
+function closeAssistantModal(event){
+  if(event && event.currentTarget && event.currentTarget.id==='assistantModal' && !(event.target===event.currentTarget)) return;
+  document.getElementById('assistantModal').classList.add('hidden');
+  modalOpen=false;
+  resetAssistantStep1();
+  if(assistantReturnFocus && document.contains(assistantReturnFocus)) assistantReturnFocus.focus();
+  assistantReturnFocus=null; maybeReload();
+}
+window.IOSBKAssistant={
+  onStatus:function(s){
+    if(!s || typeof s!=='object') return;
+    assistantSessionState=s;
+    if(s.state==='paired' || s.state==='failed'){
+      assistantCurrentStep=3;
+    }else if((s.state==='waiting' || s.state==='connected') && assistantCurrentStep===3){
+      assistantCurrentStep=assistantSelectedPlatform?2:1;
+    }
+    renderAssistantModalState();
+  }
+};
 function openRemoveDeviceModal(udid, name, model){
   IOSBKConsole.closeLayers();
   removeDeviceUdid=udid;
@@ -1066,6 +1366,7 @@ function checkVersion(snap){
 }
 function applyStatus(snap){
   if(window.IOSBKJobs)window.IOSBKJobs.onStatus(snap);
+  if(snap && snap.assistant_session && window.IOSBKAssistant)window.IOSBKAssistant.onStatus(snap.assistant_session);
   IOSBKI18n.setTimezone(snap.timezone);
   latestConnectionSnapshot=snap;
   renderConnectionHealth();
@@ -1666,13 +1967,17 @@ function trapFocusWithin(container, event){
 document.addEventListener('keydown', function(event){
   if(document.querySelector('dialog[open]')) return;
   if(event.key==='Tab'){
+    var assistantModal=document.getElementById('assistantModal');
+    if(assistantModal && !assistantModal.classList.contains('hidden')){ trapFocusWithin(assistantModal,event); return; }
     var removeModal=document.getElementById('removeDeviceModal');
     if(!removeModal.classList.contains('hidden')){ trapFocusWithin(removeModal,event); return; }
     var removedDrawer=document.getElementById('removedDevicesDrawer');
     if(!removedDrawer.classList.contains('hidden')){ trapFocusWithin(removedDrawer,event); return; }
   }
   if(event.key==='Escape'){
-    if(!document.getElementById('removeDeviceModal').classList.contains('hidden')) closeRemoveDeviceModal();
+    var assistantModalEsc=document.getElementById('assistantModal');
+    if(assistantModalEsc && !assistantModalEsc.classList.contains('hidden')) closeAssistantModal();
+    else if(!document.getElementById('removeDeviceModal').classList.contains('hidden')) closeRemoveDeviceModal();
     else if(!document.getElementById('removedDevicesDrawer').classList.contains('hidden')) closeRemovedDevicesDrawer();
   }
 });
