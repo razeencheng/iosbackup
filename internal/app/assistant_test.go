@@ -284,3 +284,30 @@ func newAssistantTestApplication(t *testing.T) *application {
 	app := newApplicationWithRuntime(t.Context(), cfg)
 	return app
 }
+
+// TestBackupCommandEnvSelectsSocket 备份命令必须按设备来源选 socket：
+// 远端隧道设备曾因只判断 network 而连本地 usbmuxd（备份 exit 255）。
+func TestBackupCommandEnvSelectsSocket(t *testing.T) {
+	app := newAssistantTestApplication(t)
+
+	remoteEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB, RemoteConnection: true}), "\n")
+	if !strings.Contains(remoteEnv, "USBMUXD_SOCKET_ADDRESS=UNIX:"+remoteBridgeSocket) {
+		t.Fatalf("远端设备应注入 bridge socket: %s", remoteEnv)
+	}
+
+	localEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB}), "\n")
+	if strings.Contains(localEnv, remoteBridgeSocket) || strings.Contains(localEnv, netmuxdAddr) {
+		t.Fatalf("本地 USB 设备不应覆盖 socket: %s", localEnv)
+	}
+
+	wifiEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeNetwork}), "\n")
+	if !strings.Contains(wifiEnv, "USBMUXD_SOCKET_ADDRESS="+netmuxdAddr) {
+		t.Fatalf("Wi-Fi 设备应注入 netmuxd: %s", wifiEnv)
+	}
+
+	// 远端标记优先于网络判断（同一设备不可能同时是两者，但顺序要确定）。
+	bothEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeNetwork, RemoteConnection: true}), "\n")
+	if !strings.Contains(bothEnv, "UNIX:"+remoteBridgeSocket) {
+		t.Fatalf("远端标记应优先: %s", bothEnv)
+	}
+}
