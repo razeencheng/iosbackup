@@ -672,7 +672,7 @@
         <div id="assistantSessionBox" class="assistant-session-box hidden" role="status" aria-live="polite">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
             <strong style="font-size:12.5px;color:#213041" data-i18n="assistant.sessionTitle">{{t $.Locale "assistant.sessionTitle"}}</strong>
-            <span style="font-size:12px;color:#607181"><span data-i18n="assistant.sessionCodeLabel">{{t $.Locale "assistant.sessionCodeLabel"}}</span>: <code id="assistantSessionCode" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:700;color:#2356B8">XXXXXXXX</code></span>
+            <span style="font-size:12px;color:#607181"><span data-i18n="assistant.sessionCodeLabel">{{t $.Locale "assistant.sessionCodeLabel"}}</span>: <code id="assistantSessionCode" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:700;color:#2356B8"></code></span>
           </div>
           <div id="assistantSessionStateText" style="margin-top:6px;font-size:12px;color:#405162" data-i18n="assistant.sessionWaiting">{{t $.Locale "assistant.sessionWaiting"}}</div>
         </div>
@@ -690,7 +690,7 @@
           <span id="assistantSelectedPlatformBadge" style="padding:2px 8px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700"></span>
         </div>
         <div class="assistant-cmd-box">
-          <code id="assistantCommandText" class="assistant-cmd-code">curl -fsSL &lt;NAS&gt;/static/assistant/install.sh | sh -s -- --server &lt;NAS&gt; --code XXXXXXXX</code>
+          <code id="assistantCommandText" class="assistant-cmd-code"></code>
           <button id="assistantCopyBtn" type="button" class="assistant-copy-btn" onclick="copyAssistantCommand()">
             <svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use id="assistantCopyIcon" href="/static/ui-icons.svg#icon-pair"></use></svg>
             <span id="assistantCopyLabel" data-i18n="assistant.copy">{{t $.Locale "assistant.copy"}}</span>
@@ -962,7 +962,7 @@ function assistantServerAddress(){
 // 页面给出的命令直接从 NAS 下载助手并执行（不依赖 GitHub Release）：
 //   Windows：PowerShell 一行；macOS/Linux：curl | sh 一行。
 function assistantCommandFor(platform, code){
-  var srv=assistantServerAddress(), c=code||'XXXXXXXX';
+  var srv=assistantServerAddress(), c=code||'<CODE>';
   if(platform==='windows'){
     return "powershell -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((iwr '"+srv+"/static/assistant/install.ps1' -UseBasicParsing))) -Server '"+srv+"' -Code '"+c+"'\"";
   }
@@ -1046,7 +1046,7 @@ function copyAssistantCommand(){
 }
 function renderAssistantModalState(){
   var s=assistantSessionState;
-  var code=(s && s.code)?String(s.code):'XXXXXXXX';
+  var code=(s && s.code)?String(s.code):'';
   var cmdEl=document.getElementById('assistantCommandText');
   if(cmdEl) cmdEl.textContent=assistantCommandFor(assistantSelectedPlatform,code);
   var badge=document.getElementById('assistantSelectedPlatformBadge');
@@ -1063,7 +1063,7 @@ function renderAssistantModalState(){
     sessionBox.classList.toggle('hidden',!showSession);
   }
   var state=(s && s.state)||'waiting';
-  var stateKey=state==='connected'?'assistant.sessionConnected':(state==='paired'?'assistant.sessionPaired':(state==='failed'?'assistant.sessionFailed':'assistant.sessionWaiting'));
+  var stateKey=!code?'assistant.sessionGenerating':(state==='connected'?'assistant.sessionConnected':(state==='paired'?'assistant.sessionPaired':(state==='failed'?'assistant.sessionFailed':'assistant.sessionWaiting')));
   if(sessionText){
     if(state==='failed' && s && s.error){
       sessionText.removeAttribute('data-i18n');
@@ -1119,10 +1119,20 @@ function closeAssistantModal(event){
 window.IOSBKAssistant={
   onStatus:function(s){
     if(!s || typeof s!=='object') return;
-    assistantSessionState=s;
-    if(s.state==='paired' || s.state==='failed'){
+    // SSE 快照不含配对码（服务端不下发明文）；只合并同一会话的状态字段，
+    // 保留本地持有的 code，避免状态推送把命令里的配对码冲回占位符。
+    if(assistantSessionState && assistantSessionState.code && s.session_id===assistantSessionState.session_id){
+      assistantSessionState.state=s.state;
+      assistantSessionState.udid=s.udid;
+      assistantSessionState.error=s.error;
+    }else if(!assistantSessionState || !assistantSessionState.code || s.session_id===assistantSessionState.session_id){
+      assistantSessionState=s;
+    }else{
+      return; // 推送的是别的会话（如服务端残留的旧会话），忽略
+    }
+    if(assistantSessionState.state==='paired' || assistantSessionState.state==='failed'){
       assistantCurrentStep=3;
-    }else if((s.state==='waiting' || s.state==='connected') && assistantCurrentStep===3){
+    }else if((assistantSessionState.state==='waiting' || assistantSessionState.state==='connected') && assistantCurrentStep===3){
       assistantCurrentStep=assistantSelectedPlatform?2:1;
     }
     renderAssistantModalState();
