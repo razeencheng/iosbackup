@@ -15,6 +15,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -271,6 +273,77 @@ func (app *application) assistantStatusSnapshotUnsafe() map[string]any {
 		return nil
 	}
 	return assistantSessionView(active)
+}
+
+// ---- 助手二进制分发：/assistant/download?os=&arch= ----
+//
+// 镜像内嵌五平台静态二进制（/app/assistant/iosbk-assistant-<os>-<arch>[.exe]），
+// 由 NAS 直接分发，不依赖 GitHub Release。登录中间件之外（下载本身不含秘密，
+// 配对码才是凭证），但仅在助手启用时可用。
+
+// assistantDownloadDir 助手二进制目录；Dockerfile COPY --from=go-builder /app/assistant/。
+const assistantDownloadDir = "/app/assistant"
+
+// assistantDownloadPlatforms 允许的 os/arch 组合（与 Dockerfile 编译矩阵一致）。
+var assistantDownloadPlatforms = map[string]bool{
+	"windows/amd64": true, "darwin/amd64": true, "darwin/arm64": true,
+	"linux/amd64": true, "linux/arm64": true,
+}
+
+// handleAssistantDownload GET /assistant/download?os=windows&arch=amd64
+// 未指定时按 User-Agent 猜测（Windows → windows/amd64；Mac → darwin/arm64；
+// 其余 → linux 按当前 CPU 架构无法得知，默认 amd64）。
+func (app *application) handleAssistantDownload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
+		return
+	}
+	if !app.remoteBridgeEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	osName, arch := strings.ToLower(r.URL.Query().Get("os")), strings.ToLower(r.URL.Query().Get("arch"))
+	if osName == "" || arch == "" {
+		osName, arch = guessAssistantPlatform(r.UserAgent())
+	}
+	if !assistantDownloadPlatforms[osName+"/"+arch] {
+		http.Error(w, "unsupported platform; use ?os=<windows|darwin|linux>&arch=<amd64|arm64>", http.StatusBadRequest)
+		return
+	}
+	name := "iosbk-assistant-" + osName + "-" + arch
+	if osName == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(assistantDownloadDir, name)
+	if _, err := os.Stat(path); err != nil {
+		app.addWarnLog("SYSTEM", fmt.Sprintf("event=assistant.download_missing platform=%s/%s", osName, arch))
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// 下载可缓存：二进制随镜像版本变化，但版本由 URL 之外的头/页面感知；
+	// 助手每次 install 都重新下载，1 小时缓存足够，避免同版本重复拉取。
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeFile(w, r, path)
+}
+
+// guessAssistantPlatform 按 User-Agent 猜测平台；返回值需再经白名单校验。
+func guessAssistantPlatform(ua string) (string, string) {
+	ua = strings.ToLower(ua)
+	switch {
+	case strings.Contains(ua, "windows"):
+		return "windows", "amd64"
+	case strings.Contains(ua, "mac os"), strings.Contains(ua, "macintosh"):
+		// 现代Mac均为Apple Silicon；Intel Mac用户请显式 ?arch=amd64。
+		return "darwin", "arm64"
+	case strings.Contains(ua, "aarch64"), strings.Contains(ua, "arm64"):
+		return "linux", "arm64"
+	default:
+		return "linux", "amd64"
+	}
 }
 
 // ---- WebSocket 隧道：/assistant/ws（助手经 ?token= 接入；登录中间件之外）----

@@ -56,10 +56,11 @@ func TestAssistantSessionCreateAndExchange(t *testing.T) {
 
 func TestAssistantCodeEntropy(t *testing.T) {
 	app := newAssistantTestApplication(t)
-	// 会话上限 4：分批创建并清理，累计 200 个样本。
+	// 会话上限内分批创建并清理，累计足够样本验证唯一性与字符集。
 	seen := make(map[string]bool)
 	now := time.Now()
-	for batch := 0; batch < 50; batch++ {
+	const batches = 50
+	for batch := 0; batch < batches; batch++ {
 		for i := 0; i < assistantMaxActiveSessions; i++ {
 			_, code, err := app.createAssistantSession(now)
 			if err != nil {
@@ -77,8 +78,8 @@ func TestAssistantCodeEntropy(t *testing.T) {
 		app.assistantManagerUnsafe().sessions = make(map[string]*assistantSession)
 		app.mu.Unlock()
 	}
-	if len(seen) != 200 {
-		t.Fatalf("样本数错误: %d", len(seen))
+	if want := batches * assistantMaxActiveSessions; len(seen) != want {
+		t.Fatalf("样本数错误: %d, want %d", len(seen), want)
 	}
 }
 
@@ -147,7 +148,7 @@ func TestRemoteBackendScanViaBridge(t *testing.T) {
 	app.cmdRunner = func(_ context.Context, _ string, args []string, env []string) ([]byte, error) {
 		called++
 		joined := strings.Join(env, "\n")
-		if !strings.Contains(joined, "USBMUXD_SOCKET_ADDRESS="+remoteBridgeSocket) {
+		if !strings.Contains(joined, "USBMUXD_SOCKET_ADDRESS=UNIX:"+remoteBridgeSocket) {
 			t.Fatalf("remote 枚举必须注入 bridge socket, env=%s", joined)
 		}
 		if strings.Contains(joined, "-n") && len(args) > 0 && args[len(args)-1] == "-n" {

@@ -21,10 +21,11 @@ const (
 	// remoteBridgeSocket remote-mux-bridge 监听的伪 usbmuxd unix socket。
 	remoteBridgeSocket = "/var/run/usbmuxd-remote"
 
-	// assistantSessionTTL 会话从创建到助手完成交换的窗口。
-	assistantSessionTTL = 30 * time.Minute
+	// assistantSessionTTL 会话有效期：与配对码一致，未使用的会话随码一起过期，
+	// 避免反复打开对话框把会话槽占满。
+	assistantSessionTTL = 10 * time.Minute
 
-	// assistantShortCodeTTL 短码有效期（页面上展示给用户输入安装命令）。
+	// assistantShortCodeTTL 配对码有效期（页面上展示给用户输入安装命令）。
 	assistantShortCodeTTL = 10 * time.Minute
 
 	// assistantCodeLength 一次性短码长度。熵决定安全性（exchange 端点不限速）：
@@ -35,7 +36,7 @@ const (
 	assistantCodeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 	// assistantMaxActiveSessions 同时允许的助手会话上限；超限拒绝新建。
-	assistantMaxActiveSessions = 4
+	assistantMaxActiveSessions = 8
 
 	// assistantFrameMagic 帧协议魔数 [magic 0xA7][type:1B][len:4B BE][payload]。
 	assistantFrameMagic = 0xA7
@@ -122,9 +123,11 @@ func (m *assistantManager) pruneExpiredUnsafe(now time.Time) {
 
 // remoteIdeviceEnvVars 远端 USB 设备命令需注入的环境：
 // 伪 socket 由 bridge 监听，idevice* 一律经它收发 usbmux 协议。
+// 注意 libusbmuxd 只识别大写 "UNIX:" 前缀（小写会被静默忽略并回落到默认
+// /var/run/usbmuxd），见 libusbmuxd.c socket_connect_unix 分支。
 func (app *application) remoteIdeviceEnvVars() []string {
 	return []string{
-		"USBMUXD_SOCKET_ADDRESS=" + remoteBridgeSocket,
+		"USBMUXD_SOCKET_ADDRESS=UNIX:" + remoteBridgeSocket,
 		"OPENSSL_CONF=" + opensslConfPath,
 	}
 }

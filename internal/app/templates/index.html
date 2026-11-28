@@ -564,6 +564,12 @@
         <div style="width:30px;height:30px;border-radius:var(--iosbk-radius);background:#fff;border:1px solid #D8E2EA;display:flex;align-items:center;justify-content:center;color:#2C62C6;margin-bottom:11px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></div>
         <div style="font-size:14px;font-weight:600" data-i18n="empty.s1t">{{t $.Locale "empty.s1t"}}</div>
         <div style="font-size:13px;color:#6F7E8C;margin-top:5px;line-height:1.5" data-i18n="empty.s1b">{{t $.Locale "empty.s1b"}}</div>
+        {{if .AssistantEnabled}}
+        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed #D8E2EA">
+          <div style="font-size:12px;color:#6F7E8C;line-height:1.5" data-i18n="empty.s1remote">{{t $.Locale "empty.s1remote"}}</div>
+          <button type="button" onclick="openAssistantModal()" style="margin-top:7px;display:inline-flex;align-items:center;gap:6px;padding:0;border:none;background:none;color:#2C62C6;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer"><svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="empty.s1remoteAction">{{t $.Locale "empty.s1remoteAction"}}</span></button>
+        </div>
+        {{end}}
       </div>
       <div style="flex:1;min-width:210px;background:#F3F7FA;border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:18px">
         <div style="width:30px;height:30px;border-radius:var(--iosbk-radius);background:#fff;border:1px solid #D8E2EA;display:flex;align-items:center;justify-content:center;color:#2C62C6;margin-bottom:11px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-trust"></use></svg></div>
@@ -684,7 +690,7 @@
           <span id="assistantSelectedPlatformBadge" style="padding:2px 8px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700"></span>
         </div>
         <div class="assistant-cmd-box">
-          <code id="assistantCommandText" class="assistant-cmd-code">iosbk-assistant install --server &lt;NAS&gt; --code XXXXXXXX</code>
+          <code id="assistantCommandText" class="assistant-cmd-code">curl -fsSL &lt;NAS&gt;/static/assistant/install.sh | sh -s -- --server &lt;NAS&gt; --code XXXXXXXX</code>
           <button id="assistantCopyBtn" type="button" class="assistant-copy-btn" onclick="copyAssistantCommand()">
             <svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use id="assistantCopyIcon" href="/static/ui-icons.svg#icon-pair"></use></svg>
             <span id="assistantCopyLabel" data-i18n="assistant.copy">{{t $.Locale "assistant.copy"}}</span>
@@ -953,10 +959,14 @@ function assistantServerAddress(){
   if(window.location && window.location.host) return (window.location.protocol||'http:')+'//'+window.location.host;
   return '<NAS>';
 }
+// 页面给出的命令直接从 NAS 下载助手并执行（不依赖 GitHub Release）：
+//   Windows：PowerShell 一行；macOS/Linux：curl | sh 一行。
 function assistantCommandFor(platform, code){
   var srv=assistantServerAddress(), c=code||'XXXXXXXX';
-  if(platform==='windows') return 'iosbk-assistant.exe install --server '+srv+' --code '+c;
-  return 'iosbk-assistant install --server '+srv+' --code '+c;
+  if(platform==='windows'){
+    return "powershell -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((iwr '"+srv+"/static/assistant/install.ps1' -UseBasicParsing))) -Server '"+srv+"' -Code '"+c+"'\"";
+  }
+  return "curl -fsSL "+srv+"/static/assistant/install.sh | sh -s -- --server "+srv+" --code "+c;
 }
 function assistantPlatformLabelKey(platform){
   if(platform==='windows') return 'assistant.platformWindows';
@@ -980,8 +990,9 @@ function showAssistantStep(step){
 function resetAssistantStep1(){
   assistantSelectedPlatform='';
   assistantIsCopied=false;
-  // 重选平台时新建会话（旧短码可能已被消费或过期）。
-  assistantSessionState=null;
+  // 未兑换的会话（waiting）继续复用，避免反复切换平台耗尽会话槽；
+  // 已兑换/失败的会话在下次选平台时重建。
+  if(assistantSessionState && assistantSessionState.state && assistantSessionState.state!=='waiting') assistantSessionState=null;
   if(assistantCopiedTimer){ clearTimeout(assistantCopiedTimer); assistantCopiedTimer=null; }
   showAssistantStep(1);
   renderAssistantModalState();
@@ -991,7 +1002,7 @@ function selectAssistantPlatform(platform){
   assistantIsCopied=false;
   if(assistantCopiedTimer){ clearTimeout(assistantCopiedTimer); assistantCopiedTimer=null; }
   showAssistantStep(2);
-  // 平台选定即创建会话拿真实短码（失败时保留占位码并提示刷新重试）。
+  // 平台选定即创建会话拿配对码；已有等待中的会话则复用。
   if(!assistantSessionState || !assistantSessionState.code){
     postJSON('/api/assistant/session').then(function(data){
       if(data && data.code){ assistantSessionState={state:'waiting',code:data.code,session_id:data.session_id}; }

@@ -123,9 +123,22 @@ func (c *wsClient) readMessage() (opcode byte, payload []byte, err error) {
 		if length > frameMaxPayload {
 			return 0, nil, fmt.Errorf("message too large")
 		}
+		// RFC 6455：服务端不得掩码，但读侧仍按掩码位解掩码，避免非标准对端把帧解析错位。
+		var mask [4]byte
+		masked := head[1]&0x80 != 0
+		if masked {
+			if _, err := io.ReadFull(c.br, mask[:]); err != nil {
+				return 0, nil, err
+			}
+		}
 		payload := make([]byte, length)
 		if _, err := io.ReadFull(c.br, payload); err != nil {
 			return 0, nil, err
+		}
+		if masked {
+			for i := range payload {
+				payload[i] ^= mask[i%4]
+			}
 		}
 		switch opcode {
 		case 0x8:
@@ -222,9 +235,10 @@ func (t *tunnelConn) readAppFrame() (byte, []byte, error) {
 // ---- 转发循环：streamID ↔ muxer 连接 ----
 
 type muxStream struct {
-	id   uint32
-	conn net.Conn
-	t    *tunnelConn
+	id    uint32
+	conn  net.Conn
+	t     *tunnelConn
+	table *streamTable
 }
 
 // pump 主转发循环：
@@ -279,8 +293,14 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 					streams.remove(id)
 				}
 			case frameMuxOpen:
-				// NAS → 助手的 OPEN 语义上不会出现（流由 NAS 侧客户端连接触发）；
-				// 忽略以保持前向兼容。
+				// bridge 通知为这条流拨号 muxer；随后该流的 MUX_DATA 直接写入。
+				id, _, ok := splitStream(item.body)
+				if !ok {
+					continue
+				}
+				if _, err := streams.getOrCreate(id, network, address, t); err != nil {
+					_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
+				}
 			}
 		}
 	}
@@ -320,7 +340,7 @@ func (s *streamTable) getOrCreate(id uint32, network, address string, t *tunnelC
 	if err != nil {
 		return nil, err
 	}
-	stream := &muxStream{id: id, conn: conn, t: t}
+	stream := &muxStream{id: id, conn: conn, t: t, table: s}
 	s.mu.Lock()
 	// 双检：并发拨号时保留既有流，关闭多余的。
 	if existing, ok := s.streams[id]; ok {
@@ -360,7 +380,7 @@ func (s *streamTable) closeAll() {
 // pumpOut muxer 响应 → 隧道；EOF → MUX_CLOSE 并从表中移除。
 func (m *muxStream) pumpOut() {
 	defer func() {
-		m.t.streamsRemove(m.id)
+		m.table.remove(m.id)
 		_ = m.t.writeAppFrame(frameMuxClose, streamIDBody(m.id))
 	}()
 	buf := make([]byte, 32<<10)
@@ -379,12 +399,3 @@ func (m *muxStream) pumpOut() {
 		}
 	}
 }
-
-func (t *tunnelConn) streamsRemove(id uint32) {
-	// 占位：streamTable 由 pump 持有；这里通过包级表索引（见下）。
-	globalStreams.remove(id)
-}
-
-// globalStreams pump 与 muxStream 读端共享的流表。单隧道单实例足够；
-// 多隧道时每隧道一张表是后续迭代项。
-var globalStreams = newStreamTable()

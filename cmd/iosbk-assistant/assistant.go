@@ -59,8 +59,8 @@ func runInstall(opts InstallOptions) error {
 		return fmt.Errorf("invalid --server %q", opts.Server)
 	}
 
-	// 1. 短码换 token。
-	token, err := exchangeCode(u, opts.Code, opts.Insecure)
+	// 1. 配对码换 (sessionID, token)。
+	sessionID, token, err := exchangeCode(u, opts.Code, opts.Insecure)
 	if err != nil {
 		return fmt.Errorf("exchange pairing code: %w", err)
 	}
@@ -75,15 +75,15 @@ func runInstall(opts InstallOptions) error {
 
 	// 3. 建立隧道并转发。
 	wsURL := wsEndpointURL(u, token)
-	if err := runTunnel(wsURL, muxerAddr, u.Scheme == "https" && opts.Insecure); err != nil {
+	if err := runTunnel(wsURL, muxerAddr, sessionID, u.Scheme == "https" && opts.Insecure); err != nil {
 		return err
 	}
 	fmt.Println("tunnel closed")
 	return nil
 }
 
-// exchangeCode POST /api/assistant/exchange {"code": ...} → {"token": ...}。
-func exchangeCode(base *url.URL, code string, insecure bool) (string, error) {
+// exchangeCode POST /api/assistant/exchange {"code": ...} → {"session_id","token"}。
+func exchangeCode(base *url.URL, code string, insecure bool) (string, string, error) {
 	client := &http.Client{Timeout: dialTimeout}
 	if insecure && base.Scheme == "https" {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -94,17 +94,17 @@ func exchangeCode(base *url.URL, code string, insecure bool) (string, error) {
 	endpoint := base.String() + exchangePath
 	resp, err := client.Post(endpoint, "application/json", body)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	var payload exchangeResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
-		return "", fmt.Errorf("HTTP %d: %w", resp.StatusCode, err)
+		return "", "", fmt.Errorf("HTTP %d: %w", resp.StatusCode, err)
 	}
-	if resp.StatusCode != http.StatusOK || payload.Token == "" {
-		return "", fmt.Errorf("HTTP %d: pairing code rejected (expired, used, or invalid)", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || payload.Token == "" || payload.SessionID == "" {
+		return "", "", fmt.Errorf("HTTP %d: pairing code rejected (expired, used, or invalid)", resp.StatusCode)
 	}
-	return payload.Token, nil
+	return payload.SessionID, payload.Token, nil
 }
 
 func mustJSON(s string) string {
@@ -167,8 +167,8 @@ func wsEndpointURL(base *url.URL, token string) string {
 	return ws.String()
 }
 
-// runTunnel 连接 WS 并转发直到任一侧关闭。
-func runTunnel(wsURL, muxerAddr string, skipVerify bool) error {
+// runTunnel 连接 WS 并转发直到任一侧关闭。sessionID 用于 CLAIM 认领会话。
+func runTunnel(wsURL, muxerAddr, sessionID string, skipVerify bool) error {
 	conn, err := wsDial(wsURL, skipVerify)
 	if err != nil {
 		return fmt.Errorf("tunnel connect: %w", err)
@@ -176,10 +176,9 @@ func runTunnel(wsURL, muxerAddr string, skipVerify bool) error {
 	defer conn.Close()
 
 	tunnel := newTunnelConn(conn)
-	session := extractSessionFromToken(wsURL)
 
-	// CLAIM。
-	if err := tunnel.writeAppFrame(frameClaim, []byte(`{"session_id":`+mustJSON(session)+`}`)); err != nil {
+	// CLAIM：认领会话（NAS 校验 session_id 与 token 绑定一致）。
+	if err := tunnel.writeAppFrame(frameClaim, []byte(`{"session_id":`+mustJSON(sessionID)+`}`)); err != nil {
 		return fmt.Errorf("send claim: %w", err)
 	}
 	deadline := time.Now().Add(claimTimeout)
@@ -199,12 +198,4 @@ func runTunnel(wsURL, muxerAddr string, skipVerify bool) error {
 
 	// 转发循环。
 	return tunnel.pump(muxerAddr)
-}
-
-func extractSessionFromToken(wsURL string) string {
-	u, err := url.Parse(wsURL)
-	if err != nil {
-		return ""
-	}
-	return u.Query().Get("token")
 }
