@@ -149,12 +149,7 @@ func (app *application) completeAssistantPairing(device *device) {
 		return
 	}
 	app.addInfoLog(device.UDID, "event=assistant.pairing_completed")
-	// idevice_wifi_sync on：经 runIdeviceCmd（device.RemoteConnection 注入 bridge socket）。
-	if _, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, device.UDID, "on"); err != nil {
-		app.addWarnLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enable_failed error=%v", err))
-	} else {
-		app.addInfoLog(device.UDID, "event=assistant.wifi_sync_enabled")
-	}
+	app.enableAssistantWiFiSync(device)
 	// 立即刷新设备列表，让新设备出现在页面（经 remote 后端枚举）。
 	app.remoteBridgeConnected()
 	app.broadcastStatus()
@@ -244,4 +239,52 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 		}
 	}
 	setState(udid, pairingStateFailed, "pair_timeout", "等待设备确认信任超时，请确认后重试")
+}
+
+// enableAssistantWiFiSync 打开设备侧 EnableWifiConnections，让 NAS 拔线后能经 Wi-Fi 发现它。
+// 幂等：可在配对完成后、也可在隧道重连枚举出已配对设备时重复调用。
+// 失败只记日志（设备锁屏等属于用户可修复状态），不阻塞配对/备份。
+func (app *application) enableAssistantWiFiSync(device *device) {
+	if device == nil || !device.RemoteConnection || !device.IsOnline {
+		return
+	}
+	// runIdeviceCmd 自动注入 -u <UDID> 与 bridge socket 环境变量。
+	out, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, "on")
+	output := strings.TrimSpace(string(out))
+	if err != nil {
+		app.addWarnLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enable_failed error=%v output=%q", err, output))
+		return
+	}
+	app.addInfoLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enabled state=%s", output))
+}
+
+// retryAssistantWiFiSync 隧道（重新）连上后，对已配对且尚未尝试过的远端设备补一次
+// EnableWifiConnections。用户拔线重插即可完成之前因锁屏等原因失败的一步。
+func (app *application) retryAssistantWiFiSync() {
+	app.mu.Lock()
+	if app.wifiSyncAttempted == nil {
+		app.wifiSyncAttempted = make(map[string]bool)
+	}
+	var pending []*device
+	for udid, d := range app.devices {
+		if d == nil || !d.RemoteConnection || !d.IsOnline || app.wifiSyncAttempted[udid] {
+			continue
+		}
+		if app.deviceOperationStates[udid].PairingState != pairingStatePaired {
+			continue
+		}
+		app.wifiSyncAttempted[udid] = true
+		pending = append(pending, cloneDevice(d))
+	}
+	app.mu.Unlock()
+	for _, d := range pending {
+		app.enableAssistantWiFiSync(d)
+	}
+}
+
+// resetAssistantWiFiSyncAttempts 隧道断开时重置，下次连接可再次尝试。
+func (app *application) resetAssistantWiFiSyncAttempts() {
+	app.mu.Lock()
+	app.wifiSyncAttempted = make(map[string]bool)
+	app.mu.Unlock()
 }

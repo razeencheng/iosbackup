@@ -220,6 +220,8 @@ type application struct {
 	manifestRows backupManifestRowStreamer
 	// assistant 远程配对助手会话状态（app.mu 保护）；nil 表示禁用。
 	assistant *assistantManager
+	// wifiSyncAttempted 本次隧道内已尝试开启 Wi-Fi 同步的设备（app.mu 保护）。
+	wifiSyncAttempted map[string]bool
 }
 
 // NewApp 创建新的应用实例

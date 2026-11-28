@@ -613,6 +613,8 @@ func (app *application) handleAssistantWS(w http.ResponseWriter, r *http.Request
 		if bridge != nil {
 			bridge.Close()
 		}
+		// 隧道结束：允许下次连接重新尝试开启 Wi-Fi 同步。
+		app.resetAssistantWiFiSyncAttempts()
 		app.broadcastStatus()
 	}()
 
@@ -661,6 +663,7 @@ func (app *application) remoteBridgeConnected() {
 	go func() {
 		app.scanConnection(app.rootCtx, connectionRemote, false)
 		app.broadcastStatus()
+		app.retryAssistantWiFiSync()
 	}()
 }
 
