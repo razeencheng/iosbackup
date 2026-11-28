@@ -2,7 +2,7 @@
 # iosbk-assistant 一键安装脚本（POSIX sh，兼容 PowerShell 下载执行与 sh <(curl) 两种用法）。
 #
 # 用法（NAS 页面会给出完整命令）：
-#   curl -fsSL https://<nas>/static/assistant-install.sh | sh -s -- --server https://nas:9000 --code 123456
+#   curl -fsSL https://<nas>/static/assistant-install.sh | sh -s -- --server https://nas:9000 --code <CODE>
 #
 # 行为：
 #   1. 检测平台（windows 由 PowerShell 包装脚本另行处理；此脚本服务 macOS/Linux）

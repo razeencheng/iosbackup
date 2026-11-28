@@ -25,8 +25,8 @@ NAS 的 `/var/lib/lockdown`，之后即使拔掉电脑，NAS 仍可通过 Wi-Fi�
 - NAS 容器内的 remote-mux-bridge 在伪 usbmuxd socket 上转发 usbmux 协议字节流；
   容器内的 `idevice_id`/`idevicepair`/`ideviceinfo` 经 `USBMUXD_SOCKET_ADDRESS`
   使用该 socket，就像设备插在 NAS 上一样。
-- 隧道凭一次性凭证建立：页面创建会话得到 6 位短码（10 分钟有效、单次消费），助手
-  用短码换取会话 token 后建立 wss 连接。token 绑定会话，仅可用于隧道。
+- 隧道凭一次性凭证建立：页面创建会话得到 8 位配对码（字符集 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`，约 40 bit 熵；10 分钟有效、单次消费），助手
+  用配对码换取会话 token 后建立 wss 连接。token 绑定会话，仅可用于隧道。
 - 配对完成后，容器自动调用 `idevice_wifi_sync` 打开设备侧的
   `EnableWifiConnections`，让 NAS 后续经 Wi-Fi 与设备通信。
 
@@ -44,19 +44,19 @@ environment:
 ## 配对步骤
 
 1. **NAS 页面**：打开「添加设备」，选择助手所在电脑的平台（Windows/macOS/Linux）。
-   页面生成一条单行命令并显示 6 位配对码。
+   页面生成一条单行命令并显示 8 位配对码。
 2. **桌面电脑**：插上 iPhone/iPad（解锁、信任弹窗先不点），按页面给出的命令执行。
    - Windows（PowerShell）：
      ```powershell
      iex (iwr 'https://<NAS>/static/assistant-install.ps1' -UseBasicParsing).Content
      # 或直接下载 Release 中的 iosbk-assistant-windows-amd64.zip 后：
-     .\iosbk-assistant.exe install --server https://<NAS>:9000 --code <NNNNNN>
+     .\iosbk-assistant.exe install --server https://<NAS>:9000 --code <CODE>
      ```
    - macOS/Linux：
      ```bash
-     curl -fsSL https://<NAS>/static/assistant-install.sh | sh -s -- --server https://<NAS>:9000 --code <NNNNNN>
+     curl -fsSL https://<NAS>/static/assistant-install.sh | sh -s -- --server https://<NAS>:9000 --code <CODE>
      # 或直接下载 Release 产物后：
-     ./iosbk-assistant install --server https://<NAS>:9000 --code <NNNNNN>
+     ./iosbk-assistant install --server https://<NAS>:9000 --code <CODE>
      ```
 3. 设备弹出「信任此电脑 / 允许配件连接」时点击信任并输入锁屏密码。
 4. NAS 页面显示「配对完成」后即可拔掉电脑，之后按常规 Wi-Fi 备份流程使用。
@@ -69,12 +69,14 @@ environment:
   **不要求安装完整 iTunes。**
 - macOS/Linux 需要系统 usbmuxd（macOS 内置；Linux `sudo apt install usbmuxd`）。
 - 自签名/HTTP 部署：助手加 `--insecure` 跳过 TLS 校验（仅限可信网络）。
-- 每次一条隧道；最多同时 4 个待配对会话；短码 10 分钟过期、单次消费。
+- 每次一条隧道；最多同时 4 个待配对会话；配对码 10 分钟过期、单次消费。
 - 首版仅覆盖「配对」；配对完成后请按 Wi-Fi 备份指南启用无线备份。
 
 ## 安全边界
 
-- 短码只展示在已登录的页面上，且仅存哈希；助手与 NAS 之间不传输配对记录。
+- 配对码只展示在已登录的页面上，且仅存哈希；助手与 NAS 之间不传输配对记录。
+- 配对码 8 位、32 字符集（约 40 bit 熵），10 分钟有效、单次消费；兑换端点不做限速，
+  安全性依赖码本身的熵——10 分钟内即便每秒 1000 次猜测，撞中概率仍 < 10⁻⁶。
 - 隧道帧协议为 `[magic 0xA7][type][len:4B BE][payload]`（type 0x01-0x06），
   仅承载 usbmux 协议字节流与流控制（CLAIM/MUX_DATA/MUX_OPEN/MUX_CLOSE/PING/PONG）。
 - 会话 token 以 HMAC-SHA256 签名、随会话过期；隧道关闭即失效。

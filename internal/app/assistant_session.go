@@ -22,7 +22,7 @@ import (
 	"iosbackup/internal/i18n"
 )
 
-// ---- 一次性凭证与隧道：POST /api/assistant/session → 6 位短码 → 助手 exchange
+// ---- 一次性凭证与隧道：POST /api/assistant/session → 8 位配对码 → 助手 exchange
 // 换 token → /assistant/ws 建 wss 隧道 ----
 //
 // 短码 TTL 10 分钟、单次消费；token 为 HMAC-SHA256，TTL 随会话，仅可用于隧道建立。
@@ -44,14 +44,14 @@ func (app *application) createAssistantSession(now time.Time) (string, string, e
 	if _, err := rand.Read(idRaw); err != nil {
 		return "", "", err
 	}
-	codeRaw := make([]byte, assistantCodeDigits)
+	// 短码：密码学随机源从 32 字符集取样。256 % 32 == 0，取模无偏差。
+	codeRaw := make([]byte, assistantCodeLength)
 	if _, err := rand.Read(codeRaw); err != nil {
 		return "", "", err
 	}
-	// 数字短码：逐字节取模生成 6 位十进制，避免混淆字符（0/O、1/l）。
-	code := make([]byte, assistantCodeDigits)
-	for i := range code {
-		code[i] = '0' + codeRaw[i]%10
+	code := make([]byte, assistantCodeLength)
+	for i, b := range codeRaw {
+		code[i] = assistantCodeAlphabet[int(b)%len(assistantCodeAlphabet)]
 	}
 	session := &assistantSession{
 		ID:        hex.EncodeToString(idRaw),

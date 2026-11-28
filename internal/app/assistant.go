@@ -27,8 +27,12 @@ const (
 	// assistantShortCodeTTL 短码有效期（页面上展示给用户输入安装命令）。
 	assistantShortCodeTTL = 10 * time.Minute
 
-	// assistantCodeDigits 一次性短码长度。
-	assistantCodeDigits = 6
+	// assistantCodeLength 一次性短码长度。熵决定安全性（exchange 端点不限速）：
+	// 8 位、32 字符集（去掉 0/O/1/l/I）≈ 40 bit，10 分钟窗口内在线猜测不可行。
+	assistantCodeLength = 8
+
+	// assistantCodeAlphabet 短码字符集：大写字母 + 数字，剔除易混字符，便于手输。
+	assistantCodeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 	// assistantMaxActiveSessions 同时允许的助手会话上限；超限拒绝新建。
 	assistantMaxActiveSessions = 4

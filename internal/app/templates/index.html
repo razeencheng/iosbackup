@@ -666,7 +666,7 @@
         <div id="assistantSessionBox" class="assistant-session-box hidden" role="status" aria-live="polite">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
             <strong style="font-size:12.5px;color:#213041" data-i18n="assistant.sessionTitle">{{t $.Locale "assistant.sessionTitle"}}</strong>
-            <span style="font-size:12px;color:#607181"><span data-i18n="assistant.sessionCodeLabel">{{t $.Locale "assistant.sessionCodeLabel"}}</span>: <code id="assistantSessionCode" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:700;color:#2356B8">123456</code></span>
+            <span style="font-size:12px;color:#607181"><span data-i18n="assistant.sessionCodeLabel">{{t $.Locale "assistant.sessionCodeLabel"}}</span>: <code id="assistantSessionCode" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:700;color:#2356B8">XXXXXXXX</code></span>
           </div>
           <div id="assistantSessionStateText" style="margin-top:6px;font-size:12px;color:#405162" data-i18n="assistant.sessionWaiting">{{t $.Locale "assistant.sessionWaiting"}}</div>
         </div>
@@ -684,7 +684,7 @@
           <span id="assistantSelectedPlatformBadge" style="padding:2px 8px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700"></span>
         </div>
         <div class="assistant-cmd-box">
-          <code id="assistantCommandText" class="assistant-cmd-code">iosbk-assistant install --server &lt;NAS&gt; --code 123456</code>
+          <code id="assistantCommandText" class="assistant-cmd-code">iosbk-assistant install --server &lt;NAS&gt; --code XXXXXXXX</code>
           <button id="assistantCopyBtn" type="button" class="assistant-copy-btn" onclick="copyAssistantCommand()">
             <svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use id="assistantCopyIcon" href="/static/ui-icons.svg#icon-pair"></use></svg>
             <span id="assistantCopyLabel" data-i18n="assistant.copy">{{t $.Locale "assistant.copy"}}</span>
@@ -954,7 +954,7 @@ function assistantServerAddress(){
   return '<NAS>';
 }
 function assistantCommandFor(platform, code){
-  var srv=assistantServerAddress(), c=code||'123456';
+  var srv=assistantServerAddress(), c=code||'XXXXXXXX';
   if(platform==='windows') return 'iosbk-assistant.exe install --server '+srv+' --code '+c;
   return 'iosbk-assistant install --server '+srv+' --code '+c;
 }
@@ -1035,7 +1035,7 @@ function copyAssistantCommand(){
 }
 function renderAssistantModalState(){
   var s=assistantSessionState;
-  var code=(s && s.code)?String(s.code):'123456';
+  var code=(s && s.code)?String(s.code):'XXXXXXXX';
   var cmdEl=document.getElementById('assistantCommandText');
   if(cmdEl) cmdEl.textContent=assistantCommandFor(assistantSelectedPlatform,code);
   var badge=document.getElementById('assistantSelectedPlatformBadge');

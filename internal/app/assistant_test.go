@@ -17,8 +17,8 @@ func TestAssistantSessionCreateAndExchange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("createAssistantSession: %v", err)
 	}
-	if len(code) != assistantCodeDigits || strings.Trim(code, "0123456789") != "" {
-		t.Fatalf("短码必须是 %d 位数字: %q", assistantCodeDigits, code)
+	if len(code) != assistantCodeLength || strings.Trim(code, assistantCodeAlphabet) != "" {
+		t.Fatalf("短码必须是 %d 位且仅含字符集 %s: %q", assistantCodeLength, assistantCodeAlphabet, code)
 	}
 
 	// 错误短码必须拒绝。
@@ -51,6 +51,34 @@ func TestAssistantSessionCreateAndExchange(t *testing.T) {
 	// 篡改 token 拒绝。
 	if _, ok := app.verifyAssistantToken(token+"x", now); ok {
 		t.Fatal("篡改 token 不应通过校验")
+	}
+}
+
+func TestAssistantCodeEntropy(t *testing.T) {
+	app := newAssistantTestApplication(t)
+	// 会话上限 4：分批创建并清理，累计 200 个样本。
+	seen := make(map[string]bool)
+	now := time.Now()
+	for batch := 0; batch < 50; batch++ {
+		for i := 0; i < assistantMaxActiveSessions; i++ {
+			_, code, err := app.createAssistantSession(now)
+			if err != nil {
+				t.Fatalf("createAssistantSession: %v", err)
+			}
+			if len(code) != assistantCodeLength || strings.Trim(code, assistantCodeAlphabet) != "" {
+				t.Fatalf("短码格式非法: %q", code)
+			}
+			if seen[code] {
+				t.Fatalf("短码重复: %q（样本 %d）", code, len(seen))
+			}
+			seen[code] = true
+		}
+		app.mu.Lock()
+		app.assistantManagerUnsafe().sessions = make(map[string]*assistantSession)
+		app.mu.Unlock()
+	}
+	if len(seen) != 200 {
+		t.Fatalf("样本数错误: %d", len(seen))
 	}
 }
 
