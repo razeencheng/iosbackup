@@ -209,6 +209,20 @@ func TestRemoteDevicesMergeIntoUSBList(t *testing.T) {
 	if _, ok := usb["local1deadbeefdeaddeaddeaddeaddeaddeaddeaddead"]; !ok {
 		t.Fatalf("本地设备丢失: %v", usb)
 	}
+
+	// 回归：presence 发布必须保留 RemoteConnection 标记。曾在此丢失，导致设备命令
+	// 走本地 usbmuxd（"No device found with udid"）。
+	app.applyPresenceSnapshotValid(usb, nil, time.Now(), [2]bool{true, true}, 0)
+	app.mu.RLock()
+	published := app.devices["remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde"]
+	var gotRemote bool
+	if published != nil {
+		gotRemote = published.RemoteConnection
+	}
+	app.mu.RUnlock()
+	if published == nil || !gotRemote {
+		t.Fatalf("presence 发布后 RemoteConnection 标记丢失: %+v", published)
+	}
 }
 
 // ---- WS 帧编解码 ----
