@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="{{.Locale}}" data-timezone="{{.Timezone}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="iosbk-csrf" content="{{.CSRFToken}}">
+<title data-i18n="page.shortcuts">{{t $.Locale "page.shortcuts"}}</title>
+<link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
+<style>
+  :root{--iosbk-radius:9px}
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:#EDF2F6;color:#213041;font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
+  .hidden{display:none !important}
+  .ui-icon{width:16px;height:16px;display:inline-block;flex:none;vertical-align:-3px;overflow:visible;color:inherit}
+  .iosbk-brand-logo{position:relative;display:block;width:42px;height:42px;flex:none;overflow:hidden;border:1px solid #c5daf6;border-radius:var(--iosbk-radius);background:#eef5ff;box-shadow:0 6px 16px rgba(44,98,198,.16)}
+  .iosbk-brand-logo img{position:absolute;display:block;width:128%;height:128%;max-width:none;left:-14%;top:-14%;object-fit:contain}
+  .card{background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(35,52,68,.04)}
+  .card h2{margin:0;font-size:15px;font-weight:600}
+  .card p.sub{margin:3px 0 0;font-size:12.5px;color:#6F7E8C;line-height:1.6}
+  .btn{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:600;font-family:inherit;cursor:pointer;border:1px solid #D8E2EA;background:#fff;color:#27384A;text-decoration:none}
+  .btn.primary{background:#2C62C6;border-color:#2C62C6;color:#fff}
+  .btn.danger{background:#fff;border-color:#E7C3BF;color:#9F231C}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .lang-btn{border:none;border-radius:var(--iosbk-radius);padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:#718090}
+  .lang-btn.active{background:#fff;color:#213041;box-shadow:0 1px 2px rgba(35,52,68,.12)}
+  .mono{font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;word-break:break-all;line-height:1.6}
+  .urlbox{background:#F7FAFC;border:1px dashed #C9D6E2;border-radius:var(--iosbk-radius);padding:12px 13px;margin-top:12px}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700}
+  .pill.on{background:#E4F5EE;color:#0B7565}
+  .pill.off{background:#F3F7FA;color:#718090}
+  .pill.warn{background:#FBF1E2;color:#8A5A12}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12.5px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #EDF1F5;vertical-align:top;line-height:1.6}
+  th{color:#718090;font-weight:600;font-size:12px}
+  code{background:#F3F7FA;border-radius:5px;padding:1px 5px;font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;font-size:12px;color:#2C4B78}
+  ol.steps{margin:10px 0 0;padding-left:20px;font-size:13px;line-height:1.85;color:#33475B}
+  .notice{display:flex;gap:9px;align-items:flex-start;background:#FBF1E2;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);padding:11px 13px;font-size:12.5px;color:#8A5A12;line-height:1.6;margin-top:12px}
+  #result{margin-top:12px;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+  #result.ok{color:#0B7565}
+  #result.bad{color:#9F231C}
+</style>
+<script src="/static/i18n.js?v={{.Version}}"></script>
+<script src="/static/ui-messages.js?v={{.Version}}"></script>
+<script src="/static/api-messages.js?v={{.Version}}"></script>
+</head>
+<body>
+<div style="min-height:100vh;padding:22px 16px 64px">
+<div style="max-width:860px;margin:0 auto">
+
+  <!-- header -->
+  <div class="card" style="display:flex;flex-wrap:wrap;gap:13px;align-items:center;justify-content:space-between">
+    <div style="display:flex;align-items:center;gap:12px">
+      <a class="iosbk-brand-logo" href="/" data-i18n-aria="common.console" aria-label="{{t $.Locale "common.console"}}"><img src="/static/logo-mark.png" alt=""></a>
+      <div>
+        <div style="font-size:18px;font-weight:700;letter-spacing:-.01em" data-i18n="shortcuts.title">{{t $.Locale "shortcuts.title"}}</div>
+        <div style="font-size:12.5px;color:#6F7E8C;margin-top:2px" data-i18n="shortcuts.subtitle">{{t $.Locale "shortcuts.subtitle"}}</div>
+      </div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <div style="display:inline-flex;background:#F3F7FA;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:3px">
+        <button class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+        <button class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+      </div>
+      <a href="/" class="btn"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="shortcuts.back">{{t $.Locale "shortcuts.back"}}</span></a>
+    </div>
+  </div>
+
+  <!-- state -->
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <h2 data-i18n="shortcuts.urlTitle">{{t $.Locale "shortcuts.urlTitle"}}</h2>
+        <p class="sub" data-i18n="shortcuts.urlBody">{{t $.Locale "shortcuts.urlBody"}}</p>
+      </div>
+      {{if not .Available}}
+        <span class="pill warn" data-i18n="shortcuts.statusUnavailable">{{t $.Locale "shortcuts.statusUnavailable"}}</span>
+      {{else if .Enabled}}
+        <span class="pill on" data-i18n="shortcuts.statusOn">{{t $.Locale "shortcuts.statusOn"}}</span>
+      {{else}}
+        <span class="pill off" data-i18n="shortcuts.statusOff">{{t $.Locale "shortcuts.statusOff"}}</span>
+      {{end}}
+    </div>
+
+    {{if not .Available}}
+    <div class="notice">
+      <svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg>
+      <span><b data-i18n="shortcuts.unavailableTitle">{{t $.Locale "shortcuts.unavailableTitle"}}</b><br><span data-i18n="shortcuts.unavailableBody">{{t $.Locale "shortcuts.unavailableBody"}}</span></span>
+    </div>
+    {{else if .Enabled}}
+    <div class="urlbox">
+      <div class="mono" id="hookUrl">{{.HookURL}}</div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" onclick="copyUrl()"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="shortcuts.copy">{{t $.Locale "shortcuts.copy"}}</span></button>
+        <button class="btn" id="testBtn" onclick="testNow()"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.test">{{t $.Locale "shortcuts.test"}}</span></button>
+        <button class="btn" onclick="act('rotate')"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="shortcuts.rotate">{{t $.Locale "shortcuts.rotate"}}</span></button>
+        <button class="btn danger" onclick="act('disable')"><span data-i18n="shortcuts.disable">{{t $.Locale "shortcuts.disable"}}</span></button>
+      </div>
+      <div style="font-size:11.5px;color:#718090;margin-top:9px">
+        <span data-i18n="shortcuts.testHint">{{t $.Locale "shortcuts.testHint"}}</span>
+        · <span data-i18n="shortcuts.createdAt">{{t $.Locale "shortcuts.createdAt"}}</span>: {{.CreatedAt}}
+        {{if .Rotated}}· <span data-i18n="shortcuts.rotatedCount">{{t $.Locale "shortcuts.rotatedCount" "count" .Rotated}}</span>{{end}}
+      </div>
+    </div>
+    <div id="result" class="hidden" role="status" aria-live="polite"></div>
+    {{else}}
+    <div class="urlbox">
+      <p class="sub" style="margin:0" data-i18n="shortcuts.emptyBody">{{t $.Locale "shortcuts.emptyBody"}}</p>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" onclick="act('enable')"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-key"></use></svg><span data-i18n="shortcuts.enable">{{t $.Locale "shortcuts.enable"}}</span></button>
+      </div>
+    </div>
+    {{end}}
+
+    <div class="notice" style="background:#EAF1FC;border-color:#C9DCF7;color:#2356B8">
+      <svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-guide"></use></svg>
+      <span><b data-i18n="shortcuts.scopeTitle">{{t $.Locale "shortcuts.scopeTitle"}}</b><br><span data-i18n="shortcuts.scopeBody">{{t $.Locale "shortcuts.scopeBody"}}</span></span>
+    </div>
+  </div>
+
+  <!-- steps -->
+  <div class="card">
+    <h2 data-i18n="shortcuts.stepsTitle">{{t $.Locale "shortcuts.stepsTitle"}}</h2>
+    <ol class="steps">
+      <li data-i18n="shortcuts.step1">{{t $.Locale "shortcuts.step1"}}</li>
+      <li data-i18n="shortcuts.step2">{{t $.Locale "shortcuts.step2"}}</li>
+      <li data-i18n="shortcuts.step3">{{t $.Locale "shortcuts.step3"}}</li>
+    </ol>
+    {{if .Enabled}}<div class="notice" style="margin-top:14px"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg><span data-i18n="shortcuts.rotateWarn">{{t $.Locale "shortcuts.rotateWarn"}}</span></div>{{end}}
+  </div>
+
+  <!-- devices -->
+  <div class="card">
+    <h2 data-i18n="shortcuts.devicesTitle">{{t $.Locale "shortcuts.devicesTitle"}}</h2>
+    <p class="sub"><span data-i18n="shortcuts.deviceBody">{{t $.Locale "shortcuts.deviceBody"}}</span>
+      {{if .Devices}} · <span data-i18n="shortcuts.onlineCount">{{t $.Locale "shortcuts.onlineCount" "online" .OnlineCount "total" (len .Devices)}}</span>{{end}}</p>
+    {{if .Devices}}
+    <table>
+      <thead><tr><th data-i18n="shortcuts.devicesTitle">{{t $.Locale "shortcuts.devicesTitle"}}</th><th>UDID</th><th data-i18n="shortcuts.deviceState">{{t $.Locale "shortcuts.deviceState"}}</th></tr></thead>
+      <tbody>
+      {{range .Devices}}
+        <tr>
+          <td>{{if .Name}}{{.Name}}{{else}}{{.UDID}}{{end}}</td>
+          <td><code>{{.UDID}}</code></td>
+          <td>{{if .Online}}<span class="pill on" data-i18n="shortcuts.deviceOnline">{{t $.Locale "shortcuts.deviceOnline"}}</span>{{else}}<span class="pill off" data-i18n="shortcuts.deviceOffline">{{t $.Locale "shortcuts.deviceOffline"}}</span>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="sub" data-i18n="shortcuts.devicesEmpty">{{t $.Locale "shortcuts.devicesEmpty"}}</p>
+    {{end}}
+  </div>
+
+  <!-- params -->
+  <div class="card">
+    <h2 data-i18n="shortcuts.paramsTitle">{{t $.Locale "shortcuts.paramsTitle"}}</h2>
+    <table>
+      <thead><tr><th data-i18n="shortcuts.paramName">{{t $.Locale "shortcuts.paramName"}}</th><th data-i18n="shortcuts.paramMeaning">{{t $.Locale "shortcuts.paramMeaning"}}</th></tr></thead>
+      <tbody>
+        <tr><td><code>device</code></td><td data-i18n="shortcuts.paramDevice">{{t $.Locale "shortcuts.paramDevice"}}</td></tr>
+        <tr><td><code>mode</code></td><td data-i18n="shortcuts.paramMode">{{t $.Locale "shortcuts.paramMode"}}</td></tr>
+        <tr><td><code>format</code></td><td data-i18n="shortcuts.paramFormat">{{t $.Locale "shortcuts.paramFormat"}}</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- status -->
+  <div class="card">
+    <h2 data-i18n="shortcuts.statusTitle">{{t $.Locale "shortcuts.statusTitle"}}</h2>
+    <p class="sub" data-i18n="shortcuts.statusBody">{{t $.Locale "shortcuts.statusBody"}}</p>
+    {{if .Enabled}}<div class="urlbox"><div class="mono">{{.StatusURL}}</div></div>{{end}}
+  </div>
+
+  <!-- curl -->
+  <div class="card">
+    <h2 data-i18n="shortcuts.curlTitle">{{t $.Locale "shortcuts.curlTitle"}}</h2>
+    <div class="urlbox">
+      <div class="mono">curl -s "{{if .Enabled}}{{.HookURL}}{{else}}http://&lt;host&gt;:9000/hooks/backup?token=&lt;token&gt;{{end}}"</div>
+      <div class="mono" style="margin-top:8px">curl -s "{{if .Enabled}}{{.StatusURL}}{{else}}http://&lt;host&gt;:9000/hooks/status?token=&lt;token&gt;{{end}}"</div>
+    </div>
+  </div>
+
+  <div style="text-align:center;margin-top:24px"><a href="/" style="display:inline-flex;align-items:center;gap:5px;color:#6F7E8C;text-decoration:none;font-size:12.5px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="common.console">{{t $.Locale "common.console"}}</span></a></div>
+</div>
+<footer style="max-width:860px;margin:22px auto 0;text-align:center;color:#718090;font-size:12px">
+  iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer" style="color:#5B6F91"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
+</footer>
+</div>
+
+<script>
+function tr(key, params){ return IOSBKI18n.t(key, params); }
+function setLang(l){ IOSBKI18n.setLocale(l); }
+window.addEventListener('iosbk:localechange', function(){ IOSBKI18n.apply(); });
+var csrf = document.querySelector('meta[name="iosbk-csrf"]').content;
+
+function showResult(ok, text){
+  var box = document.getElementById('result');
+  box.classList.remove('hidden');
+  box.classList.toggle('ok', !!ok);
+  box.classList.toggle('bad', !ok);
+  box.textContent = text;
+}
+
+async function act(action){
+  if(action === 'disable' && !confirm(tr('shortcuts.disable') + '?')){ return; }
+  try {
+    var res = await fetch('/api/hook', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-IOSBK-CSRF': csrf, 'Sec-Fetch-Site': 'same-origin'},
+      body: JSON.stringify({action: action})
+    });
+    var data = await res.json();
+    if(!res.ok){ showResult(false, data.error || tr('shortcuts.actionFailed')); return; }
+    window.location.reload();
+  } catch (err) {
+    showResult(false, String(err));
+  }
+}
+
+function copyUrl(){
+  var text = document.getElementById('hookUrl').textContent.trim();
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){ showResult(true, tr('shortcuts.copied')); }, function(){ showResult(false, text); });
+    return;
+  }
+  showResult(true, text);
+}
+
+async function testNow(){
+  var btn = document.getElementById('testBtn');
+  btn.disabled = true;
+  try {
+    var res = await fetch(document.getElementById('hookUrl').textContent.trim(), {method: 'GET', headers: {'Accept': 'application/json'}});
+    var data = await res.json();
+    var text = data.message || data.error || JSON.stringify(data);
+    if(data.device && data.device.name){ text = data.device.name + ' · ' + text; }
+    showResult(res.ok, text);
+  } catch (err) {
+    showResult(false, String(err));
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>

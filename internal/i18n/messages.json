@@ -191,7 +191,18 @@
     "api.connector_claim_failed": "The connector handshake failed. Create a new pairing code and retry.",
     "api.connector_pair_record_permission": "USB pairing succeeded, but the connector could not read local lockdown records for Wi-Fi sync. Re-run with administrator privileges and a new pairing code.",
     "api.connector_pair_record_save_failed": "USB pairing succeeded, but the server could not save the pairing record to /var/lib/lockdown for Wi-Fi sync. Check disk space and directory permissions.",
-    "api.invalid_request": "The request is invalid. Check the client and retry."
+    "api.invalid_request": "The request is invalid. Check the client and retry.",
+    "api.hook_not_configured": "Trigger URLs are not configured. Create one under Settings → Shortcuts.",
+    "api.hook_token_required": "This request is missing the trigger token.",
+    "api.hook_token_invalid": "The trigger token is not valid.",
+    "api.hook_rate_limited": "Too many invalid trigger attempts. Retry in {minutes} minute(s).",
+    "api.hook_device_missing": "No device matched “{device}”.",
+    "api.hook_device_offline": "No online device can be backed up right now. Connect the phone and retry.",
+    "api.hook_device_ambiguous": "{count} devices are online. Add device=<udid> to choose one.",
+    "api.hook_unavailable": "The secret store is unavailable, so trigger URLs cannot be created or used.",
+    "api.hook_enabled": "Trigger URL is ready.",
+    "api.hook_disabled": "Trigger URL disabled.",
+    "api.hook_rotated": "Trigger URL regenerated."
   },
   "zh-CN": {
     "api.operation_failed": "操作未能完成，请重试或查看服务日志。",
@@ -385,6 +396,17 @@
     "api.connector_claim_failed": "连接器会话握手失败，请重新生成配对码后重试。",
     "api.connector_pair_record_permission": "USB 配对已完成，但连接器无权读取本机配对记录，暂时无法自动同步 Wi-Fi 配对。请使用管理员权限并重新生成配对码后再次运行连接器。",
     "api.connector_pair_record_save_failed": "USB 配对已完成，但服务端无法将配对记录写入 /var/lib/lockdown，暂时无法用于 Wi-Fi 同步。请检查磁盘空间与目录权限。",
-    "api.invalid_request": "请求无效。请检查客户端后重试。"
+    "api.invalid_request": "请求无效。请检查客户端后重试。",
+    "api.hook_not_configured": "尚未创建触发链接，请在“设置 → 快捷指令”中创建。",
+    "api.hook_token_required": "请求缺少触发令牌。",
+    "api.hook_token_invalid": "触发令牌无效。",
+    "api.hook_rate_limited": "失败次数过多，请在 {minutes} 分钟后重试。",
+    "api.hook_device_missing": "没有匹配“{device}”的设备。",
+    "api.hook_device_offline": "当前没有在线设备可备份，请连接手机后重试。",
+    "api.hook_device_ambiguous": "有 {count} 台设备在线，请加 device=<udid> 指定一台。",
+    "api.hook_unavailable": "密钥库不可用，无法创建或使用触发链接。",
+    "api.hook_enabled": "触发链接已就绪。",
+    "api.hook_disabled": "触发链接已停用。",
+    "api.hook_rotated": "触发链接已重新生成。"
   }
 }
