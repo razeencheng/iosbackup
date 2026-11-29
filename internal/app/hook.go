@@ -19,6 +19,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -416,6 +417,23 @@ func writeHookResponse(w http.ResponseWriter, r *http.Request, status int, paylo
 	_, _ = w.Write([]byte(message + "\n"))
 }
 
+// hookDeviceQuery 解析目标设备：优先取路径里写死的设备（/hooks/backup/<device>），
+// 其次回退到 device 查询参数。路径形式让每台手机各有一条固定链接，快捷指令里不用再拼参数。
+func hookDeviceQuery(r *http.Request, prefix string) string {
+	escaped := r.URL.EscapedPath()
+	if strings.HasPrefix(escaped, prefix+"/") {
+		raw := strings.Trim(strings.TrimPrefix(escaped, prefix+"/"), "/")
+		if raw != "" {
+			// 设备名可能含空格、斜杠或中文，恢复成原样再参与匹配。
+			if decoded, err := url.PathUnescape(raw); err == nil {
+				return decoded
+			}
+			return raw
+		}
+	}
+	return hookQueryValue(r, "device")
+}
+
 func (app *application) handleHookBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -423,11 +441,12 @@ func (app *application) handleHookBackup(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
 		return
 	}
-	if _, ok := app.authorizeHookRequest(w, r); !ok {
+	creds, ok := app.authorizeHookRequest(w, r)
+	if !ok {
 		return
 	}
 
-	ref, err := app.resolveHookDevice(hookQueryValue(r, "device"))
+	ref, err := app.resolveHookDevice(hookDeviceQuery(r, "/hooks/backup"))
 	if err != nil {
 		app.writeHookDeviceError(w, r, err)
 		return
@@ -474,7 +493,7 @@ func (app *application) handleHookBackup(w http.ResponseWriter, r *http.Request)
 	payload["device"] = hookDevicePayload(ref)
 	payload["backup_job_id"] = job.id
 	payload["requested_mode"] = job.request.Mode
-	payload["status_url"] = app.hookURL(r, hookQueryValue(r, "token"), ref.UDID, "/hooks/status")
+	payload["status_url"] = app.hookURL(r, creds.Token, ref.UDID, "/hooks/status")
 	writeHookResponse(w, r, http.StatusAccepted, payload)
 }
 
@@ -524,7 +543,7 @@ func (app *application) handleHookStatus(w http.ResponseWriter, r *http.Request)
 	}
 
 	snapshot := app.buildStatusSnapshot()
-	query := hookQueryValue(r, "device")
+	query := hookDeviceQuery(r, "/hooks/status")
 	entries := make([]map[string]any, 0, len(snapshot.Devices))
 	for _, device := range snapshot.Devices {
 		if query != "" && !strings.EqualFold(device.UDID, query) && !strings.EqualFold(device.Name, query) {
@@ -583,19 +602,36 @@ func hookStatusEntry(device deviceStatusDTO) map[string]any {
 }
 
 // hookURL 构造可在手机上直接打开的绝对地址。
+// 设备写进路径（/hooks/backup/<udid>），这样一条链接就固定对应一台手机。
 func (app *application) hookURL(r *http.Request, token, udid, path string) string {
 	scheme := "http"
 	if requestIsSecure(r) {
 		scheme = "https"
 	}
-	url := scheme + "://" + r.Host + path
-	if token != "" {
-		url += "?token=" + token
-		if udid != "" {
-			url += "&device=" + udid
-		}
+	if udid != "" {
+		path += "/" + url.PathEscape(udid)
 	}
-	return url
+	absolute := scheme + "://" + r.Host + path
+	if token != "" {
+		absolute += "?token=" + token
+	}
+	return absolute
+}
+
+// hookDeviceLinks 为每台已知设备生成一条绑定链接，供设置页展示与扫码。
+func (app *application) hookDeviceLinks(r *http.Request, token string) []map[string]any {
+	refs := app.hookDeviceRefs()
+	links := make([]map[string]any, 0, len(refs))
+	for _, ref := range refs {
+		links = append(links, map[string]any{
+			"udid":       ref.UDID,
+			"name":       ref.Name,
+			"online":     ref.Online,
+			"url":        app.hookURL(r, token, ref.UDID, "/hooks/backup"),
+			"status_url": app.hookURL(r, token, ref.UDID, "/hooks/status"),
+		})
+	}
+	return links
 }
 
 type hookActionRequest struct {
@@ -681,6 +717,7 @@ func (app *application) renderHookConfig(w http.ResponseWriter, r *http.Request,
 	if creds != nil {
 		payload["url"] = app.hookURL(r, creds.Token, "", "/hooks/backup")
 		payload["status_url"] = app.hookURL(r, creds.Token, "", "/hooks/status")
+		payload["links"] = app.hookDeviceLinks(r, creds.Token)
 		payload["created_at"] = creds.CreatedAt
 		payload["rotated_count"] = creds.RotatedCount
 	}

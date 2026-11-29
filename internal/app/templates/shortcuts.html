@@ -40,6 +40,14 @@
   #result{margin-top:12px;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
   #result.ok{color:#0B7565}
   #result.bad{color:#9F231C}
+  .linkrow{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;border:1px solid #E4EBF2;border-radius:var(--iosbk-radius);padding:14px;margin-top:12px;background:#FCFDFE}
+  .linkmain{flex:1;min-width:0}
+  .linkhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;font-weight:600}
+  .urltext{margin-top:8px;color:#3B4B5C}
+  .hint{font-size:11.5px;color:#718090;margin-top:9px;line-height:1.6}
+  .qrcell{flex:none;background:#fff;border:1px solid #E4EBF2;border-radius:8px;padding:5px}
+  .qrcell svg{display:block;width:132px;height:132px}
+  @media (max-width:600px){.linkrow{flex-direction:column-reverse}.qrcell{align-self:center}}
 </style>
 <script src="/static/i18n.js?v={{.Version}}"></script>
 <script src="/static/ui-messages.js?v={{.Version}}"></script>
@@ -67,7 +75,7 @@
     </div>
   </div>
 
-  <!-- state -->
+  <!-- state + per-device links -->
   <div class="card">
     <div class="row" style="justify-content:space-between">
       <div>
@@ -89,21 +97,57 @@
       <span><b data-i18n="shortcuts.unavailableTitle">{{t $.Locale "shortcuts.unavailableTitle"}}</b><br><span data-i18n="shortcuts.unavailableBody">{{t $.Locale "shortcuts.unavailableBody"}}</span></span>
     </div>
     {{else if .Enabled}}
-    <div class="urlbox">
-      <div class="mono" id="hookUrl">{{.HookURL}}</div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn primary" onclick="copyUrl()"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="shortcuts.copy">{{t $.Locale "shortcuts.copy"}}</span></button>
-        <button class="btn" id="testBtn" onclick="testNow()"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.test">{{t $.Locale "shortcuts.test"}}</span></button>
-        <button class="btn" onclick="act('rotate')"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="shortcuts.rotate">{{t $.Locale "shortcuts.rotate"}}</span></button>
-        <button class="btn danger" onclick="act('disable')"><span data-i18n="shortcuts.disable">{{t $.Locale "shortcuts.disable"}}</span></button>
+
+      {{if .DeviceLinks}}
+      <div style="margin-top:14px">
+        <div style="font-size:12.5px;color:#718090" data-i18n="shortcuts.deviceLinksBody">{{t $.Locale "shortcuts.deviceLinksBody"}}</div>
+        {{range .DeviceLinks}}
+        <div class="linkrow">
+          <div class="linkmain">
+            <div class="linkhead">
+              <span>{{if .Name}}{{.Name}}{{else}}{{.UDID}}{{end}}</span>
+              {{if .Online}}<span class="pill on" data-i18n="shortcuts.deviceOnline">{{t $.Locale "shortcuts.deviceOnline"}}</span>{{else}}<span class="pill off" data-i18n="shortcuts.deviceOffline">{{t $.Locale "shortcuts.deviceOffline"}}</span>{{end}}
+            </div>
+            <div class="mono urltext" id="hookUrl-{{.UDID}}">{{.URL}}</div>
+            <div class="row" style="margin-top:9px">
+              <button class="btn primary" data-url="{{.URL}}" onclick="copyUrl(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="shortcuts.copy">{{t $.Locale "shortcuts.copy"}}</span></button>
+              <button class="btn" data-url="{{.URL}}" onclick="testNow(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.test">{{t $.Locale "shortcuts.test"}}</span></button>
+            </div>
+            <div class="hint"><span data-i18n="shortcuts.boundHint">{{t $.Locale "shortcuts.boundHint"}}</span><br><code>{{.UDID}}</code></div>
+          </div>
+          <div class="qrcell" role="img" aria-label="{{t $.Locale "shortcuts.qrAlt"}}" data-i18n-aria="shortcuts.qrAlt">{{.QRCode}}</div>
+        </div>
+        {{end}}
+        <div class="hint" style="margin-top:10px" data-i18n="shortcuts.scanHint">{{t $.Locale "shortcuts.scanHint"}}</div>
       </div>
-      <div style="font-size:11.5px;color:#718090;margin-top:9px">
-        <span data-i18n="shortcuts.testHint">{{t $.Locale "shortcuts.testHint"}}</span>
-        · <span data-i18n="shortcuts.createdAt">{{t $.Locale "shortcuts.createdAt"}}</span>: {{.CreatedAt}}
-        {{if .Rotated}}· <span data-i18n="shortcuts.rotatedCount">{{t $.Locale "shortcuts.rotatedCount" "count" .Rotated}}</span>{{end}}
+      {{else}}
+      <div class="urlbox">
+        <div style="display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
+          <div style="flex:1;min-width:0">
+            <div class="mono" id="hookUrl">{{.HookURL}}</div>
+            <div class="hint" data-i18n="shortcuts.genericBody">{{t $.Locale "shortcuts.genericBody"}}</div>
+          </div>
+          {{if .HookQR}}<div class="qrcell" role="img" aria-label="{{t $.Locale "shortcuts.qrAlt"}}" data-i18n-aria="shortcuts.qrAlt">{{.HookQR}}</div>{{end}}
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" data-url="{{.HookURL}}" onclick="copyUrl(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="shortcuts.copy">{{t $.Locale "shortcuts.copy"}}</span></button>
+          <button class="btn" data-url="{{.HookURL}}" onclick="testNow(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.test">{{t $.Locale "shortcuts.test"}}</span></button>
+        </div>
       </div>
-    </div>
-    <div id="result" class="hidden" role="status" aria-live="polite"></div>
+      {{end}}
+
+      <div class="row" style="margin-top:14px;justify-content:space-between">
+        <div class="row">
+          <button class="btn" onclick="act('rotate')"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="shortcuts.rotate">{{t $.Locale "shortcuts.rotate"}}</span></button>
+          <button class="btn danger" onclick="act('disable')"><span data-i18n="shortcuts.disable">{{t $.Locale "shortcuts.disable"}}</span></button>
+        </div>
+        <div style="font-size:11.5px;color:#718090">
+          <span data-i18n="shortcuts.testHint">{{t $.Locale "shortcuts.testHint"}}</span>
+          · <span data-i18n="shortcuts.createdAt">{{t $.Locale "shortcuts.createdAt"}}</span>: {{.CreatedAt}}
+          {{if .Rotated}}· <span data-i18n="shortcuts.rotatedCount">{{t $.Locale "shortcuts.rotatedCount" "count" .Rotated}}</span>{{end}}
+        </div>
+      </div>
+      <div id="result" class="hidden" role="status" aria-live="polite"></div>
     {{else}}
     <div class="urlbox">
       <p class="sub" style="margin:0" data-i18n="shortcuts.emptyBody">{{t $.Locale "shortcuts.emptyBody"}}</p>
@@ -170,15 +214,23 @@
   <div class="card">
     <h2 data-i18n="shortcuts.statusTitle">{{t $.Locale "shortcuts.statusTitle"}}</h2>
     <p class="sub" data-i18n="shortcuts.statusBody">{{t $.Locale "shortcuts.statusBody"}}</p>
-    {{if .Enabled}}<div class="urlbox"><div class="mono">{{.StatusURL}}</div></div>{{end}}
+    {{if .Enabled}}
+    <div class="urlbox">
+      {{if .DeviceLinks}}
+        {{range .DeviceLinks}}<div class="mono" style="margin-bottom:6px">{{if .Name}}{{.Name}}: {{end}}{{.StatusURL}}</div>{{end}}
+      {{else}}
+        <div class="mono">{{.StatusURL}}</div>
+      {{end}}
+    </div>
+    {{end}}
   </div>
 
   <!-- curl -->
   <div class="card">
     <h2 data-i18n="shortcuts.curlTitle">{{t $.Locale "shortcuts.curlTitle"}}</h2>
     <div class="urlbox">
-      <div class="mono">curl -s "{{if .Enabled}}{{.HookURL}}{{else}}http://&lt;host&gt;:9000/hooks/backup?token=&lt;token&gt;{{end}}"</div>
-      <div class="mono" style="margin-top:8px">curl -s "{{if .Enabled}}{{.StatusURL}}{{else}}http://&lt;host&gt;:9000/hooks/status?token=&lt;token&gt;{{end}}"</div>
+      <div class="mono">curl -s "{{if .Enabled}}{{.HookURL}}{{else}}http://&lt;host&gt;:9000/hooks/backup/&lt;udid&gt;?token=&lt;token&gt;{{end}}"</div>
+      <div class="mono" style="margin-top:8px">curl -s "{{if .Enabled}}{{.StatusURL}}{{else}}http://&lt;host&gt;:9000/hooks/status/&lt;udid&gt;?token=&lt;token&gt;{{end}}"</div>
     </div>
   </div>
 
@@ -203,6 +255,12 @@ function showResult(ok, text){
   box.textContent = text;
 }
 
+function urlOf(el){
+  if(el && el.dataset && el.dataset.url){ return el.dataset.url; }
+  var box = document.getElementById('hookUrl');
+  return box ? box.textContent.trim() : '';
+}
+
 async function act(action){
   if(action === 'disable' && !confirm(tr('shortcuts.disable') + '?')){ return; }
   try {
@@ -219,8 +277,8 @@ async function act(action){
   }
 }
 
-function copyUrl(){
-  var text = document.getElementById('hookUrl').textContent.trim();
+function copyUrl(el){
+  var text = urlOf(el);
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(text).then(function(){ showResult(true, tr('shortcuts.copied')); }, function(){ showResult(false, text); });
     return;
@@ -228,11 +286,10 @@ function copyUrl(){
   showResult(true, text);
 }
 
-async function testNow(){
-  var btn = document.getElementById('testBtn');
-  btn.disabled = true;
+async function testNow(el){
+  if(el){ el.disabled = true; }
   try {
-    var res = await fetch(document.getElementById('hookUrl').textContent.trim(), {method: 'GET', headers: {'Accept': 'application/json'}});
+    var res = await fetch(urlOf(el), {method: 'GET', headers: {'Accept': 'application/json'}});
     var data = await res.json();
     var text = data.message || data.error || JSON.stringify(data);
     if(data.device && data.device.name){ text = data.device.name + ' · ' + text; }
@@ -240,7 +297,7 @@ async function testNow(){
   } catch (err) {
     showResult(false, String(err));
   } finally {
-    btn.disabled = false;
+    if(el){ el.disabled = false; }
   }
 }
 </script>
