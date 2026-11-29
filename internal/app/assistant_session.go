@@ -663,6 +663,9 @@ func (app *application) remoteBridgeConnected() {
 	go func() {
 		app.scanConnection(app.rootCtx, connectionRemote, false)
 		app.broadcastStatus()
+		// 隧道刚连上：对远端设备跑一次配对校验（否则 PairingState 停在 unknown），
+		// 校验通过后由 retryAssistantWiFiSync 补开 Wi-Fi 同步。
+		app.pairRemoteDevices()
 		app.retryAssistantWiFiSync()
 	}()
 }

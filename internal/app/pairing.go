@@ -288,3 +288,19 @@ func (app *application) resetAssistantWiFiSyncAttempts() {
 	app.wifiSyncAttempted = make(map[string]bool)
 	app.mu.Unlock()
 }
+
+// pairRemoteDevices 隧道连上后对在线的远端设备做配对校验（复用 pairDeviceAndUpdateInfo：
+// 校验 → 必要时配对 → 刷新名称/电量）。与 RefreshDevices 对本地设备的处理一致。
+func (app *application) pairRemoteDevices() {
+	app.mu.RLock()
+	var queue []device
+	for _, d := range app.devices {
+		if d.RemoteConnection && d.IsOnline && !d.PresenceUnknown {
+			queue = append(queue, *d)
+		}
+	}
+	app.mu.RUnlock()
+	for _, d := range queue {
+		app.pairDeviceAndUpdateInfo(d, app.deviceRefreshGeneration)
+	}
+}
