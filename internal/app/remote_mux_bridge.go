@@ -105,13 +105,14 @@ func (b *remoteMuxBridge) Start() error {
 	b.mu.Lock()
 	b.listener = listener
 	b.mu.Unlock()
-	go b.acceptLoop()
+	// 传参避免 acceptLoop 与 Close 并发读写 b.listener（-race 已证实）。
+	go b.acceptLoop(listener)
 	return nil
 }
 
-func (b *remoteMuxBridge) acceptLoop() {
+func (b *remoteMuxBridge) acceptLoop(listener net.Listener) {
 	for {
-		conn, err := b.listener.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}

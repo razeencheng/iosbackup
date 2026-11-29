@@ -387,6 +387,9 @@ func (app *application) statusPoller(ctx context.Context) {
 			app.mu.RLock()
 			pending := app.connectionRefreshPending
 			app.mu.RUnlock()
+			if app.remoteBridgeEnabled() {
+				app.requestAssistantPairRecords()
+			}
 			if newOnline || pending || time.Since(lastDetail) >= detailPollInterval {
 				scheduleDetails()
 				lastDetail = time.Now()

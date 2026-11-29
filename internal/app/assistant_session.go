@@ -615,8 +615,11 @@ func (app *application) handleAssistantWS(w http.ResponseWriter, r *http.Request
 		if bridge != nil {
 			bridge.Close()
 		}
-		// 隧道结束：允许下次连接重新尝试开启 Wi-Fi 同步。
+		// 隧道结束：允许下次连接重新尝试开启 Wi-Fi 同步、重新请求配对记录。
 		app.resetAssistantWiFiSyncAttempts()
+		app.mu.Lock()
+		app.pairRecordRequested = make(map[string]bool)
+		app.mu.Unlock()
 		app.broadcastStatus()
 	}()
 
@@ -788,20 +791,28 @@ const assistantControlStreamID uint32 = 0
 
 // requestAssistantPairRecords 对「远端可见但本机无记录」的设备请求配对记录。
 func (app *application) requestAssistantPairRecords() {
+	app.mu.Lock()
+	if app.pairRecordRequested == nil {
+		app.pairRecordRequested = make(map[string]bool)
+	}
+	app.mu.Unlock()
 	app.mu.RLock()
 	var missing []string
 	for udid, d := range app.devices {
 		if d == nil || !d.RemoteConnection || !d.IsOnline {
 			continue
 		}
+		if app.pairRecordRequested[udid] {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(app.lockdownPath(), udid+".plist")); err != nil {
+			app.pairRecordRequested[udid] = true
 			missing = append(missing, udid)
 		}
 	}
-	m := app.assistantManagerUnsafe()
 	var tunnel *wsConn
-	if m != nil {
-		tunnel = m.tunnel
+	if app.assistant != nil {
+		tunnel = app.assistant.tunnel
 	}
 	app.mu.RUnlock()
 	if tunnel == nil || len(missing) == 0 {

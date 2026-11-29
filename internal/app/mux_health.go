@@ -317,6 +317,10 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 	if created {
 		_ = app.saveConfigs()
 	}
+	// 远端后端扫描成功：对配对状态未知的设备补校验（隧道刚连上时首次常失败）。
+	if backend == connectionRemote && result.err == nil {
+		app.scheduleRemotePairing()
+	}
 	if result.err != nil && previous != "suspect" && previous != "unhealthy" {
 		app.addWarnLog("SYSTEM", fmt.Sprintf("event=connection.query_failed backend=%d generation=%d scan=%d code=%s", backend, result.generation, result.sequence, result.code))
 	}

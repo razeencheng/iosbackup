@@ -289,6 +289,37 @@ func (app *application) resetAssistantWiFiSyncAttempts() {
 	app.mu.Unlock()
 }
 
+// scheduleRemotePairing 远端扫描成功后，对「配对状态未知」的在设备补一次校验。
+// 隧道刚连上时首次扫描常因 muxer 未就绪而失败（admission 拒绝），
+// 单次触发会永久停在 unknown，因此改为跟随扫描成功事件重试。
+// 同一时刻只允许一个补校验在跑；失败后状态变为 failed，不再重复触发。
+func (app *application) scheduleRemotePairing() {
+	if !app.remotePairingMu.TryLock() {
+		return
+	}
+	app.mu.RLock()
+	need := false
+	for udid, d := range app.devices {
+		if d == nil || !d.RemoteConnection || !d.IsOnline || d.PresenceUnknown {
+			continue
+		}
+		state := app.deviceOperationStates[udid].PairingState
+		if state == "" || state == pairingStateUnknown {
+			need = true
+			break
+		}
+	}
+	app.mu.RUnlock()
+	if !need {
+		app.remotePairingMu.Unlock()
+		return
+	}
+	go func() {
+		defer app.remotePairingMu.Unlock()
+		app.pairRemoteDevices()
+	}()
+}
+
 // pairRemoteDevices 隧道连上后对在线的远端设备做配对校验（复用 pairDeviceAndUpdateInfo：
 // 校验 → 必要时配对 → 刷新名称/电量）。与 RefreshDevices 对本地设备的处理一致。
 func (app *application) pairRemoteDevices() {

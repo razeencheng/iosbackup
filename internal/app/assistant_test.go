@@ -364,3 +364,36 @@ func TestHandleAssistantControlMessageInstallsRecord(t *testing.T) {
 		t.Fatal("非法 UDID 不应写文件")
 	}
 }
+
+// TestScheduleRemotePairingRetriesUnknownState presence 扫描成功后应补配对校验：
+// 隧道刚连上时首次扫描常失败，单次触发会让设备永久停在 unknown。
+func TestScheduleRemotePairingRetriesUnknownState(t *testing.T) {
+	app := newAssistantTestApplication(t)
+	app.mu.Lock()
+	app.devices["AAAABBBB-1111222233334444"] = &device{
+		UDID: "AAAABBBB-1111222233334444", Connection: connectTypeUSB,
+		IsOnline: true, RemoteConnection: true,
+	}
+	app.deviceOperationStates["AAAABBBB-1111222233334444"] = deviceOperationState{PairingState: pairingStateUnknown}
+	app.mu.Unlock()
+
+	done := make(chan struct{}, 1)
+	go func() {
+		app.scheduleRemotePairing()
+		// 等待去重锁释放（后台补校验结束）后确认状态已离开 unknown。
+		app.remotePairingMu.Lock()
+		app.remotePairingMu.Unlock()
+		done <- struct{}{}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("补配对校验未完成")
+	}
+	app.mu.RLock()
+	state := app.deviceOperationStates["AAAABBBB-1111222233334444"].PairingState
+	app.mu.RUnlock()
+	if state == pairingStateUnknown || state == "" {
+		t.Fatalf("配对状态仍为 unknown: %q", state)
+	}
+}

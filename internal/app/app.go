@@ -224,6 +224,10 @@ type application struct {
 	wifiSyncAttempted map[string]bool
 	// lockdownDir 配对记录目录；空时用 dirLockdown（测试可注入临时目录）。
 	lockdownDir string
+	// pairRecordRequested 本次隧道内已请求过的配对记录（app.mu 保护）。
+	pairRecordRequested map[string]bool
+	// remotePairingMu 远端设备补配对校验的去重锁。
+	remotePairingMu sync.Mutex
 }
 
 // NewApp 创建新的应用实例
