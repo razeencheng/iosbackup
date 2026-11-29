@@ -180,7 +180,13 @@
     "api.history_check_unknown": "Backup encryption is unknown, so a file-manifest check is unavailable. This does not establish whether the backup is restorable.",
     "api.history_capacity": "There is not enough space for an independent backup. Existing history has been preserved.",
     "api.history_session_expired": "This session expired or the server restarted. Start the operation again.",
-    "api.notification_channel_context": "Notification channel “{name}” ({channel}): {reason}"
+    "api.notification_channel_context": "Notification channel “{name}” ({channel}): {reason}",
+    "api.assistant_disabled": "Remote USB pairing assistant is disabled. Set IOSBK_ASSISTANT_ENABLED=true to enable it.",
+    "api.assistant_code_consumed": "This pairing code was already used. Create a new session and retry.",
+    "api.assistant_code_expired": "This pairing code has expired. Create a new session and retry.",
+    "api.assistant_code_invalid": "The pairing code is invalid. Check the code shown on the server page and retry.",
+    "api.assistant_session_conflict": "The operation could not be completed. Retry or check the server logs.",
+    "api.invalid_request": "The request is invalid. Check the client and retry."
   },
   "zh-CN": {
     "api.operation_failed": "操作未能完成，请重试或查看服务日志。",
@@ -363,6 +369,12 @@
     "api.history_check_unknown": "无法确认备份的加密状态，暂不能检查文件清单；这并不表示备份无法恢复。",
     "api.history_capacity": "空间不足，无法建立独立备份；已有历史已保留。",
     "api.history_session_expired": "会话已过期或服务已重启，请重新发起操作。",
-    "api.notification_channel_context": "通知渠道“{name}”（{channel}）：{reason}"
+    "api.notification_channel_context": "通知渠道“{name}”（{channel}）：{reason}",
+    "api.assistant_disabled": "远程 USB 配对助手未启用。请设置 IOSBK_ASSISTANT_ENABLED=true 后重试。",
+    "api.assistant_code_consumed": "该配对码已被使用。请新建会话后重试。",
+    "api.assistant_code_expired": "该配对码已过期。请新建会话后重试。",
+    "api.assistant_code_invalid": "配对码无效。请核对页面显示的配对码后重试。",
+    "api.assistant_session_conflict": "操作未能完成。请重试或查看服务器日志。",
+    "api.invalid_request": "请求无效。请检查客户端后重试。"
   }
 }

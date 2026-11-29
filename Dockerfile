@@ -134,6 +134,15 @@ RUN cd /build/iosbk-tools && \
         -o /usr/local/bin/ideviceassertion \
         $(pkg-config --cflags --libs libimobiledevice-1.0 libplist-2.0)
 
+# idevice_wifi_sync：切换设备侧 EnableWifiConnections（远程配对后启用 Wi-Fi 同步）。
+# 仅依赖 libimobiledevice lockdown 公共 API；随远程配对助手流程在容器内调用。
+COPY tools/idevice_wifi_sync.c /build/iosbk-tools/idevice_wifi_sync.c
+RUN cd /build/iosbk-tools && \
+    cc -std=c11 -Wall -Wextra -Werror \
+        idevice_wifi_sync.c \
+        -o /usr/local/bin/idevice_wifi_sync \
+        $(pkg-config --cflags --libs libimobiledevice-1.0 libplist-2.0)
+
 # libgeneral + usbmuxd2(USB 守护进程, --without-wifi)
 # 版本化补丁: 规避继承可变参数构造函数(usbmuxd2 上游未修)。
 ARG LIBGENERAL_REF
@@ -249,6 +258,16 @@ RUN test -n "${IOSBK_BUILD_DATE}" \
     && test -n "${IOSBK_VERSION}" \
     && GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath -ldflags="-w -s -X iosbackup/internal/buildinfo.Version=${IOSBK_VERSION} -X iosbackup/internal/buildinfo.BuildDate=${IOSBK_BUILD_DATE} -X iosbackup/internal/buildinfo.Commit=${IOSBK_COMMIT} -X iosbackup/internal/buildinfo.SourceURL=${IOSBK_SOURCE_URL}" -o iosbackup ./cmd/iosbackup
 
+# 远程配对助手：五平台静态二进制内嵌进镜像，由 NAS 经 /assistant/download 分发，
+# 不依赖 GitHub Release，内网/离线可用。cmd 包自包含（仅标准库）。
+RUN set -eu; mkdir -p /app/assistant; \
+    for target in windows/amd64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do \
+        os=${target%/*}; arch=${target#*/}; ext=""; [ "$os" = windows ] && ext=".exe"; \
+        CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-w -s" \
+            -o "/app/assistant/iosbk-assistant-${os}-${arch}${ext}" ./cmd/iosbk-assistant; \
+    done; \
+    ls -la /app/assistant/
+
 # -----------------------------------------------------------------------------
 # Stage 4: Dependency analyzer(ldd 收集所有二进制的运行时 .so)
 # -----------------------------------------------------------------------------
@@ -286,6 +305,7 @@ RUN cp /usr/local/bin/ideviceinfo /collected/bin/ || true
 RUN cp /usr/local/bin/idevicepair /collected/bin/ || true
 RUN cp /usr/local/bin/idevicebackup2 /collected/bin/ || true
 RUN cp /usr/local/bin/ideviceassertion /collected/bin/ || true
+RUN cp /usr/local/bin/idevice_wifi_sync /collected/bin/ || true
 RUN cp /usr/local/bin/iproxy /collected/bin/ || true
 RUN cp /usr/local/sbin/usbmuxd /collected/bin/ || true
 RUN cp /usr/bin/sqlite3 /collected/bin/
@@ -418,6 +438,8 @@ COPY --from=deps-analyzer /collected/lib/* /final/usr/local/lib/
 
 # Copy Go application (templates are embedded, no need to copy template files)
 COPY --from=go-builder /app/iosbackup /final/app/iosbackup
+# 远程配对助手二进制（五平台），供 /assistant/download 分发
+COPY --from=go-builder /app/assistant/ /final/app/assistant/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /final/usr/share/licenses/iosbackup/
 COPY third_party/licenses/ /final/usr/share/licenses/iosbackup/third_party/
 COPY third_party/netmuxd-cargo-licenses.tsv /final/usr/share/licenses/iosbackup/third_party/

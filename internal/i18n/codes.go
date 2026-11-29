@@ -4,6 +4,11 @@
 package i18n
 
 const (
+	AssistantCodeConsumed                 = "api.assistant_code_consumed"
+	AssistantCodeExpired                  = "api.assistant_code_expired"
+	AssistantCodeInvalid                  = "api.assistant_code_invalid"
+	AssistantDisabled                     = "api.assistant_disabled"
+	AssistantSessionConflict              = "api.assistant_session_conflict"
 	BackupAutoHeld                        = "api.backup_auto_held"
 	BackupAutoResumed                     = "api.backup_auto_resumed"
 	BackupBusy                            = "api.backup_busy"
@@ -97,6 +102,7 @@ const (
 	InvalidCursor                         = "api.invalid_cursor"
 	InvalidForm                           = "api.invalid_form"
 	InvalidJSON                           = "api.invalid_json"
+	InvalidRequest                        = "api.invalid_request"
 	InvalidUDID                           = "api.invalid_udid"
 	IPConnectionFailed                    = "api.ip_connection_failed"
 	IPDeviceOffline                       = "api.ip_device_offline"

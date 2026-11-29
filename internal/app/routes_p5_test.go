@@ -28,6 +28,7 @@ type homePayload struct {
 	SourceURL                     string
 	CSRFToken                     string
 	AuthEnabled                   bool
+	AssistantEnabled              bool
 }
 
 func renderIndex(t *testing.T, p homePayload) string {

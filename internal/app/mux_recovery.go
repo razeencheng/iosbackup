@@ -27,6 +27,10 @@ func (app *application) connectionAdmissionUnsafe(d *device) error {
 		if isNetworkConnection(d.Connection) {
 			backend = connectionWiFi
 		}
+		// 远端隧道设备检查 backend=2 的健康；隧道断开即不可用。
+		if d.RemoteConnection {
+			backend = connectionRemote
+		}
 		s := app.connectionServices[app.connectionBackend(backend)]
 		if d.PresenceUnknown || (s.scan.sequence != 0 && (s.scan.err != nil || s.scan.generation != s.generation)) {
 			return errConnectionUnavailable

@@ -58,6 +58,7 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_NETMUXD_LOG_LEVEL` | `warn` | `warn` | error / warn / info / debug / trace；仅 netmuxd 日志。 |
 | `IOSBK_WIFI_POWER_ASSERTION` | `true` | `true` | true / false；程序自动请求 Wi-Fi 防休眠，不要求用户持续亮屏；仍需按手机提示完成授权，不保证所有设备与网络均可无人值守。 |
 | `IOSBK_MIN_FREE_BYTES` | `0` | `0` | 无符号 64 位整数；当前仅解析保存，未接入空间检查。设置它不会阻止磁盘写满。 |
+| `IOSBK_ASSISTANT_ENABLED` | `true` | `true` | true / false；启用远程 USB 配对助手（[使用指南](../REMOTE_PAIRING.zh-CN.md)）。默认开启，未使用时无副作用：`/assistant/ws` 只接受有效会话令牌，`/api/assistant/exchange` 只接受有效的 8 位配对码。设为 false 可同时关闭这两个端点。 |
 | `IOSBK_WEBHOOK_ALLOW_CIDRS` | `—` | `—` | 逗号分隔的私网 CIDR；只放行必要范围，回环/链路本地等仍禁止。 |
 
 认证启用时按下文规则使用已有密码，或为新实例生成密码；找回方法见[安装与登录](installation.zh-CN.md)。Web 会话有效期为 12 小时且保存在内存中，重启后需要重新登录。

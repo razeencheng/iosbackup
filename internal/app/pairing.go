@@ -120,6 +120,39 @@ func (app *application) pairDeviceInTask(device *device) {
 	if app.attemptPairingInTask(device, setState, true) == pairingStateWaitingForTrust {
 		go app.retryPairAfterTrust(device.UDID)
 	}
+	// 远程配对链路：配对成功后立即回填会话状态并启用 Wi-Fi 同步（可失败，不阻塞）。
+	if device.RemoteConnection {
+		app.completeAssistantPairing(device)
+	}
+}
+
+// completeAssistantPairing 远程配对成功后：更新助手会话状态、
+// 尝试 idevice_wifi_sync on（经 bridge socket 的 USB 连接执行），并刷新设备列表。
+// WiFi 同步开启失败仅记录日志——用户仍可手动重试，不影响配对结果。
+func (app *application) completeAssistantPairing(device *device) {
+	app.mu.Lock()
+	m := app.assistantManagerUnsafe()
+	var session *assistantSession
+	for _, item := range m.sessions {
+		if item.CodeUsed && item.State == assistantStateConnected {
+			if session == nil || item.CreatedAt.After(session.CreatedAt) {
+				session = item
+			}
+		}
+	}
+	if session != nil {
+		session.State = assistantStatePaired
+		session.UDID = device.UDID
+	}
+	app.mu.Unlock()
+	if session == nil {
+		return
+	}
+	app.addInfoLog(device.UDID, "event=assistant.pairing_completed")
+	app.enableAssistantWiFiSync(device)
+	// 立即刷新设备列表，让新设备出现在页面（经 remote 后端枚举）。
+	app.remoteBridgeConnected()
+	app.broadcastStatus()
 }
 
 // 一次校验/配对流程，供手动操作和信任重试共用。网络连接始终只校验。
@@ -206,4 +239,99 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 		}
 	}
 	setState(udid, pairingStateFailed, "pair_timeout", "等待设备确认信任超时，请确认后重试")
+}
+
+// enableAssistantWiFiSync 打开设备侧 EnableWifiConnections，让 NAS 拔线后能经 Wi-Fi 发现它。
+// 幂等：可在配对完成后、也可在隧道重连枚举出已配对设备时重复调用。
+// 失败只记日志（设备锁屏等属于用户可修复状态），不阻塞配对/备份。
+func (app *application) enableAssistantWiFiSync(device *device) {
+	if device == nil || !device.RemoteConnection || !device.IsOnline {
+		return
+	}
+	// runIdeviceCmd 自动注入 -u <UDID> 与 bridge socket 环境变量。
+	out, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, "on")
+	output := strings.TrimSpace(string(out))
+	if err != nil {
+		app.addWarnLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enable_failed error=%v output=%q", err, output))
+		return
+	}
+	app.addInfoLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enabled state=%s", output))
+}
+
+// retryAssistantWiFiSync 隧道（重新）连上后，对已配对且尚未尝试过的远端设备补一次
+// EnableWifiConnections。用户拔线重插即可完成之前因锁屏等原因失败的一步。
+func (app *application) retryAssistantWiFiSync() {
+	app.mu.Lock()
+	if app.wifiSyncAttempted == nil {
+		app.wifiSyncAttempted = make(map[string]bool)
+	}
+	var pending []*device
+	for udid, d := range app.devices {
+		if d == nil || !d.RemoteConnection || !d.IsOnline || app.wifiSyncAttempted[udid] {
+			continue
+		}
+		if app.deviceOperationStates[udid].PairingState != pairingStatePaired {
+			continue
+		}
+		app.wifiSyncAttempted[udid] = true
+		pending = append(pending, cloneDevice(d))
+	}
+	app.mu.Unlock()
+	for _, d := range pending {
+		app.enableAssistantWiFiSync(d)
+	}
+}
+
+// resetAssistantWiFiSyncAttempts 隧道断开时重置，下次连接可再次尝试。
+func (app *application) resetAssistantWiFiSyncAttempts() {
+	app.mu.Lock()
+	app.wifiSyncAttempted = make(map[string]bool)
+	app.mu.Unlock()
+}
+
+// scheduleRemotePairing 远端扫描成功后，对「配对状态未知」的在设备补一次校验。
+// 隧道刚连上时首次扫描常因 muxer 未就绪而失败（admission 拒绝），
+// 单次触发会永久停在 unknown，因此改为跟随扫描成功事件重试。
+// 同一时刻只允许一个补校验在跑；失败后状态变为 failed，不再重复触发。
+func (app *application) scheduleRemotePairing() {
+	if !app.remotePairingMu.TryLock() {
+		return
+	}
+	app.mu.RLock()
+	need := false
+	for udid, d := range app.devices {
+		if d == nil || !d.RemoteConnection || !d.IsOnline || d.PresenceUnknown {
+			continue
+		}
+		state := app.deviceOperationStates[udid].PairingState
+		if state == "" || state == pairingStateUnknown {
+			need = true
+			break
+		}
+	}
+	app.mu.RUnlock()
+	if !need {
+		app.remotePairingMu.Unlock()
+		return
+	}
+	go func() {
+		defer app.remotePairingMu.Unlock()
+		app.pairRemoteDevices()
+	}()
+}
+
+// pairRemoteDevices 隧道连上后对在线的远端设备做配对校验（复用 pairDeviceAndUpdateInfo：
+// 校验 → 必要时配对 → 刷新名称/电量）。与 RefreshDevices 对本地设备的处理一致。
+func (app *application) pairRemoteDevices() {
+	app.mu.RLock()
+	var queue []device
+	for _, d := range app.devices {
+		if d.RemoteConnection && d.IsOnline && !d.PresenceUnknown {
+			queue = append(queue, *d)
+		}
+	}
+	app.mu.RUnlock()
+	for _, d := range queue {
+		app.pairDeviceAndUpdateInfo(d, app.deviceRefreshGeneration)
+	}
 }

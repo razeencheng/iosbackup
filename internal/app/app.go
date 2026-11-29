@@ -14,7 +14,9 @@ const (
 	cmdIdevicePair    = "/usr/local/bin/idevicepair"
 	cmdIdeviceInfo    = "/usr/local/bin/ideviceinfo"
 	cmdIdevicebackup2 = "/usr/local/bin/idevicebackup2"
-	cmdUSBMuxd        = "/usr/local/bin/usbmuxd"
+	// cmdIdeviceWiFiSync 切换设备侧 EnableWifiConnections（远程配对后启用 Wi-Fi 同步）。
+	cmdIdeviceWiFiSync = "/usr/local/bin/idevice_wifi_sync"
+	cmdUSBMuxd         = "/usr/local/bin/usbmuxd"
 
 	dirLockdown = "/var/lib/lockdown"
 	dirRun      = "/var/run"
@@ -42,6 +44,9 @@ type device struct {
 	IsCharging      bool      `json:"is_charging"`
 	// 仅标记显示用的 UDID 兜底，不序列化；不能根据名称文本猜测来源。
 	nameIsFallback bool
+	// RemoteConnection 标记该设备经远程助手隧道可见（backend=2）。
+	// 不序列化；设备命令据此注入 remote-mux-bridge socket。
+	RemoteConnection bool
 }
 
 // BackupConfig 备份配置结构
@@ -155,8 +160,8 @@ type application struct {
 	connectionRefreshPending  bool
 	connectionRefreshRevision uint64
 	connectionPublishMu       sync.Mutex
-	connectionServices        [2]connectionService
-	connectionFlights         [2]*connectionFlight
+	connectionServices        [3]connectionService
+	connectionFlights         [3]*connectionFlight
 	connectionRevision        uint64
 	connectionRecoveryActive  bool
 	connectionTasks           int
@@ -213,6 +218,16 @@ type application struct {
 	deviceRemovalPending       map[string]bool
 	// manifestRows 可注入，生产默认使用 sqlite3 流式读取 Manifest.db。
 	manifestRows backupManifestRowStreamer
+	// assistant 远程配对助手会话状态（app.mu 保护）；nil 表示禁用。
+	assistant *assistantManager
+	// wifiSyncAttempted 本次隧道内已尝试开启 Wi-Fi 同步的设备（app.mu 保护）。
+	wifiSyncAttempted map[string]bool
+	// lockdownDir 配对记录目录；空时用 dirLockdown（测试可注入临时目录）。
+	lockdownDir string
+	// pairRecordRequested 本次隧道内已请求过的配对记录（app.mu 保护）。
+	pairRecordRequested map[string]bool
+	// remotePairingMu 远端设备补配对校验的去重锁。
+	remotePairingMu sync.Mutex
 }
 
 // NewApp 创建新的应用实例
