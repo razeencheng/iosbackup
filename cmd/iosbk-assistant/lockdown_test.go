@@ -16,8 +16,8 @@ func TestReadPairRecordsFiltersUDID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("AAAABBBB-1111222233334444.plist", "wanted")
-	write("CCCCDDDD-5555666677778888.plist", "other")
+	write("AAAA1111BBBB2222CCCC3333.plist", "wanted")
+	write("DDDD4444EEEE5555FFFF6666.plist", "other")
 	write("SystemConfiguration.plist", "sys")
 
 	// 覆盖平台目录：直接把 lockdownDirs 指向临时目录。
@@ -25,20 +25,20 @@ func TestReadPairRecordsFiltersUDID(t *testing.T) {
 	lockdownDirsFn = func() []string { return []string{dir} }
 	defer func() { lockdownDirsFn = orig }()
 
-	records, err := readPairRecords([]string{"AAAABBBB-1111222233334444"})
+	records, err := readPairRecords([]string{"AAAA1111BBBB2222CCCC3333"})
 	if err != nil {
 		t.Fatalf("readPairRecords: %v", err)
 	}
-	if len(records) != 1 || records[0].UDID != "AAAABBBB-1111222233334444" || string(records[0].Plist) != "wanted" {
+	if len(records) != 1 || records[0].UDID != "AAAA1111BBBB2222CCCC3333" || string(records[0].Plist) != "wanted" {
 		t.Fatalf("记录筛选错误: %+v", records)
 	}
 	// UDID 大小写不敏感（iOS 记录常为小写）。
-	records, err = readPairRecords([]string{"aaaabbbb-1111222233334444"})
+	records, err = readPairRecords([]string{"aaaa1111bbbb2222cccc3333"})
 	if err != nil || len(records) != 1 {
 		t.Fatalf("大小写不敏感匹配失败: %v %d", err, len(records))
 	}
 	// 未请求的 UDID 不回传。
-	records, _ = readPairRecords([]string{"ZZZZZZZZ-0000000000000000"})
+	records, _ = readPairRecords([]string{"ZZZZ9999YYYY8888XXXX7777"})
 	if len(records) != 0 {
 		t.Fatalf("不应回传未请求的记录: %+v", records)
 	}
@@ -50,7 +50,7 @@ func TestReadPairRecordsMissingDirIsQuiet(t *testing.T) {
 	lockdownDirsFn = func() []string { return []string{filepath.Join(t.TempDir(), "nope")} }
 	defer func() { lockdownDirsFn = orig }()
 
-	records, err := readPairRecords([]string{"AAAABBBB-1111222233334444"})
+	records, err := readPairRecords([]string{"AAAA1111BBBB2222CCCC3333"})
 	if err != nil || len(records) != 0 {
 		t.Fatalf("目录缺失应静默: records=%v err=%v", records, err)
 	}

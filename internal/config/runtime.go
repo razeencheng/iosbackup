@@ -85,6 +85,8 @@ func Default() Runtime {
 		NetmuxdLogLevel:              defaultNetmuxdLogLevel,
 		WiFiBackend:                  WiFiBackendNetmuxd,
 		WiFiPowerAssertion:           true,
+		// 远程 USB 配对助手默认开启；需要时可用 IOSBK_ASSISTANT_ENABLED=false 关闭。
+		AssistantEnabled: true,
 	}
 }
 

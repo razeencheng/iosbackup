@@ -32,14 +32,14 @@ NAS 的 `/var/lib/lockdown`，之后即使拔掉电脑，NAS 仍可通过 Wi-Fi�
 
 ## 启用方式
 
-在 NAS 的 compose 环境变量中加：
+助手**默认开启**，无需额外配置。如需关闭（同时停用 `/assistant/ws` 与 `/api/assistant/exchange`）：
 
 ```yaml
 environment:
-  IOSBK_ASSISTANT_ENABLED: "true"
+  IOSBK_ASSISTANT_ENABLED: "false"
 ```
 
-重启容器后，页面顶栏菜单会出现「添加设备」。
+容器启动后，页面顶栏菜单会出现「添加设备」。
 
 ## 配对步骤
 
@@ -70,7 +70,7 @@ environment:
 - macOS/Linux 需要系统 usbmuxd（macOS 内置；Linux `sudo apt install usbmuxd`）。
 - 自签名/HTTP 部署：助手加 `--insecure` 跳过 TLS 校验（仅限可信网络）。
 - 每次一条隧道；最多同时 4 个待配对会话；配对码 10 分钟过期、单次消费。
-- 首版仅覆盖「配对」；配对完成后请按 Wi-Fi 备份指南启用无线备份。
+- 配对完成后会自动开启设备侧的 Wi-Fi 同步，并把配对记录同步到 NAS，无需再手动配置。
 
 ## 安全边界
 
@@ -81,11 +81,13 @@ environment:
   仅承载 usbmux 协议字节流与流控制（CLAIM/MUX_DATA/MUX_OPEN/MUX_CLOSE/PING/PONG）。
 - 会话 token 以 HMAC 签名、随会话过期；隧道关闭即失效。
 - 配对流程本身复用 NAS 既有的 idevicepair 路径，不触碰 SystemConfiguration.plist。
+- 配对记录仅在 NAS 缺失时经隧道传输，写入权限 0600；读取遵循「普通用户优先」：
+  Linux `/var/lib/lockdown` 与 Windows `%ProgramData%\Apple\Lockdown` 普通用户可读，
+  macOS 为 root-only，助手会打印具体的 sudo 命令而不是静默失败。
 
-## 构建与 CI
+## 构建与打包
 
-- 助手为 Go 静态编译（`cmd/iosbk-assistant` + `internal/assistant`，仅标准库）。
-- `.github/workflows/assistant.yml` 交叉编译 windows/amd64、darwin/amd64+arm64、
-  linux/amd64+arm64，产物保留在 Actions artifacts（首版不发布 Release）。
-- `tools/idevice_wifi_sync.c` 随镜像构建（Dockerfile builder 阶段编译，
-  deps-analyzer 阶段收集运行时依赖），首版不单独发布。
+- 助手为自包含的 Go 程序（`cmd/iosbk-assistant`），仅使用标准库。
+- 镜像编译全部五个目标（windows/amd64、darwin/amd64+arm64、linux/amd64+arm64），
+  并在 `/assistant/download?os=<windows|darwin|linux>&arch=<amd64|arm64>` 提供下载。
+- `tools/idevice_wifi_sync.c` 在 Dockerfile 的 builder 阶段编译，由 deps-analyzer 阶段收集。

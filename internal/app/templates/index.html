@@ -1354,6 +1354,8 @@ function updateAutoText(){
 
 let latestConnectionSnapshot=null;
 function connectionServiceMessage(service){
+  // 远程配对助手后端：没有助手连接属于常态，不进入连接服务告警横幅。
+  if(service.backend==='assistant') return '';
   var name=service.connection==='usb'?'USB':'Wi-Fi';
   if(service.recovery==='restarting') return tr('action.connectionServiceMessage.restoringTheConnectionServicePlease', {name:name});
   if(service.recovery==='waiting_busy') return tr('action.connectionServiceMessage.connectionServiceWillRecoverAfter', {name:name});

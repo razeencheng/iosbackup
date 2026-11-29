@@ -119,12 +119,24 @@ func TestAssistantSessionCap(t *testing.T) {
 	}
 }
 
-func TestAssistantDisabled(t *testing.T) {
-	app := newApplication() // AssistantEnabled 默认 false
-	if app.remoteBridgeEnabled() {
-		t.Fatal("默认配置下 remoteBridgeEnabled 必须为 false")
+func TestAssistantDefaultOnAndDisable(t *testing.T) {
+	// 默认开启：新部署无需配置即可使用远程配对。
+	app := newApplication()
+	if !app.remoteBridgeEnabled() {
+		t.Fatal("默认配置下 remoteBridgeEnabled 必须为 true")
 	}
-	if _, _, err := app.createAssistantSession(time.Now()); err != errAssistantDisabled {
+	if _, _, err := app.createAssistantSession(time.Now()); err != nil {
+		t.Fatalf("默认开启时建会话应成功, got %v", err)
+	}
+
+	// 显式关闭：会话与兑换都必须拒绝。
+	cfg := defaultRuntimeConfig()
+	cfg.AssistantEnabled = false
+	off := newApplicationWithRuntime(t.Context(), cfg)
+	if off.remoteBridgeEnabled() {
+		t.Fatal("IOSBK_ASSISTANT_ENABLED=false 时必须关闭")
+	}
+	if _, _, err := off.createAssistantSession(time.Now()); err != errAssistantDisabled {
 		t.Fatalf("禁用时应返回 errAssistantDisabled, got %v", err)
 	}
 }
@@ -319,7 +331,7 @@ func TestBackupCommandEnvSelectsSocket(t *testing.T) {
 // TestWriteLockdownRecord 记录以 0600 原子写入，内容与输入一致。
 func TestWriteLockdownRecord(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "AAAABBBB-1111222233334444.plist")
+	path := filepath.Join(dir, "AAAA1111BBBB2222CCCC3333.plist")
 	payload := []byte("<plist>record</plist>")
 	if err := writeLockdownRecord(path, payload); err != nil {
 		t.Fatalf("writeLockdownRecord: %v", err)
@@ -348,11 +360,11 @@ func TestHandleAssistantControlMessageInstallsRecord(t *testing.T) {
 
 	payload := base64.StdEncoding.EncodeToString([]byte("<plist>ok</plist>"))
 	msg, _ := json.Marshal(map[string]string{
-		"op": "pair-record", "udid": "AAAABBBB-1111222233334444", "plist": payload,
+		"op": "pair-record", "udid": "AAAA1111BBBB2222CCCC3333", "plist": payload,
 	})
 	app.handleAssistantControlMessage(msg)
 
-	got, err := os.ReadFile(filepath.Join(dir, "AAAABBBB-1111222233334444.plist"))
+	got, err := os.ReadFile(filepath.Join(dir, "AAAA1111BBBB2222CCCC3333.plist"))
 	if err != nil || string(got) != "<plist>ok</plist>" {
 		t.Fatalf("记录未写入: %v %q", err, got)
 	}
@@ -370,11 +382,11 @@ func TestHandleAssistantControlMessageInstallsRecord(t *testing.T) {
 func TestScheduleRemotePairingRetriesUnknownState(t *testing.T) {
 	app := newAssistantTestApplication(t)
 	app.mu.Lock()
-	app.devices["AAAABBBB-1111222233334444"] = &device{
-		UDID: "AAAABBBB-1111222233334444", Connection: connectTypeUSB,
+	app.devices["AAAA1111BBBB2222CCCC3333"] = &device{
+		UDID: "AAAA1111BBBB2222CCCC3333", Connection: connectTypeUSB,
 		IsOnline: true, RemoteConnection: true,
 	}
-	app.deviceOperationStates["AAAABBBB-1111222233334444"] = deviceOperationState{PairingState: pairingStateUnknown}
+	app.deviceOperationStates["AAAA1111BBBB2222CCCC3333"] = deviceOperationState{PairingState: pairingStateUnknown}
 	app.mu.Unlock()
 
 	done := make(chan struct{}, 1)
@@ -391,7 +403,7 @@ func TestScheduleRemotePairingRetriesUnknownState(t *testing.T) {
 		t.Fatal("补配对校验未完成")
 	}
 	app.mu.RLock()
-	state := app.deviceOperationStates["AAAABBBB-1111222233334444"].PairingState
+	state := app.deviceOperationStates["AAAA1111BBBB2222CCCC3333"].PairingState
 	app.mu.RUnlock()
 	if state == pairingStateUnknown || state == "" {
 		t.Fatalf("配对状态仍为 unknown: %q", state)

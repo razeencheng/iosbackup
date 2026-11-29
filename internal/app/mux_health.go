@@ -69,7 +69,9 @@ func (app *application) connectionBackend(logical int) int {
 
 func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
 	count := 2
-	if app.remoteBridgeEnabled() {
+	// 远端后端只在隧道就绪时对外暴露："没有助手连接"是常态，不该作为服务故障
+	// 出现在状态栏或触发告警（默认开启后尤其重要）。
+	if app.remoteBridgeEnabled() && app.assistant != nil && app.assistant.bridge != nil {
 		count = 3
 	}
 	out := make([]connectionServiceDTO, 0, count)
@@ -295,7 +297,9 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 			s.phase = "manual_required"
 		}
 	}
-	notifyFailure := result.err != nil && !errors.Is(result.err, context.Canceled) && app.rootCtx.Err() == nil &&
+	// 远端后端的"无隧道"是常态，不触发系统告警（设备掉线由设备在线事件负责）。
+	notifyFailure := backend != connectionRemote && result.err != nil &&
+		!errors.Is(result.err, context.Canceled) && app.rootCtx.Err() == nil &&
 		s.failures >= 3 && !result.completed.Before(s.graceUntil) && !s.notified
 	if notifyFailure {
 		s.notified = true
@@ -369,9 +373,8 @@ func (app *application) scanConnections(ctx context.Context) {
 	if app.usesUSBMuxd2WiFi() {
 		count = 1
 	}
-	if app.remoteBridgeEnabled() {
-		// 远端后端独立枚举：bridge 未就绪时 scanConnection 内部快速失败，
-		// 不阻塞本地 USB/Wi-Fi 的扫描时延。
+	// 远端后端只在隧道就绪时枚举；无隧道时跳过，避免每轮空转与误判健康状态。
+	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
 		wg.Add(1)
 		go func() { defer wg.Done(); app.scanConnection(ctx, connectionRemote, false) }()
 	}

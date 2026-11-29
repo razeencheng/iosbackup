@@ -1,91 +1,104 @@
-# 远程 USB 配对助手（Remote USB pairing assistant）
+# Remote USB pairing assistant
 
-NAS 所在主机没有可用的 USB 口，或设备不便插到 NAS 旁边时，可以借助「远程 USB 配对助手」：
-把 iPhone/iPad 插到**同一网络内任意一台 Windows、macOS 或 Linux 电脑**上，由桌面上的
-助手程序把本机 USB muxer 通过加密隧道暴露给 NAS。配对在 NAS 视角执行，配对记录落
-NAS 的 `/var/lib/lockdown`，之后即使拔掉电脑，NAS 仍可通过 Wi-Fi（自动备份）继续使用该设备。
+When the NAS host has no usable USB port, or the device cannot be brought next to the NAS, plug the
+iPhone/iPad into **any Windows, macOS, or Linux computer on the same network** and let the desktop
+assistant expose that computer's USB muxer to the NAS over an encrypted tunnel. Pairing still happens
+from the NAS side, and the pairing record is stored on the NAS in `/var/lib/lockdown`. After that the
+cable can be removed and the NAS keeps using the device over Wi-Fi (including automatic backups).
 
-## 工作原理
+## How it works
 
 ```
-┌─────────────┐  wss 隧道   ┌──────────────────────────┐
-│ 助手桌面机   │◄──────────►│ NAS 容器                  │
-│ (Windows/   │ MUX_DATA   │  remote-mux-bridge        │
-│  macOS/     │            │  伪 usbmuxd socket        │
-│  Linux)     │            │  /var/run/usbmuxd-remote  │
-│ 本机 muxer  │            │  idevicepair（配对在 NAS） │
-└─────────────┘            └──────────────────────────┘
-      │ USB                            │ /var/lib/lockdown
-      ▼                                ▼
-   iPhone/iPad                     配对记录持久化
+┌─────────────────┐  wss tunnel   ┌────────────────────────────┐
+│ Assistant (PC)  │◄─────────────►│ NAS container              │
+│ Windows/macOS/  │   MUX_DATA    │  remote-mux-bridge         │
+│ Linux           │               │   pseudo usbmuxd socket    │
+│ local muxer     │               │   /var/run/usbmuxd-remote  │
+└─────────────────┘               │  idevicepair (runs on NAS) │
+      │ USB                       └────────────────────────────┘
+      ▼                                        │ /var/lib/lockdown
+   iPhone / iPad                               ▼
+                                          pairing records
 ```
 
-- 助手把本机 muxer（Windows 的 AMDS `tcp://127.0.0.1:27015`；macOS/Linux 的系统
-  `usbmuxd` socket `/var/run/usbmuxd`）经 wss 反向隧道暴露给 NAS。
-- NAS 容器内的 remote-mux-bridge 在伪 usbmuxd socket 上转发 usbmux 协议字节流；
-  容器内的 `idevice_id`/`idevicepair`/`ideviceinfo` 经 `USBMUXD_SOCKET_ADDRESS`
-  使用该 socket，就像设备插在 NAS 上一样。
-- 隧道凭一次性凭证建立：页面创建会话得到 8 位配对码（字符集 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`，约 40 bit 熵；10 分钟有效、单次消费），助手
-  用配对码换取会话 token 后建立 wss 连接。token 绑定会话，仅可用于隧道。
-- 配对完成后，容器自动调用 `idevice_wifi_sync` 打开设备侧的
-  `EnableWifiConnections`，让 NAS 后续经 Wi-Fi 与设备通信。
+- The assistant exposes the local muxer (AMDS `tcp://127.0.0.1:27015` on Windows, the system
+  `usbmuxd` socket `/var/run/usbmuxd` on macOS/Linux) to the NAS through a wss reverse tunnel.
+- Inside the container, `remote-mux-bridge` listens on a *pseudo* usbmuxd socket
+  (`/var/run/usbmuxd-remote`). Container tools (`idevice_id`, `idevicepair`, `ideviceinfo`,
+  `idevicebackup2`) reach the device through `USBMUXD_SOCKET_ADDRESS`, exactly as if it were
+  plugged into the NAS.
+- The tunnel is established with a one-time credential: the page creates a session and shows an
+  8-character pairing code (32-symbol alphabet, ~40 bits of entropy, valid for 10 minutes and
+  single-use). The assistant exchanges it for a session token and opens the tunnel.
+- After pairing, the container calls `idevice_wifi_sync` to enable `EnableWifiConnections` on the
+  device, and copies the device's pairing record from the computer to the NAS, so Wi-Fi keeps
+  working after the cable is removed.
 
-## 启用方式
+## Enable
 
-在 NAS 的 compose 环境变量中加：
+The assistant is **on by default**; no configuration is required. To disable it (both `/assistant/ws`
+and `/api/assistant/exchange` stop accepting traffic), set:
 
 ```yaml
 environment:
-  IOSBK_ASSISTANT_ENABLED: "true"
+  IOSBK_ASSISTANT_ENABLED: "false"
 ```
 
-重启容器后，页面顶栏菜单会出现「添加设备」。
+After the container starts, an **Add device** entry appears in the top-bar menu.
 
-## 配对步骤
+## Pairing steps
 
-1. **NAS 页面**：打开「添加设备」，选择助手所在电脑的平台（Windows/macOS/Linux）。
-   页面生成一条单行命令并显示 8 位配对码。
-2. **桌面电脑**：插上 iPhone/iPad（解锁、信任弹窗先不点），按页面给出的命令执行。
-   - Windows（PowerShell）：
+1. **NAS page**: open **Add device** and pick the computer's platform (Windows/macOS/Linux). The page
+   creates a session, shows a one-line command, and displays the 8-character pairing code.
+2. **Computer**: plug in the iPhone/iPad (unlocked), then run the command shown on the page.
+   - Windows (PowerShell):
      ```powershell
-     iex (iwr 'https://<NAS>/static/assistant-install.ps1' -UseBasicParsing).Content
-     # 或直接下载 Release 中的 iosbk-assistant-windows-amd64.zip 后：
-     .\iosbk-assistant.exe install --server https://<NAS>:9000 --code <CODE>
+     powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((iwr 'http://<NAS>:9000/static/assistant/install.ps1' -UseBasicParsing))) -Server 'http://<NAS>:9000' -Code '<CODE>'"
      ```
-   - macOS/Linux：
+   - macOS/Linux:
      ```bash
-     curl -fsSL https://<NAS>/static/assistant-install.sh | sh -s -- --server https://<NAS>:9000 --code <CODE>
-     # 或直接下载 Release 产物后：
-     ./iosbk-assistant install --server https://<NAS>:9000 --code <CODE>
+     curl -fsSL http://<NAS>:9000/static/assistant/install.sh | sh -s -- --server http://<NAS>:9000 --code <CODE>
      ```
-3. 设备弹出「信任此电脑 / 允许配件连接」时点击信任并输入锁屏密码。
-4. NAS 页面显示「配对完成」后即可拔掉电脑，之后按常规 Wi-Fi 备份流程使用。
+   The script downloads the matching binary **from that NAS instance**, so the assistant version
+   always matches the server that will pair the device.
+3. When the device shows the trust prompt, tap **Trust** and enter the device passcode.
+4. The page reports **Pairing completed** once the session is paired. You can unplug the cable; the
+   NAS then reaches the device over Wi-Fi.
 
-## 前置条件与限制
+## Requirements and limits
 
-- 桌面电脑与 NAS 必须网络互通（能访问 NAS 的 9000 端口）。
-- Windows 需要已安装 Apple Devices（Microsoft Store）或 iTunes（AMDS 服务监听
-  27015 端口）；助手检测不到时会给出 `winget install Apple.AppleDevices` 提示。
-  **不要求安装完整 iTunes。**
-- macOS/Linux 需要系统 usbmuxd（macOS 内置；Linux `sudo apt install usbmuxd`）。
-- 自签名/HTTP 部署：助手加 `--insecure` 跳过 TLS 校验（仅限可信网络）。
-- 每次一条隧道；最多同时 4 个待配对会话；配对码 10 分钟过期、单次消费。
-- 首版仅覆盖「配对」；配对完成后请按 Wi-Fi 备份指南启用无线备份。
+- The computer must reach the NAS on port 9000 (or whatever `PORT` you configured).
+- Windows needs Apple Devices (Microsoft Store) so the AMDS service listens on 27015. The assistant
+  prints `winget install Apple.AppleDevices` when it is missing. A full iTunes installation is not
+  required.
+- macOS/Linux need the system `usbmuxd` (built in on macOS; `sudo apt install usbmuxd` on Linux).
+- Self-signed or plain-HTTP deployments: point `--server` at `http://` or pass `--insecure`.
+- One tunnel per session; at most 8 pending sessions; the pairing code expires after 10 minutes and
+  is single-use.
+- Wi-Fi discovery uses mDNS (`_apple-mobdev2._tcp`). If the device and the NAS are on different
+  subnets, or the router blocks multicast, set the device IP in the device settings instead.
+- iOS only maintains Wi-Fi sync reliably while the device is on power.
 
-## 安全边界
+## Security notes
 
-- 配对码只展示在已登录的页面上，且仅存哈希；助手与 NAS 之间不传输配对记录。
-- 配对码 8 位、32 字符集（约 40 bit 熵），10 分钟有效、单次消费；兑换端点不做限速，
-  安全性依赖码本身的熵——10 分钟内即便每秒 1000 次猜测，撞中概率仍 < 10⁻⁶。
-- 隧道帧协议为 `[magic 0xA7][type][len:4B BE][payload]`（type 0x01-0x06），
-  仅承载 usbmux 协议字节流与流控制（CLAIM/MUX_DATA/MUX_OPEN/MUX_CLOSE/PING/PONG）。
-- 会话 token 以 HMAC-SHA256 签名、随会话过期；隧道关闭即失效。
-- 配对流程本身复用 NAS 既有的 idevicepair 路径，不触碰 SystemConfiguration.plist。
+- The pairing code appears only on the authenticated page, is stored as a hash, and is never sent to
+  the assistant in clear text after creation.
+- The tunnel carries only usbmux byte streams plus control messages
+  (`[magic 0xA7][type:1B][len:4B BE][payload]`, types `0x01`-`0x06`: CLAIM/MUX_DATA/MUX_OPEN/
+  MUX_CLOSE/PING/PONG).
+- Session tokens are HMAC-signed and expire with the session; closing the tunnel invalidates them.
+- Pairing reuses the container's existing `idevicepair` path and never writes
+  `SystemConfiguration.plist`.
+- Pairing records are transferred over the tunnel only when the NAS does not already have one, and
+  are written `0600`. Reading them follows a normal-user-first rule: `/var/lib/lockdown` on Linux and
+  `%ProgramData%\Apple\Lockdown` on Windows are readable by the user running the assistant; macOS
+  keeps them root-only, so the assistant prints the exact `sudo` command instead of failing silently.
 
-## 构建与 CI
+## Build and packaging
 
-- 助手为 Go 静态编译（`cmd/iosbk-assistant` + `internal/assistant`，仅标准库）。
-- `.github/workflows/assistant.yml` 交叉编译 windows/amd64、darwin/amd64+arm64、
-  linux/amd64+arm64，产物保留在 Actions artifacts（首版不发布 Release）。
-- `tools/idevice_wifi_sync.c` 随镜像构建（Dockerfile builder 阶段编译，
-  deps-analyzer 阶段收集运行时依赖），首版不单独发布。
+- The assistant is a self-contained Go program (`cmd/iosbk-assistant`) using only the standard
+  library.
+- The image compiles all five targets (windows/amd64, darwin/amd64+arm64, linux/amd64+arm64) and
+  serves them at `/assistant/download?os=<windows|darwin|linux>&arch=<amd64|arm64>`.
+- `tools/idevice_wifi_sync.c` is compiled in the Dockerfile builder stage and collected by the
+  dependency-analyzer stage.
