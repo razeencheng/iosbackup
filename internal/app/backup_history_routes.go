@@ -291,7 +291,17 @@ func (app *application) handleBackupHistory(w http.ResponseWriter, r *http.Reque
 		next = end
 	}
 	pending := cfg != nil && cfg.HistoryPolicyPending
-	writeJSON(w, 200, map[string]any{"udid": udid, "policy": policy, "policy_operation": app.historyPolicyStatus(udid, cfg), "phase": st.Phase, "points": points[offset:end], "total": total, "next_offset": next, "unavailable_stores": unavailable, "busy": busy, "can_retry_policy": pending && !busy && !removed, "can_edit_policy": !pending && !busy && !removed && len(unavailable) == 0, "logical_bytes": bytes, "bytes_known": allKnown, "legacy_bytes": st.LegacyBytes, "current_source": app.historyCurrentSource(r.Context(), udid, cfg), "storage": app.historyStorageStatus(cfg)})
+	// 历史未开启时列表为空，合计会是 0；把当前原地备份集的大小补上，避免把 0 误读成“备份没了”。
+	var currentBytes int64
+	var currentBytesKnown bool
+	if total == 0 {
+		root := app.paths.BackupsRoot
+		if cfg != nil && cfg.BackupDirectory != "" {
+			root = cfg.BackupDirectory
+		}
+		currentBytes, currentBytesKnown = app.currentBackupBytes(udid, filepath.Join(root, udid))
+	}
+	writeJSON(w, 200, map[string]any{"udid": udid, "policy": policy, "policy_operation": app.historyPolicyStatus(udid, cfg), "phase": st.Phase, "points": points[offset:end], "total": total, "next_offset": next, "unavailable_stores": unavailable, "busy": busy, "can_retry_policy": pending && !busy && !removed, "can_edit_policy": !pending && !busy && !removed && len(unavailable) == 0, "logical_bytes": bytes, "bytes_known": allKnown, "legacy_bytes": st.LegacyBytes, "current_bytes": currentBytes, "current_bytes_known": currentBytesKnown, "current_source": app.historyCurrentSource(r.Context(), udid, cfg), "storage": app.historyStorageStatus(cfg)})
 }
 func (app *application) handleHistoryPolicy(w http.ResponseWriter, r *http.Request, udid, action string) {
 	if action != "policy-preview" && action != "policy" && action != "policy-retry" {

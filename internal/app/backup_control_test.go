@@ -7,7 +7,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"iosbackup/internal/backupstore"
 )
+
+// inPlaceTestConfig 显式关闭历史保留。新设备默认开启历史，而历史流程要求先
+// recoverBackupStorage；只覆盖原地备份路径的用例用这个包装保持原意，
+// 历史路径由 historyTestApp 覆盖。
+func inPlaceTestConfig(cfg *backupConfig) *backupConfig {
+	cfg.History = backupstore.Policy{Count: 2}
+	return cfg
+}
 
 func newBackupControlTestApp(t *testing.T) *application {
 	t.Helper()
@@ -18,7 +28,7 @@ func newBackupControlTestApp(t *testing.T) *application {
 	app := newApplicationWithRuntime(context.Background(), cfg)
 	t.Cleanup(app.closeBackupIndex)
 	app.devices["CONTROL"] = &device{UDID: "CONTROL", Name: "Test phone", IsOnline: true, Connection: connectionTypeDesc(connectTypeUSB), BatteryLevel: 90, IsCharging: true}
-	app.configs["CONTROL"] = app.defaultBackupConfig("CONTROL", "Test phone")
+	app.configs["CONTROL"] = inPlaceTestConfig(app.defaultBackupConfig("CONTROL", "Test phone"))
 	app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
 		return newExecCmd(ctx, "/bin/sh", "-c", "printf 'Backup Successful.\\n'")
 	}
