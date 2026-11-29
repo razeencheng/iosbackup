@@ -122,6 +122,10 @@ func (app *application) setupRoutes() http.Handler {
 	mux.HandleFunc("/api/notifications/test", app.handleNotificationTest)
 	mux.HandleFunc("/api/notifications/status", app.handleNotificationStatus)
 
+	// 快捷指令（Shortcuts）设置页与令牌管理；触发入口在 root 上单独注册（令牌鉴权、无会话）
+	mux.HandleFunc("/shortcuts", app.handleShortcuts)
+	mux.HandleFunc("/api/hook", app.handleHookConfig)
+
 	protected := bodyLimitMiddleware(mux)
 	protected = app.csrfManager.Middleware(protected)
 	protected = app.authManager.Middleware(protected)
@@ -137,6 +141,13 @@ func (app *application) setupRoutes() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	// 快捷指令触发入口：手机端没有 Cookie 与 CSRF token，改用独立的长随机令牌鉴权。
+	// 只暴露「开始备份 / 查询状态」两件事，令牌泄露的最坏后果是重复备份。
+	// 带设备后缀的注册让每台手机有一条固定链接，不必在快捷指令里拼 device 参数。
+	root.HandleFunc("/hooks/backup", app.handleHookBackup)
+	root.HandleFunc("/hooks/backup/", app.handleHookBackup)
+	root.HandleFunc("/hooks/status", app.handleHookStatus)
+	root.HandleFunc("/hooks/status/", app.handleHookStatus)
 	root.Handle("/", protected)
 	return securityHeadersMiddleware(localeMiddleware(root))
 }
