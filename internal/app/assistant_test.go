@@ -2,6 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -309,5 +313,54 @@ func TestBackupCommandEnvSelectsSocket(t *testing.T) {
 	bothEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeNetwork, RemoteConnection: true}), "\n")
 	if !strings.Contains(bothEnv, "UNIX:"+remoteBridgeSocket) {
 		t.Fatalf("远端标记应优先: %s", bothEnv)
+	}
+}
+
+// TestWriteLockdownRecord 记录以 0600 原子写入，内容与输入一致。
+func TestWriteLockdownRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AAAABBBB-1111222233334444.plist")
+	payload := []byte("<plist>record</plist>")
+	if err := writeLockdownRecord(path, payload); err != nil {
+		t.Fatalf("writeLockdownRecord: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("内容不一致: %v %q", err, got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("权限应为 0600, got %o", info.Mode().Perm())
+	}
+	if _, err := os.Stat(path + ".tmp"); err == nil {
+		t.Fatal("临时文件未清理")
+	}
+}
+
+// TestHandleAssistantControlMessageInstallsRecord 控制通道回传的记录被写入 lockdown。
+func TestHandleAssistantControlMessageInstallsRecord(t *testing.T) {
+	app := newAssistantTestApplication(t)
+	dir := t.TempDir()
+	app.lockdownDir = dir
+
+	payload := base64.StdEncoding.EncodeToString([]byte("<plist>ok</plist>"))
+	msg, _ := json.Marshal(map[string]string{
+		"op": "pair-record", "udid": "AAAABBBB-1111222233334444", "plist": payload,
+	})
+	app.handleAssistantControlMessage(msg)
+
+	got, err := os.ReadFile(filepath.Join(dir, "AAAABBBB-1111222233334444.plist"))
+	if err != nil || string(got) != "<plist>ok</plist>" {
+		t.Fatalf("记录未写入: %v %q", err, got)
+	}
+
+	// 非法 UDID 必须拒绝（防路径穿越）。
+	bad, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": "../../etc/passwd", "plist": payload})
+	app.handleAssistantControlMessage(bad)
+	if _, err := os.Stat(filepath.Join(dir, "..", "..", "etc", "passwd")); err == nil {
+		t.Fatal("非法 UDID 不应写文件")
 	}
 }

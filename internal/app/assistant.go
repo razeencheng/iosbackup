@@ -96,6 +96,7 @@ type assistantManager struct {
 	sessions  map[string]*assistantSession // sessionID → session
 	bridge    *remoteMuxBridge             // 隧道就绪后非 nil；WS handler 生命周期管理
 	bridgeSID string                       // 当前占用隧道的会话 ID
+	tunnel    *wsConn                      // 当前隧道连接（控制通道下发用）
 }
 
 // assistantManagerUnsafe 返回（或惰性创建）会话管理器；调用者持有 app.mu。

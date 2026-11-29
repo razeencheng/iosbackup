@@ -595,6 +595,7 @@ func (app *application) handleAssistantWS(w http.ResponseWriter, r *http.Request
 	bridge := newRemoteMuxBridge(remoteBridgeSocket)
 	m.bridge = bridge
 	m.bridgeSID = sid
+	m.tunnel = conn
 	session.State = assistantStateConnected
 	app.mu.Unlock()
 	app.addInfoLog("SYSTEM", "event=assistant.tunnel_connected")
@@ -605,6 +606,7 @@ func (app *application) handleAssistantWS(w http.ResponseWriter, r *http.Request
 		bridge := m.bridge
 		m.bridge = nil
 		m.bridgeSID = ""
+		m.tunnel = nil
 		if session.State == assistantStateConnected {
 			session.State = assistantStateFailed
 			session.Error = "assistant disconnected before pairing completed"
@@ -665,6 +667,7 @@ func (app *application) remoteBridgeConnected() {
 		app.broadcastStatus()
 		// 隧道刚连上：对远端设备跑一次配对校验（否则 PairingState 停在 unknown），
 		// 校验通过后由 retryAssistantWiFiSync 补开 Wi-Fi 同步。
+		app.requestAssistantPairRecords()
 		app.pairRemoteDevices()
 		app.retryAssistantWiFiSync()
 	}()
@@ -711,7 +714,15 @@ func (app *application) runAssistantTunnel(conn *wsConn, bridge *remoteMuxBridge
 			switch t {
 			case assistantFrameMuxData:
 				streamID, data, ok := bridgeSplitStream(body)
-				if !ok || !bridge.WriteData(streamID, data) {
+				if !ok {
+					return
+				}
+				// streamID 0：控制通道（助手回传配对记录等 JSON 指令）。
+				if streamID == assistantControlStreamID {
+					app.handleAssistantControlMessage(data)
+					continue
+				}
+				if !bridge.WriteData(streamID, data) {
 					return
 				}
 			case assistantFrameMuxClose:
@@ -765,4 +776,98 @@ func parseAssistantTokenQuery(rawQuery string) string {
 		return ""
 	}
 	return values.Get("token")
+}
+
+// ---- 配对记录同步（控制通道 streamID 0）----
+//
+// 经隧道配对时设备把信任记在物理连接方（助手电脑），NAS 不会自动生成记录，
+// 拔线后无法用 Wi-Fi 独立握手。隧道连上后，NAS 请求助手回传本机已有的
+// <UDID>.plist，写入自己的 lockdown 目录；证书只认证书本身，不认机器。
+
+const assistantControlStreamID uint32 = 0
+
+// requestAssistantPairRecords 对「远端可见但本机无记录」的设备请求配对记录。
+func (app *application) requestAssistantPairRecords() {
+	app.mu.RLock()
+	var missing []string
+	for udid, d := range app.devices {
+		if d == nil || !d.RemoteConnection || !d.IsOnline {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(app.lockdownPath(), udid+".plist")); err != nil {
+			missing = append(missing, udid)
+		}
+	}
+	m := app.assistantManagerUnsafe()
+	var tunnel *wsConn
+	if m != nil {
+		tunnel = m.tunnel
+	}
+	app.mu.RUnlock()
+	if tunnel == nil || len(missing) == 0 {
+		return
+	}
+	raw, err := json.Marshal(map[string]any{"op": "need-pair-records", "udids": missing})
+	if err != nil {
+		return
+	}
+	body := make([]byte, 4+len(raw))
+	binary.BigEndian.PutUint32(body, assistantControlStreamID)
+	copy(body[4:], raw)
+	if err := tunnel.wsWriteAppFrame(assistantFrameMuxData, body); err != nil {
+		app.addWarnLog("SYSTEM", fmt.Sprintf("event=assistant.pair_record_request_failed error=%v", err))
+		return
+	}
+	app.addInfoLog("SYSTEM", fmt.Sprintf("event=assistant.pair_record_requested count=%d", len(missing)))
+}
+
+// handleAssistantControlMessage 处理助手经控制通道回传的 JSON。
+func (app *application) handleAssistantControlMessage(data []byte) {
+	var msg struct {
+		Op    string `json:"op"`
+		UDID  string `json:"udid"`
+		Plist string `json:"plist"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return
+	}
+	switch msg.Op {
+	case "pair-record":
+		raw, err := base64.StdEncoding.DecodeString(msg.Plist)
+		if err != nil || len(raw) == 0 || !udidPattern.MatchString(msg.UDID) {
+			app.addWarnLog("SYSTEM", "event=assistant.pair_record_invalid")
+			return
+		}
+		path := filepath.Join(app.lockdownPath(), msg.UDID+".plist")
+		if err := writeLockdownRecord(path, raw); err != nil {
+			app.addWarnLog("SYSTEM", fmt.Sprintf("event=assistant.pair_record_write_failed error=%v", err))
+			return
+		}
+		app.addInfoLog(msg.UDID, fmt.Sprintf("event=assistant.pair_record_installed bytes=%d", len(raw)))
+		// 记录就位后触发一次枚举/刷新，让 netmuxd 尽快发现该设备。
+		app.requestConnectionRefresh()
+	case "pair-record-error":
+		app.addWarnLog("SYSTEM", fmt.Sprintf("event=assistant.pair_record_unavailable detail=%s", msg.Error))
+	}
+}
+
+// writeLockdownRecord 原子写入配对记录（0600，与 usbmuxd 期望一致）。
+func writeLockdownRecord(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// lockdownPath 返回配对记录目录（测试可注入）。
+func (app *application) lockdownPath() string {
+	if app.lockdownDir != "" {
+		return app.lockdownDir
+	}
+	return dirLockdown
 }

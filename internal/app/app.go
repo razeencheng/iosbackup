@@ -222,6 +222,8 @@ type application struct {
 	assistant *assistantManager
 	// wifiSyncAttempted 本次隧道内已尝试开启 Wi-Fi 同步的设备（app.mu 保护）。
 	wifiSyncAttempted map[string]bool
+	// lockdownDir 配对记录目录；空时用 dirLockdown（测试可注入临时目录）。
+	lockdownDir string
 }
 
 // NewApp 创建新的应用实例

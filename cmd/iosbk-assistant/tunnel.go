@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -277,6 +278,11 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 				if !ok {
 					continue
 				}
+				// streamID 0 是控制通道（JSON 指令），不参与 muxer 流。
+				if id == controlStreamID {
+					t.handleControlMessage(data)
+					continue
+				}
 				stream, err := streams.getOrCreate(id, network, address, t)
 				if err != nil {
 					// muxer 拨号失败：回 CLOSE 让 NAS 侧释放对应 idevice 连接。
@@ -289,13 +295,13 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 				}
 			case frameMuxClose:
 				id, _, ok := splitStream(item.body)
-				if ok {
+				if ok && id != controlStreamID {
 					streams.remove(id)
 				}
 			case frameMuxOpen:
 				// bridge 通知为这条流拨号 muxer；随后该流的 MUX_DATA 直接写入。
 				id, _, ok := splitStream(item.body)
-				if !ok {
+				if !ok || id == controlStreamID {
 					continue
 				}
 				if _, err := streams.getOrCreate(id, network, address, t); err != nil {
@@ -398,4 +404,48 @@ func (m *muxStream) pumpOut() {
 			return
 		}
 	}
+}
+
+// ---- 控制通道（streamID 0）：NAS 请求配对记录，助手回传 ----
+
+const controlStreamID uint32 = 0
+
+type controlRequest struct {
+	Op    string   `json:"op"`
+	UDIDs []string `json:"udids,omitempty"`
+}
+
+// handleControlMessage 处理 NAS 经控制通道下发的 JSON 指令。
+func (t *tunnelConn) handleControlMessage(data []byte) {
+	var req controlRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		return
+	}
+	switch req.Op {
+	case "need-pair-records":
+		records, err := readPairRecords(req.UDIDs)
+		if err != nil {
+			// 权限等阻塞项：回一条带说明的错误，由 NAS 写日志并在页面提示。
+			t.writeControl(map[string]any{"op": "pair-record-error", "error": err.Error()})
+			return
+		}
+		if len(records) == 0 {
+			t.writeControl(map[string]any{"op": "pair-record-error", "error": "no matching pairing record on this computer"})
+			return
+		}
+		for _, rec := range records {
+			t.writeControl(encodePairRecord(rec))
+		}
+	}
+}
+
+func (t *tunnelConn) writeControl(payload map[string]any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	body := make([]byte, 4+len(raw))
+	binary.BigEndian.PutUint32(body, controlStreamID)
+	copy(body[4:], raw)
+	_ = t.writeAppFrame(frameMuxData, body)
 }
