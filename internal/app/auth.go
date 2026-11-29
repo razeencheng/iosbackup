@@ -34,6 +34,7 @@ type authManager struct {
 	sessions     map[[32]byte]time.Time
 
 	deviceMu        sync.Mutex
+	deviceEnabled   bool
 	deviceDays      int
 	devicePath      string
 	devices         map[string]trustedDevice
@@ -57,7 +58,7 @@ type authCredentialsFile struct {
 
 func newAuthManager(cfg runtimeConfig, paths appPaths) (*authManager, string, error) {
 	manager := newBootstrapAuthManager(cfg)
-	manager.initDeviceStore(cfg.TrustDeviceDays, paths.TrustedDevicesFile)
+	manager.initDeviceStore(cfg.TrustDeviceEnabled, cfg.TrustDeviceDays, paths.TrustedDevicesFile)
 	if !cfg.AuthEnabled {
 		return manager, "", nil
 	}
