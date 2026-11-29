@@ -4,3 +4,11 @@
 .history-archive-dialog{width:min(980px,calc(100vw - 24px));max-height:90vh;overflow:auto;border:1px solid #cbd8e6;border-radius:12px;padding:22px;background:#f7fafd;color:#213041}.history-archive-dialog::backdrop{background:#10243b90}
 
 .term-hint::after{content:"";position:absolute;inset:-14px;border-radius:50%}.term-tooltip{white-space:pre-line;max-height:calc(100dvh - 20px);overflow:auto;box-sizing:border-box}
+
+/* 动效：确认框与归档弹窗淡入；按钮、列表行补状态过渡，避免选中/悬停硬跳。 */
+@keyframes iosbkhistoryin{from{opacity:0;transform:translateY(8px) scale(.986)}to{opacity:1;transform:none}}
+@keyframes iosbkhistorybackdrop{from{opacity:0}to{opacity:1}}
+.history-dialog,.history-archive-dialog{animation:iosbkhistoryin var(--iosbk-settle,.22s) var(--iosbk-ease,cubic-bezier(.32,.72,0,1))}
+.history-dialog::backdrop,.history-archive-dialog::backdrop{animation:iosbkhistorybackdrop var(--iosbk-settle,.22s) linear}
+.history-button,.history-row,.history-point-select{transition:background-color var(--iosbk-quick,.14s) linear,color var(--iosbk-quick,.14s) linear,border-color var(--iosbk-quick,.14s) linear,box-shadow var(--iosbk-settle,.22s) var(--iosbk-ease-soft,cubic-bezier(.22,.61,.36,1))}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}}
