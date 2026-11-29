@@ -43,7 +43,8 @@ Only the password and master key are credentials themselves, but paths and netwo
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | Maximum MiB per plist input or converted output for checks and browsing. Integer 1–256. Larger files can still be saved, imported and exported. |
 | `IOSBK_AUTH_ENABLED` | `false` | `true` | true / false. Keep authentication enabled in the recommended deployment. |
 | `IOSBK_ADMIN_PASSWORD_FILE` | `unset` | `unset` | Optional absolute custom-password file path, at least 24 bytes; default password and digest are automatically managed below. Reading removes one trailing CR/LF sequence. |
-| `IOSBK_TRUST_DEVICE_DAYS` | `90` | `90` | Device-trust lifetime in days, `0` disables it, maximum 365. A successful login issues this browser a long-lived credential so the administrator password is not retyped on every visit; see the section below. |
+| `IOSBK_TRUST_DEVICE_ENABLED` | `false` | `false` | true / false; opt-in switch for device trust. While it stays `false` every login requires the password, and no trusted-device file is read or written. |
+| `IOSBK_TRUST_DEVICE_DAYS` | `90` | `90` | Lifetime in days for a trusted device, `1`–`365`; only used when the switch above is on. `0` is also accepted and means disabled. |
 | `IOSBK_SECRET_KEY` | `unset` | `unset` | Optional environment master key: exactly 32 bytes in standard Base64; mutually exclusive with the key-file override. |
 | `IOSBK_SECRET_KEY_FILE` | `unset` | `unset` | Optional absolute container key-file path; with neither override, read or initially create /configs/secret_key. |
 | `IOSBK_INSECURE_ALLOW_REMOTE` | `false` | `false` | true / false; explicit exception for unauthenticated non-loopback listening, not a secure access method. |
@@ -122,11 +123,19 @@ services:
 
 Keep the file administrator-readable only. Wait for active jobs, back up the original configuration, check Compose and override files for conflicts, and recreate the container. Confirm existing secrets remain readable before continuing. Back up external keys separately; copying `/configs` alone is insufficient. Generated passwords, keys, auth/CSRF files, and first-start logs must not enter Git, image build contexts, or public reports.
 
-### Device trust
+### Device trust (optional, off by default)
 
-After a successful password login the server issues that browser a long-lived device credential (the `iosbk_device` cookie, `HttpOnly` + `SameSite=Lax`). It is valid for 90 days by default and slides forward on each use, so the 24-character administrator password no longer has to be retyped on every visit. Only a SHA-256 digest of the secret is stored.
+Device trust keeps one browser signed in, so the 24-character administrator password is not retyped on every visit. It is opt-in: with `IOSBK_TRUST_DEVICE_ENABLED=false` (the default) the server reads no trusted-device file, issues no device cookie, and authentication behaves exactly as in earlier releases.
 
-- `IOSBK_TRUST_DEVICE_DAYS=0` disables the behaviour and restores a password prompt on every login. The maximum is 365 days.
+```yaml
+    environment:
+      IOSBK_TRUST_DEVICE_ENABLED: "true"   # optional, enables the feature
+      IOSBK_TRUST_DEVICE_DAYS: "90"        # optional, 1–365, defaults to 90
+```
+
+Once enabled, a successful password login also issues that browser a long-lived device credential (the `iosbk_device` cookie, `HttpOnly` + `SameSite=Lax`). It is valid for 90 days by default and slides forward on each use. Only a SHA-256 digest of the secret is stored.
+
+- `IOSBK_TRUST_DEVICE_DAYS` controls the lifetime, between 1 and 365 days. Setting it to `0` disables the behaviour as well and restores a password prompt on every login.
 - Signing out also revokes the current browser's device trust and clears the cookie, so reloading after logout does not sign in again.
 - To revoke other devices, stop the container, delete `data/configs/trusted_devices.json`, and start it again; every device must then enter the password once.
 - A damaged file does not block startup: the instance falls back to “no trusted devices” and logs `event=auth.devices_load_failed`. The next login overwrites it.

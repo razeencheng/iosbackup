@@ -305,6 +305,43 @@ func TestNewPathsDerivesAllWritablePaths(t *testing.T) {
 	}
 }
 
+func TestTrustDeviceConfiguration(t *testing.T) {
+	// 默认关闭：不配置任何变量时，认证行为与引入该能力之前一致。
+	cfg, err := config.Load(mapEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TrustDeviceEnabled {
+		t.Fatal("IOSBK_TRUST_DEVICE_ENABLED 默认必须为 false")
+	}
+	if cfg.TrustDeviceDays != 90 {
+		t.Fatalf("设备信任有效期默认应为 90，得到 %d", cfg.TrustDeviceDays)
+	}
+
+	cfg, err = config.Load(mapEnv(map[string]string{
+		"IOSBK_TRUST_DEVICE_ENABLED": " true ",
+		"IOSBK_TRUST_DEVICE_DAYS":    "30",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.TrustDeviceEnabled || cfg.TrustDeviceDays != 30 {
+		t.Fatalf("开关与有效期没有正确解析: %+v", cfg)
+	}
+
+	for _, values := range []map[string]string{
+		{"IOSBK_TRUST_DEVICE_ENABLED": "yes"},
+		{"IOSBK_TRUST_DEVICE_ENABLED": "on"},
+		{"IOSBK_TRUST_DEVICE_DAYS": "-1"},
+		{"IOSBK_TRUST_DEVICE_DAYS": "366"},
+		{"IOSBK_TRUST_DEVICE_DAYS": "30天"},
+	} {
+		if _, err := config.Load(mapEnv(values)); err == nil {
+			t.Fatalf("%v 应被拒绝", values)
+		}
+	}
+}
+
 func mapEnv(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
 }

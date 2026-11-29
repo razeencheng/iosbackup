@@ -16,13 +16,20 @@ import (
 // 与 testAuthManager 的区别是把设备存储指向临时目录，便于验证落盘与重启后的行为。
 func newDeviceAuthManager(t *testing.T, days int, password string) (*authManager, runtimeConfig) {
 	t.Helper()
+	return newDeviceAuthManagerWithSwitch(t, days > 0, days, password)
+}
+
+// newDeviceAuthManagerWithSwitch 显式指定开关状态，用于验证默认关闭时的行为。
+func newDeviceAuthManagerWithSwitch(t *testing.T, enabled bool, days int, password string) (*authManager, runtimeConfig) {
+	t.Helper()
 	cfg := defaultRuntimeConfig()
 	cfg.AuthEnabled = true
+	cfg.TrustDeviceEnabled = enabled
 	cfg.TrustDeviceDays = days
 	cfg.ConfigsRoot, cfg.BackupsRoot = t.TempDir(), t.TempDir()
 	manager := newBootstrapAuthManager(cfg)
 	manager.passwordHash = sha256.Sum256([]byte(password))
-	manager.initDeviceStore(days, newAppPaths(cfg).TrustedDevicesFile)
+	manager.initDeviceStore(enabled, days, newAppPaths(cfg).TrustedDevicesFile)
 	return manager, cfg
 }
 
@@ -89,7 +96,7 @@ func TestTrustedDeviceSurvivesRestart(t *testing.T) {
 	// 模拟容器重启：重新构造管理器，只从磁盘恢复。
 	restarted := newBootstrapAuthManager(cfg)
 	restarted.passwordHash = manager.passwordHash
-	restarted.initDeviceStore(cfg.TrustDeviceDays, newAppPaths(cfg).TrustedDevicesFile)
+	restarted.initDeviceStore(cfg.TrustDeviceEnabled, cfg.TrustDeviceDays, newAppPaths(cfg).TrustedDevicesFile)
 	if !restarted.validateDevice(token, time.Now()) {
 		t.Fatal("重启后设备令牌应仍然有效")
 	}
@@ -171,6 +178,47 @@ func TestTamperedDeviceSecretIsRejected(t *testing.T) {
 	}
 }
 
+func TestDeviceTrustIsOptIn(t *testing.T) {
+	// 默认部署（未开启开关）即使配置了有效期，也不能签发或识别设备凭据。
+	if defaults := defaultRuntimeConfig(); defaults.TrustDeviceEnabled {
+		t.Fatal("设备信任默认必须关闭")
+	}
+	manager, cfg := newDeviceAuthManagerWithSwitch(t, false, 90, "correct-password")
+	if manager.deviceTrustEnabled() {
+		t.Fatal("未开启 IOSBK_TRUST_DEVICE_ENABLED 时不应启用设备信任")
+	}
+	if _, err := manager.trustDevice(time.Now(), "Safari"); err == nil {
+		t.Fatal("未开启开关时不应签发设备令牌")
+	}
+	if manager.trustedDeviceCount() != 0 {
+		t.Fatal("未开启开关时不应加载设备文件")
+	}
+	handler := newDeviceTestApp(t, manager, cfg).setupRoutes()
+	login := passwordLoginRequest(handler, "correct-password", "installation-token", "/")
+	if login.Code != http.StatusSeeOther {
+		t.Fatalf("关闭设备信任不影响登录，得到 %d", login.Code)
+	}
+	if findCookie(login, authDeviceCookieName) != nil {
+		t.Fatal("关闭状态登录响应不应包含设备令牌")
+	}
+
+	// 打开开关后同一份配置立即可用（重启生效）。
+	enabled, enabledCfg := newDeviceAuthManagerWithSwitch(t, true, 90, "correct-password")
+	if !enabled.deviceTrustEnabled() {
+		t.Fatal("开启开关后应启用设备信任")
+	}
+	token, err := enabled.trustDevice(time.Now(), "Safari")
+	if err != nil || token == "" {
+		t.Fatalf("开启开关后应能签发设备令牌，得到 %v", err)
+	}
+	if !enabled.validateDevice(token, time.Now()) {
+		t.Fatal("开启开关后签发的令牌应有效")
+	}
+	if enabledCfg.TrustDeviceDays != 90 {
+		t.Fatalf("有效期应沿用配置值，得到 %d", enabledCfg.TrustDeviceDays)
+	}
+}
+
 func TestDeviceTrustHonoursZeroDays(t *testing.T) {
 	manager, cfg := newDeviceAuthManager(t, 0, "correct-password")
 	if manager.deviceTrustEnabled() {
@@ -228,6 +276,7 @@ func TestLogoutRevokesDeviceToken(t *testing.T) {
 func TestCorruptDeviceFileDoesNotBlockStartup(t *testing.T) {
 	cfg := defaultRuntimeConfig()
 	cfg.AuthEnabled = true
+	cfg.TrustDeviceEnabled = true
 	cfg.ConfigsRoot, cfg.BackupsRoot = t.TempDir(), t.TempDir()
 	paths := newAppPaths(cfg)
 	if err := os.MkdirAll(filepath.Dir(paths.TrustedDevicesFile), 0o700); err != nil {

@@ -21,6 +21,8 @@ import (
 // 设备信任：一次密码登录后签发长期凭据，避免反复输入 24 位管理员密码。
 //
 // 设计约束（见 contrib/AUTH-UX-design.md）：
+//   - 可选能力：只有 IOSBK_TRUST_DEVICE_ENABLED=true 时才生效。默认关闭，关闭时既不
+//     读写设备文件，也不下发 cookie，认证行为与引入该能力之前完全一致。
 //   - 凭据只放 HttpOnly cookie。Safari 的 ITP 会把脚本写入的 cookie 限制到 7 天，
 //     服务端 Set-Cookie 的 HttpOnly cookie 不受该限制，因此不能用 localStorage。
 //   - 服务端只保存 secret 的 SHA-256 摘要，文件损坏时降级为“无受信设备”，不阻断启动。
@@ -49,11 +51,12 @@ type trustedDeviceFile struct {
 	Devices       []trustedDevice `json:"devices"`
 }
 
-func (a *authManager) initDeviceStore(days int, path string) {
+func (a *authManager) initDeviceStore(enabled bool, days int, path string) {
+	a.deviceEnabled = enabled
 	a.deviceDays = days
 	a.devicePath = path
 	a.devices = make(map[string]trustedDevice)
-	if !a.Enabled() || days <= 0 || path == "" {
+	if !a.Enabled() || !enabled || days <= 0 || path == "" {
 		return
 	}
 	if err := a.loadDevices(time.Now()); err != nil {
@@ -63,14 +66,14 @@ func (a *authManager) initDeviceStore(days int, path string) {
 }
 
 func (a *authManager) deviceLifetime() time.Duration {
-	if a.deviceDays <= 0 {
+	if !a.deviceEnabled || a.deviceDays <= 0 {
 		return 0
 	}
 	return time.Duration(a.deviceDays) * 24 * time.Hour
 }
 
 func (a *authManager) deviceTrustEnabled() bool {
-	return a != nil && a.Enabled() && a.deviceDays > 0 && a.devicePath != ""
+	return a != nil && a.Enabled() && a.deviceEnabled && a.deviceDays > 0 && a.devicePath != ""
 }
 
 func (a *authManager) loadDevices(now time.Time) error {

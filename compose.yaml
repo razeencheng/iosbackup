@@ -23,6 +23,9 @@ services:
       IOSBK_PLIST_MAX_MIB: "${IOSBK_PLIST_MAX_MIB:-64}"
       IOSBK_DEVICE_DISCONNECT_GRACE: "30s"
       IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS: "false"
+      # 可选：设备信任（记住当前浏览器，避免每次重新输入管理员密码）。默认关闭。
+      # IOSBK_TRUST_DEVICE_ENABLED: "true"
+      # IOSBK_TRUST_DEVICE_DAYS: "90"
     volumes:
       - ./data/backups:/backups
       - ./data/configs:/configs
