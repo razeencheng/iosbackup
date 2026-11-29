@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,31 +39,39 @@ type backupIndexFresh struct {
 	fingerprint        string
 	overviewAt, listAt time.Time
 }
+
+// 取消后的自动重试：次数上限避免持续性故障变成忙循环，延迟让开备份收尾的瞬时持锁。
+const backupIndexCancelRetryLimit = 2
+
+const backupIndexCancelRetryDelay = 2 * time.Second
+
 type backupIndexCoordinator struct {
 	captures map[string]*backupIndexOnlineCapture
 	// 锁序为 coordinator.mu -> store.mu / app.mu；持有 app.mu 时不得调用协调器。
 	// 扫描不持有这些锁，短暂发布事务与写入准入共享此锁。
-	mu        sync.Mutex
-	app       *application
-	store     *backupIndexStore
-	jobs      map[string]*backupIndexJob
-	epochs    map[string]uint64
-	writes    map[string]*backupIndexWrite
-	attempted map[string]string
-	fresh     map[string]backupIndexFresh
-	states    map[string]backupIndexRefresh
-	slot      chan struct{}
-	wake      chan struct{}
-	workers   sync.WaitGroup
-	closed    bool
-	read      func(context.Context, backupIndexSource) (backupIndexOverview, backupIndexProducer, error)
+	mu            sync.Mutex
+	app           *application
+	store         *backupIndexStore
+	jobs          map[string]*backupIndexJob
+	epochs        map[string]uint64
+	writes        map[string]*backupIndexWrite
+	attempted     map[string]string
+	cancelRetries map[string]int
+	cancelDelay   time.Duration
+	fresh         map[string]backupIndexFresh
+	states        map[string]backupIndexRefresh
+	slot          chan struct{}
+	wake          chan struct{}
+	workers       sync.WaitGroup
+	closed        bool
+	read          func(context.Context, backupIndexSource) (backupIndexOverview, backupIndexProducer, error)
 }
 
 func (app *application) backupIndexManager() *backupIndexCoordinator {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.backupIndex == nil {
-		app.backupIndex = &backupIndexCoordinator{app: app, store: newBackupIndexStore(filepath.Join(app.paths.ConfigsRoot, "backup-index", "v1")), jobs: map[string]*backupIndexJob{}, epochs: map[string]uint64{}, writes: map[string]*backupIndexWrite{}, attempted: map[string]string{}, fresh: map[string]backupIndexFresh{}, states: map[string]backupIndexRefresh{}, slot: make(chan struct{}, 1), wake: make(chan struct{})}
+		app.backupIndex = &backupIndexCoordinator{app: app, store: newBackupIndexStore(filepath.Join(app.paths.ConfigsRoot, "backup-index", "v1")), jobs: map[string]*backupIndexJob{}, epochs: map[string]uint64{}, writes: map[string]*backupIndexWrite{}, attempted: map[string]string{}, cancelRetries: map[string]int{}, cancelDelay: backupIndexCancelRetryDelay, fresh: map[string]backupIndexFresh{}, states: map[string]backupIndexRefresh{}, slot: make(chan struct{}, 1), wake: make(chan struct{})}
 		app.backupIndex.closed = app.backupIndexClosed
 		app.backupIndex.read = app.readLocalBackupIndex
 	}
@@ -191,7 +200,9 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 	m.app.broadcastStatus()
 	src, sourceErr := m.app.resolveBackupIndexSource(ctx, j.source.UDID)
 	if src.Key != j.source.Key {
-		m.finishFailed(j, context.Canceled)
+		// 来源暂时不可解析（备份收尾持锁、设备刚断开等）。保留原始原因，
+		// 否则日志只剩 "cancelled"，无法与真正的取消区分。
+		m.finishFailed(j, fmt.Errorf("%w (source: %v)", context.Canceled, sourceErr))
 		return
 	}
 	src.Epoch = j.epoch
@@ -246,6 +257,8 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 	if err != nil {
 		refresh.State = "failed"
 		refresh.MessageCode = backupIndexErrorCode(err)
+	} else {
+		delete(m.cancelRetries, src.Key)
 	}
 	if publishErr == nil {
 		fresh := backupIndexFresh{fingerprint: src.Fingerprint}
@@ -291,11 +304,23 @@ func (m *backupIndexCoordinator) configMatchesUnsafe(src backupIndexSource) bool
 }
 func (m *backupIndexCoordinator) finishFailed(j *backupIndexJob, err error) {
 	m.mu.Lock()
+	// 取消不是「这次来源已经扫过」的结论：备份收尾、设备刚断开都会让扫描
+	// 中途放弃。若把这次尝试仍登记为已尝试，之后同一来源的普通请求会被
+	// 去重挡回，文件列表就一直停在空状态，直到用户手动点刷新或下一次备份。
+	// 被新任务或写入租约取代的取消由调用方负责重排，不在此清标记。
+	cancelled := errors.Is(err, context.Canceled)
+	superseded := m.closed || m.epochs[j.source.UDID] != j.epoch || m.writes[j.source.UDID] != nil
+	if cancelled && !superseded && m.attempted[j.source.Key] == backupIndexAttemptToken(j.source) {
+		delete(m.attempted, j.source.Key)
+	}
+	if !cancelled {
+		delete(m.cancelRetries, j.source.Key)
+	}
 	if m.jobs[j.source.UDID] == j && m.epochs[j.source.UDID] == j.epoch {
 		refresh := j.refresh
 		refresh.State = "failed"
 		refresh.MessageCode = backupIndexErrorCode(err)
-		if errors.Is(err, context.Canceled) {
+		if cancelled {
 			refresh.State = "idle"
 		}
 		m.states[j.source.Key] = refresh
@@ -303,8 +328,43 @@ func (m *backupIndexCoordinator) finishFailed(j *backupIndexJob, err error) {
 		m.setBriefUnsafe(j.source, refresh.Revision, refresh, "", "")
 	}
 	m.mu.Unlock()
-	m.app.addWarnLog(j.source.UDID, "event=backup_index.cancelled reason="+backupIndexErrorCode(err))
+	m.app.addWarnLog(j.source.UDID, "event=backup_index.cancelled reason="+backupIndexErrorCode(err)+fmt.Sprintf(" retry=%t detail=%v", cancelled && !superseded, err))
 	m.app.broadcastStatus()
+	if cancelled && !superseded {
+		m.retryCancelled(j)
+	}
+}
+
+// retryCancelled 为「未被执行者取代」的取消安排有限次短延迟重试。
+// 触发取消的条件（备份收尾持锁、来源瞬时不可解析）通常几百毫秒到几秒内消失，
+// 而扫描本身是本地读，重试代价低；次数上限保证持续性故障不会变成忙循环。
+func (m *backupIndexCoordinator) retryCancelled(j *backupIndexJob) {
+	m.mu.Lock()
+	if m.cancelRetries[j.source.Key] >= backupIndexCancelRetryLimit {
+		m.mu.Unlock()
+		return
+	}
+	m.cancelRetries[j.source.Key]++
+	m.mu.Unlock()
+	rootCtx := m.app.rootCtx
+	if rootCtx == nil {
+		rootCtx = context.Background()
+	}
+	go func() {
+		timer := time.NewTimer(m.cancelDelay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-rootCtx.Done():
+			return
+		}
+		m.mu.Lock()
+		ok := !m.closed && m.epochs[j.source.UDID] == j.epoch && m.writes[j.source.UDID] == nil
+		m.mu.Unlock()
+		if ok {
+			m.request(j.source, true)
+		}
+	}()
 }
 func (m *backupIndexCoordinator) snapshot(src backupIndexSource, sourceErr error) (backupIndexSnapshot, error) {
 	m.mu.Lock()
