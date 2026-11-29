@@ -25,6 +25,8 @@ const (
 	defaultDisconnectGrace   = 30 * time.Second
 	defaultSchedulerInterval = 30 * time.Second
 	defaultNetmuxdLogLevel   = "warn"
+	defaultTrustDeviceDays   = 90
+	maxTrustDeviceDays       = 365
 )
 
 const (
@@ -42,6 +44,7 @@ type Runtime struct {
 	ConfigsRoot                  string
 	BackupsRoot                  string
 	AuthEnabled                  bool
+	TrustDeviceDays              int
 	EnableExperimentalOperations bool
 	InsecureAllowRemote          bool
 	AdminPasswordFile            string
@@ -75,6 +78,7 @@ func Default() Runtime {
 		ConfigsRoot:                  defaultConfigsRoot,
 		BackupsRoot:                  defaultBackupsRoot,
 		AuthEnabled:                  false,
+		TrustDeviceDays:              defaultTrustDeviceDays,
 		EnableExperimentalOperations: false,
 		MaxHeavyJobs:                 defaultMaxHeavyJobs,
 		PlistMaxMiB:                  64,
@@ -138,6 +142,12 @@ func Load(getenv func(string) string) (Runtime, error) {
 
 	if value := strings.TrimSpace(getenv("IOSBK_AUTH_ENABLED")); value != "" {
 		cfg.AuthEnabled, err = parseStrictBool("IOSBK_AUTH_ENABLED", value)
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
+	if value := strings.TrimSpace(getenv("IOSBK_TRUST_DEVICE_DAYS")); value != "" {
+		cfg.TrustDeviceDays, err = parseIntRange("IOSBK_TRUST_DEVICE_DAYS", value, 0, maxTrustDeviceDays)
 		if err != nil {
 			return Runtime{}, err
 		}

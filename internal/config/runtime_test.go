@@ -296,6 +296,7 @@ func TestNewPathsDerivesAllWritablePaths(t *testing.T) {
 		SecretsFile:            "/srv/config/secrets.enc",
 		AuthCredentialsFile:    "/srv/config/auth_credentials.json",
 		AdminPasswordFile:      "/srv/config/admin_password",
+		TrustedDevicesFile:     "/srv/config/trusted_devices.json",
 		SecretKeyFile:          "/srv/config/secret_key",
 		CSRFSecretFile:         "/srv/config/csrf_secret.json",
 	}
