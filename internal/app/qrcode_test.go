@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -121,5 +122,48 @@ func TestQRCodeMaskSelectionIsStable(t *testing.T) {
 	}
 	if first.mask < 0 || first.mask > 7 {
 		t.Fatalf("掩码 = %d，超出 0–7", first.mask)
+	}
+}
+
+func TestQRCodeSVGCoversExactlyTheDarkModules(t *testing.T) {
+	code, err := newQRCode("http://10.0.1.5:9000/hooks/backup/00008160-0011196901700036?token=svg-grid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const moduleSize, quiet = 4, 4
+	grid := make([]bool, code.size*code.size)
+
+	// 从 SVG 里把矩形还原成模块矩阵：能抓出漏画、重叠或坐标算错的情况。
+	pattern := regexp.MustCompile(`<rect x="(-?\d+)" y="(-?\d+)" width="(\d+)" height="(\d+)" fill="#000000"/>`)
+	matches := pattern.FindAllStringSubmatch(code.svg(moduleSize), -1)
+	if len(matches) == 0 {
+		t.Fatal("SVG 里没有任何深色模块")
+	}
+	for _, match := range matches {
+		x, _ := strconv.Atoi(match[1])
+		y, _ := strconv.Atoi(match[2])
+		w, _ := strconv.Atoi(match[3])
+		h, _ := strconv.Atoi(match[4])
+		if h != moduleSize || w%moduleSize != 0 {
+			t.Fatalf("矩形尺寸异常: %dx%d", w, h)
+		}
+		for col := 0; col < w/moduleSize; col++ {
+			moduleX := x/moduleSize - quiet + col
+			moduleY := y/moduleSize - quiet
+			if moduleX < 0 || moduleX >= code.size || moduleY < 0 || moduleY >= code.size {
+				t.Fatalf("矩形越界: module=(%d,%d)", moduleX, moduleY)
+			}
+			if grid[moduleY*code.size+moduleX] {
+				t.Fatalf("模块 (%d,%d) 被画了两次", moduleX, moduleY)
+			}
+			grid[moduleY*code.size+moduleX] = true
+		}
+	}
+	for y := 0; y < code.size; y++ {
+		for x := 0; x < code.size; x++ {
+			if grid[y*code.size+x] != code.dark[y*code.size+x] {
+				t.Fatalf("模块 (%d,%d) 与矩阵不一致", x, y)
+			}
+		}
 	}
 }
