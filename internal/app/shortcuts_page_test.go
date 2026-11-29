@@ -53,22 +53,65 @@ func TestShortcutsPageRendersBeforeJavaScript(t *testing.T) {
 	}
 }
 
-func TestShortcutsPageShowsCopyableURLOnceEnabled(t *testing.T) {
+func TestShortcutsPageBindsEachDeviceToItsOwnURL(t *testing.T) {
 	app := newHookTestApp(t)
+	app.devices["SECOND"] = &device{UDID: "SECOND", Name: "Second phone", IsOnline: false}
 	creds, _, err := app.rotateHookToken(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rr := shortcutsPageRequest(t, app, "/shortcuts", "zh-CN")
 	body := rr.Body.String()
-	if !strings.Contains(body, "/hooks/backup?token="+creds.Token) {
-		t.Fatal("启用后页面应展示可直接粘贴的完整链接")
-	}
-	if !strings.Contains(body, "/hooks/status?token="+creds.Token) {
-		t.Fatal("页面应同时给出状态查询链接")
+
+	// 每台设备一条固定链接：设备写在路径里，快捷指令不必再拼 device 参数。
+	for _, udid := range []string{"CONTROL", "SECOND"} {
+		if !strings.Contains(body, "/hooks/backup/"+udid+"?token="+creds.Token) {
+			t.Fatalf("缺少 %s 的绑定链接", udid)
+		}
+		if !strings.Contains(body, "/hooks/status/"+udid+"?token="+creds.Token) {
+			t.Fatalf("缺少 %s 的状态链接", udid)
+		}
 	}
 	if rr.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("带令牌的页面禁止缓存，得到 %q", rr.Header().Get("Cache-Control"))
+	}
+}
+
+func TestShortcutsPageRendersOneQRCodePerDevice(t *testing.T) {
+	app := newHookTestApp(t)
+	if _, _, err := app.rotateHookToken(0); err != nil {
+		t.Fatal(err)
+	}
+	// 单台设备：一张二维码，且指向这台设备。
+	body := shortcutsPageRequest(t, app, "/shortcuts", "zh-CN").Body.String()
+	if got := strings.Count(body, "<svg xmlns=\"http://www.w3.org/2000/svg\""); got != 1 {
+		t.Fatalf("单台设备应有 1 张二维码，得到 %d", got)
+	}
+	if !strings.Contains(body, `class="qrcell" role="img"`) {
+		t.Fatal("二维码应带 role=img 与无障碍标签")
+	}
+
+	// 两台设备：两张二维码，各绑定一台，不能共用同一条链接。
+	app.devices["SECOND"] = &device{UDID: "SECOND", Name: "Second phone", IsOnline: true}
+	body = shortcutsPageRequest(t, app, "/shortcuts", "zh-CN").Body.String()
+	if got := strings.Count(body, "<svg xmlns=\"http://www.w3.org/2000/svg\""); got != 2 {
+		t.Fatalf("两台设备应有 2 张二维码，得到 %d", got)
+	}
+}
+
+func TestShortcutsPageFallsBackToGenericURLWithoutDevices(t *testing.T) {
+	app := newHookTestApp(t)
+	creds, _, err := app.rotateHookToken(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(app.devices, "CONTROL")
+	body := shortcutsPageRequest(t, app, "/shortcuts", "en").Body.String()
+	if !strings.Contains(body, `id="hookUrl"`) || !strings.Contains(body, "/hooks/backup?token="+creds.Token) {
+		t.Fatal("没有设备时仍应给出通用链接")
+	}
+	if !strings.Contains(body, "<svg xmlns=\"http://www.w3.org/2000/svg\"") {
+		t.Fatal("没有设备时通用链接也应带二维码")
 	}
 }
 

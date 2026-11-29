@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -344,5 +345,132 @@ func TestHookRejectsUnknownActionAndMethod(t *testing.T) {
 
 	if rr := hookRequest(handler, http.MethodGet, "/hooks/backup?token=whatever"); rr.Code != http.StatusNotFound {
 		t.Fatalf("未配置令牌时先报未配置，得到 %d", rr.Code)
+	}
+}
+
+func TestHookBackupAcceptsDeviceInPath(t *testing.T) {
+	app := newHookTestApp(t)
+	creds, _, err := app.rotateHookToken(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.setupRoutes()
+
+	rr := hookRequest(handler, http.MethodGet, "/hooks/backup/CONTROL?token="+creds.Token)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("路径形式应 202，得到 %d: %s", rr.Code, rr.Body.String())
+	}
+	payload := hookPayload(t, rr)
+	device, ok := payload["device"].(map[string]any)
+	if !ok || device["udid"] != "CONTROL" {
+		t.Fatalf("应备份路径里指定的设备: %+v", payload["device"])
+	}
+	// 返回的状态链接也应当是同一台设备，快捷指令可以直接复用。
+	statusURL, _ := payload["status_url"].(string)
+	if !strings.Contains(statusURL, "/hooks/status/CONTROL?token=") {
+		t.Fatalf("status_url 应已绑定设备: %q", statusURL)
+	}
+	waitForBackupIdle(t, app, "CONTROL")
+}
+
+func TestHookStatusAcceptsDeviceInPath(t *testing.T) {
+	app := newHookTestApp(t)
+	creds, _, err := app.rotateHookToken(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.setupRoutes()
+
+	rr := hookRequest(handler, http.MethodGet, "/hooks/status/CONTROL?token="+creds.Token)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("路径形式的状态查询应 200，得到 %d: %s", rr.Code, rr.Body.String())
+	}
+	device, ok := hookPayload(t, rr)["device"].(map[string]any)
+	if !ok || device["udid"] != "CONTROL" {
+		t.Fatalf("device = %+v", device)
+	}
+}
+
+func TestHookPathDeviceWinsOverQueryAndSurvivesEscaping(t *testing.T) {
+	app := newHookTestApp(t)
+	app.devices["CONTROL"].Name = "主用 iPhone/S"
+	app.devices["SECOND"] = &device{UDID: "SECOND", Name: "Second phone", IsOnline: true, IsCharging: true, BatteryLevel: 88}
+	app.configs["SECOND"] = &backupConfig{UDID: "SECOND", OnlyWhenCharging: false, MinBatteryLevel: 20}
+	creds, _, err := app.rotateHookToken(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.setupRoutes()
+
+	// 路径写死 CONTROL，查询串又指向 SECOND：必须只认路径，否则一次误触会备份另一台手机。
+	rr := hookRequest(handler, http.MethodGet, "/hooks/backup/CONTROL?token="+creds.Token+"&device=SECOND")
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("应 202，得到 %d: %s", rr.Code, rr.Body.String())
+	}
+	if device, _ := hookPayload(t, rr)["device"].(map[string]any); device["udid"] != "CONTROL" {
+		t.Fatalf("应以路径为准，实际 = %+v", device)
+	}
+	waitForBackupIdle(t, app, "CONTROL")
+
+	// 设备名里的空格和斜杠要能原样还原（斜杠会编码成 %2F）。
+	for _, tc := range []struct {
+		target string
+		udid   string
+	}{
+		{"/hooks/backup/" + url.PathEscape("主用 iPhone/S") + "?token=" + creds.Token, "CONTROL"},
+		{"/hooks/backup/Second%20phone?token=" + creds.Token + "&format=text", "SECOND"},
+	} {
+		if rr := hookRequest(handler, http.MethodGet, tc.target); rr.Code != http.StatusAccepted {
+			t.Fatalf("%s 应 202，得到 %d: %s", tc.target, rr.Code, rr.Body.String())
+		}
+		// 同一时刻只允许一个重活任务，逐个收尾再发下一个。
+		waitForBackupIdle(t, app, tc.udid)
+	}
+}
+
+func TestHookPathDeviceStillRequiresTokenAndMustExist(t *testing.T) {
+	app := newHookTestApp(t)
+	creds, _, err := app.rotateHookToken(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.setupRoutes()
+
+	// 设备写进路径不等于免鉴权。
+	if rr := hookRequest(handler, http.MethodGet, "/hooks/backup/CONTROL"); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("缺少令牌应 401，得到 %d", rr.Code)
+	}
+	if rr := hookRequest(handler, http.MethodGet, "/hooks/backup/CONTROL?token=deadbeef"); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("错误令牌应 401，得到 %d", rr.Code)
+	}
+
+	rr := hookRequest(handler, http.MethodGet, "/hooks/backup/ghost?token="+creds.Token)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("未知设备应 409，得到 %d: %s", rr.Code, rr.Body.String())
+	}
+	if code := hookPayload(t, rr)["message_code"]; code != "api.hook_device_missing" {
+		t.Fatalf("message_code = %v", code)
+	}
+}
+
+func TestHookConfigExposesPerDeviceLinks(t *testing.T) {
+	app := newHookTestApp(t)
+	if _, _, err := app.rotateHookToken(0); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/hook", nil)
+	req.SetBasicAuth("iosbackup", "hook-test")
+	rr := httptest.NewRecorder()
+	app.setupRoutes().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("状态接口 = %d: %s", rr.Code, rr.Body.String())
+	}
+	links, ok := hookPayload(t, rr)["links"].([]any)
+	if !ok || len(links) != 1 {
+		t.Fatalf("应为每台设备给出一条链接: %+v", hookPayload(t, rr)["links"])
+	}
+	link, _ := links[0].(map[string]any)
+	if link["udid"] != "CONTROL" || !strings.Contains(link["url"].(string), "/hooks/backup/CONTROL?token=") {
+		t.Fatalf("设备链接不正确: %+v", link)
 	}
 }
