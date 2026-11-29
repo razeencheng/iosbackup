@@ -182,6 +182,7 @@ type application struct {
 	notificationManager       *notificationManager // 通知管理器
 	notificationConfigStore   *notificationConfigStore
 	secretStore               secretStore // 备份密码加密存储（缺密钥时为降级 store；测试中可能为 nil）
+	hookGuard                 *hookGuard  // 快捷指令触发接口的失败限速（nil 时不做限制）
 	// cmdRunner 可注入的 exec runner（nil 时使用 defaultCmdRunner）；测试时注入 mock
 	cmdRunner cmdRunner
 	// streamCmdRunner 用于长时间/大输出命令；nil 时使用真实流式 exec。
@@ -244,6 +245,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		backupProgress:               make(map[string]backupProgress),
 		backupProgressBroadcast:      make(map[string]time.Time),
 		backupSem:                    newBackupSem(cfg.MaxHeavyJobs),
+		hookGuard:                    newHookGuard(),
 		activeDeviceCommands:         make(map[string]*activeDeviceCommand),
 		deviceOfflineSince:           make(map[string]time.Time),
 		devicePresenceMissingSince:   make(map[string]time.Time),
