@@ -83,6 +83,22 @@ func TestGeneratedPasswordPersistsAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestAuthDigestCrossCheckRejectsReplacedPasswordFile(t *testing.T) {
+	cfg := defaultRuntimeConfig()
+	cfg.AuthEnabled = true
+	cfg.ConfigsRoot = t.TempDir()
+	paths := newAppPaths(cfg)
+	if _, _, err := newAuthManager(cfg, paths); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.AdminPasswordFile, []byte("another-high-entropy-password-value\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := newAuthManager(cfg, paths); err == nil || !strings.Contains(err.Error(), "does not match the existing authentication digest") {
+		t.Fatalf("明文密码文件被替换后必须拒绝启动并保持原有错误语义: %v", err)
+	}
+}
+
 func TestAuthPasswordFileRejectsWeakPassword(t *testing.T) {
 	passwordPath := filepath.Join(t.TempDir(), "password")
 	if err := os.WriteFile(passwordPath, []byte("short-password"), 0400); err != nil {
