@@ -31,6 +31,8 @@
   .device-heading-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
   .device-name{display:block;max-width:min(46vw,520px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .device-battery{display:inline-flex;align-items:center;gap:5px;color:#6F7E8C;font-size:12px;font-weight:500;white-space:nowrap}
+  .last-ago{color:#96A3AE}
+  .last-ago:not(:empty){margin-left:2px}
   .battery-icon{width:18px;height:10px;display:block;overflow:visible;flex:none}
   .device-action-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
   .connection-badge,.backup-action{height:42px;border-radius:var(--iosbk-radius);box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
@@ -313,7 +315,7 @@
               <span id="battery-{{$d.UDID}}" class="device-battery">{{if and $d.IsOnline (not $d.PresenceUnknown)}}<svg class="battery-icon" viewBox="0 0 20 12" aria-hidden="true" style="color:{{if $d.IsCharging}}#2E7D5B{{else if le $d.BatteryLevel 20}}#BD2C24{{else}}#718090{{end}}"><rect x="0.75" y="0.75" width="16" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"></rect><path d="M18.25 4v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path><rect x="3" y="3" width="11" height="6" rx="1" fill="currentColor" opacity=".24"></rect></svg>{{$d.BatteryLevel}}%{{if $d.IsCharging}}<span style="color:#2E7D5B;font-weight:600">· <span data-i18n="battery.charging">{{t $.Locale "battery.charging"}}</span></span>{{end}}{{end}}</span>
             </div>
             <div style="font-size:12.5px;color:#718090;margin-top:3px"><span data-i18n="device.model">{{t $.Locale "device.model"}}</span> · {{$d.DeviceType}}</div>
-            <div style="font-size:12.5px;color:#6F7E8C;margin-top:4px;display:flex;align-items:center;gap:5px"><svg class="ui-icon" style="width:13px;height:13px;color:#96A3AE" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="device.lastBackup">{{t $.Locale "device.lastBackup"}}</span> · <span id="lastbackup-{{$d.UDID}}">{{if $d.LastBackup.IsZero}}<span data-i18n="device.never">{{t $.Locale "device.never"}}</span>{{else}}<time data-time="{{$d.LastBackup.Format "2006-01-02T15:04:05Z07:00"}}">{{$d.LastBackup.Format "2006-01-02 15:04"}}</time>{{end}}</span></div>
+            <div style="font-size:12.5px;color:#6F7E8C;margin-top:4px;display:flex;align-items:center;gap:5px"><svg class="ui-icon" style="width:13px;height:13px;color:#96A3AE" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="device.lastBackup">{{t $.Locale "device.lastBackup"}}</span> · <span id="lastbackup-{{$d.UDID}}">{{if $d.LastBackup.IsZero}}<span data-i18n="device.never">{{t $.Locale "device.never"}}</span>{{else}}<time data-time="{{$d.LastBackup.Format "2006-01-02T15:04:05Z07:00"}}">{{$d.LastBackup.Format "2006-01-02 15:04"}}</time><span class="last-ago" data-ago="{{$d.LastBackup.Format "2006-01-02T15:04:05Z07:00"}}"></span>{{end}}</span></div>
           </div>
           <div class="device-action-row">
             <div id="connbox-{{$d.UDID}}" style="text-align:right;white-space:nowrap">
@@ -854,7 +856,8 @@ function applyI18n(){
   Object.keys(listState).forEach(function(udid){ renderBackupList(udid); });
   backupBrowser.rerender();
   Object.keys(inlineResults).forEach(function(id){ var state=inlineResults[id]; var box=document.getElementById(id); if(box) showInlineResult(box,state.ok,state.payload,state.fallbackKey); });
-  document.querySelectorAll('[data-time]').forEach(function(el){ el.textContent=IOSBKI18n.formatDate(el.getAttribute('data-time')); });
+  document.querySelectorAll('time[data-time]').forEach(function(el){ el.textContent=IOSBKI18n.formatDate(el.getAttribute('data-time')); });
+  fillRelativeTimes();
   if(removedDevicesCache!==null) renderRemovedDevices(removedDevicesCache,'ready');
   else if(removedDevicesViewState) renderRemovedDevices(null,removedDevicesViewState);
   renderConnectorModalState();
@@ -1827,6 +1830,26 @@ function setTranslatedHTML(node,html){
   if(!node||node.translatedMarkup===html)return;
   node.innerHTML=html;node.translatedMarkup=html;IOSBKI18n.apply(node);
 }
+/* 上次备份的“多久之前”是纯展示，按本机时钟每分钟重算一次（无 EventSource 时也一样准）。 */
+function fillRelativeTimes(scope){
+  var root=scope||document;
+  root.querySelectorAll('[data-ago]').forEach(function(el){
+    var rel=IOSBKI18n.formatRelative(el.getAttribute('data-ago'));
+    var text=rel?tr('time.agoSuffix',{ago:rel}):'';
+    if(el.textContent!==text)el.textContent=text;
+  });
+}
+function renderLastBackup(container,value){
+  setLiveAttribute(container,'data-time',value);
+  var time=container.querySelector('time');
+  if(!time){ container.textContent=''; time=document.createElement('time'); container.appendChild(time); }
+  setLiveAttribute(time,'data-time',value);
+  setLiveText(time,IOSBKI18n.formatDate(value));
+  var ago=container.querySelector('.last-ago');
+  if(!ago){ ago=document.createElement('span'); ago.className='last-ago'; container.appendChild(ago); }
+  setLiveAttribute(ago,'data-ago',value);
+  fillRelativeTimes(container);
+}
 function isBackupProgressNumber(value){ return typeof value==='number' && Number.isFinite(value) && value>=0; }
 function backupProgressMode(progress){
   if(!progress) return 'preparing';
@@ -1957,7 +1980,7 @@ function patchDevice(d){
   var battery=document.getElementById('battery-'+u); if(battery) setTranslatedHTML(battery,batteryHTML(d));
   var box=document.getElementById('connbox-'+u); if(box) setTranslatedHTML(box,badgeHTML(d.conn));
   var offlineHelp=document.getElementById('offlineHelp-'+u); if(offlineHelp) offlineHelp.classList.toggle('hidden',d.conn!=='offline');
-  var lb=document.getElementById('lastbackup-'+u); if(lb){ if(d.last_backup_at||d.last_backup){ setLiveAttribute(lb,'data-time',d.last_backup_at||d.last_backup);setLiveText(lb,IOSBKI18n.formatDate(d.last_backup_at||d.last_backup)); } else { lb.removeAttribute('data-time'); setLiveText(lb,tr('device.never'));setLiveAttribute(lb,'data-i18n','device.never'); } }
+  var lb=document.getElementById('lastbackup-'+u); if(lb){ var lbValue=d.last_backup_at||d.last_backup; if(lbValue){ renderLastBackup(lb,lbValue); } else { lb.removeAttribute('data-time'); setLiveText(lb,tr('device.never'));setLiveAttribute(lb,'data-i18n','device.never'); } }
   renderBackupProgress(d);
   renderBackupControl(d);
   if(backupStopTarget&&backupStopTarget.udid===u)renderStopBackupDialog();
@@ -2358,6 +2381,7 @@ window.addEventListener('DOMContentLoaded', function(){
   applyStatus(INITIAL_STATUS);
   IOSBKConsole.init();
   connectSSE();
+  if(typeof setInterval==='function') setInterval(function(){ if(!document.hidden) fillRelativeTimes(); }, 60000);
   // 备份设置改动即标脏（输入框/下拉/时间/滑块都会冒泡 input/change；开关走 flipToggle）
   document.addEventListener('input', function(e){ markDirty(panelUdid(e.target)); });
   document.addEventListener('change', function(e){ markDirty(panelUdid(e.target)); });
