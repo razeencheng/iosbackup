@@ -115,19 +115,44 @@
   });
   global.addEventListener('pageshow', syncPreferences);
   global.addEventListener('focus', syncPreferences);
-  function formatDate(value) {
-    if (!value) return '';
+  function parseDate(value) {
+    if (!value) return null;
     // 旧接口的无偏移时间仍按北京时间解析，显示时再转换到部署时区。
     var input = /^\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?$/.test(value) ? value.replace(' ', 'T') + '+08:00' : value;
     var date = new Date(input);
-    if (Number.isNaN(date.getTime())) return String(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  function formatDate(value) {
+    var date = parseDate(value);
+    if (!date) return value ? String(value) : '';
     return new Intl.DateTimeFormat(locale, { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+  }
+  // 相对时长（“5 分钟前”）只用于旁注，读的是浏览器本机时钟；绝对时间仍以部署时区展示。
+  function formatRelative(value, now) {
+    var date = parseDate(value);
+    if (!date) return '';
+    var seconds = (date.getTime() - (typeof now === 'number' ? now : Date.now())) / 1000;
+    if (!Number.isFinite(seconds)) return '';
+    var abs = Math.abs(seconds), unit, amount;
+    if (abs < 60) return t('time.justNow');
+    if (abs < 3600) { unit = 'minute'; amount = Math.trunc(seconds / 60); }
+    else if (abs < 86400) { unit = 'hour'; amount = Math.trunc(seconds / 3600); }
+    else if (abs < 2592000) { unit = 'day'; amount = Math.round(seconds / 86400); }
+    else if (abs < 31536000) { unit = 'month'; amount = Math.round(seconds / 2592000); }
+    else { unit = 'year'; amount = Math.round(seconds / 31536000); }
+    return relativeText(amount, unit);
+  }
+  function relativeText(amount, unit) {
+    try {
+      if (Intl && Intl.RelativeTimeFormat) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(amount, unit);
+    } catch (_) {}
+    return t('time.' + unit + 'Ago', { n: Math.abs(amount) });
   }
   function localeFetch(url, options) {
     options = Object.assign({}, options || {});
     var headers = new Headers(options.headers || {}); headers.set('Accept-Language', locale); options.headers = headers;
     return global.fetch(url, options);
   }
-  global.IOSBKI18n = { register: register, t: t, has: has, message: message, tree: tree, apply: apply, getLocale: function () { return locale; }, setLocale: setLocale, formatDate: formatDate, setTimezone: setTimezone, getTimezone: function () { return timezone; }, fetch: localeFetch, readStorage: readStorage, writeStorage: writeStorage };
+  global.IOSBKI18n = { register: register, t: t, has: has, message: message, tree: tree, apply: apply, getLocale: function () { return locale; }, setLocale: setLocale, formatDate: formatDate, formatRelative: formatRelative, setTimezone: setTimezone, getTimezone: function () { return timezone; }, fetch: localeFetch, readStorage: readStorage, writeStorage: writeStorage };
   persist();
 })(window);
