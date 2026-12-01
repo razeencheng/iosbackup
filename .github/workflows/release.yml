@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        # actions/setup-go v7.0.0
+        # actions/setup-go v7.1.0
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -432,7 +432,7 @@ jobs:
             | jq -s -e 'length > 0 and all(.[]; type == "object")' >/dev/null
 
       - name: Set up Go for Synology SPK packaging
-        # actions/setup-go v7.0.0
+        # actions/setup-go v7.1.0
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
