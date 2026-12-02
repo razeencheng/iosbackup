@@ -145,6 +145,8 @@ func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {
 }
 
 func (app *application) runBackupCommand(ctx context.Context, cancel context.CancelCauseFunc, udid, sessionID, directory string, network bool, requests ...backupRequest) error {
+	// 命令接管后，解锁提示改由它自己的输出驱动，避免准备期的标记一直挂着。
+	app.clearBackupUnlockPending(udid, sessionID)
 	ctx, releaseWriter, err := app.historyWorkWriterContext(ctx, udid, directory)
 	if err != nil {
 		return err
