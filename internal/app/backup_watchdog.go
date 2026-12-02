@@ -162,6 +162,8 @@ func (app *application) backupCommandEnv(device *device) []string {
 func (app *application) runBackupCommand(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) error {
 	udid := device.UDID
 	network := isNetworkConnection(device.Connection)
+	// 命令接管后，解锁提示改由它自己的输出驱动，避免准备期的标记一直挂着。
+	app.clearBackupUnlockPending(udid, sessionID)
 	ctx, releaseWriter, err := app.historyWorkWriterContext(ctx, udid, directory)
 	if err != nil {
 		return err

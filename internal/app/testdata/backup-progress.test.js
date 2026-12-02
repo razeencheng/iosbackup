@@ -59,6 +59,13 @@ assert.equal(ui.get('bkprogress-value-A').textContent,'50%');
 assert.equal(ui.get('bkprogress-track-A').getAttribute('aria-label'),catalogs['zh-CN']['progress.localAria']);
 assert.equal(ui.get('bkprogress-status-hint-A').textContent,catalogs['zh-CN']['progress.localHint']);
 assert.equal(ui.get('bkprogress-current-A').classList.contains('hidden'),true,'new tasks must not inherit the previous file slot');
+// 请求受理时就探测到锁定：准备阶段不能把「请解锁」盖掉，但副标题要继续交代本地进度。
+render({...local,unlock_pending:true},{backup_job_id:'job-unlock'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'waiting-authorization','unlock hint outranks local preparation');
+assert.equal(ui.get('bkprogress-title-A').textContent,catalogs['zh-CN']['progress.waitingAuthorizationTitle']);
+assert.ok(ui.get('bkprogress-subtitle-A').textContent.startsWith(catalogs['zh-CN']['progress.local.copying']),'unlock hint still shows local progress underneath');
+render({...local,unlock_pending:false},{backup_job_id:'job-unlock-cleared'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'local-copying','cleared hint returns to local preparation');
 for(const state of ['stopping','stopped','failed','interrupted','completed']) {
  render({...receiving,state},{backup_state:state,backing_up:state==='stopping'});
  assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),state,'terminal/stop state is immediate');

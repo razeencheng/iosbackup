@@ -214,6 +214,9 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	if backupDir == "" {
 		backupDir = app.paths.BackupsRoot
 	}
+	// 手动备份先碰一次备份服务，让手机在本地准备期间就提示解锁，而不是等
+	// 上一代克隆完（数十万文件、数分钟）才弹窗。准备与之并行，互不阻塞。
+	unlockWarmup := app.beginUnlockWarmup(job)
 	// 先停止旧索引扫描，备份进程才能修改这份备份。
 	app.beginBackupIndexWrite(udid, backupDir, true)
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
@@ -288,6 +291,8 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 				app.backupJobRecords.emit(job.id, backupJobEvent{At: app.nowTime(), Code: "full_required_no_baseline"})
 			}
 		}
+		// 探测用的是同一个设备会话，必须收尾后再让备份命令接管。
+		<-unlockWarmup
 		err = app.startHistoryCurrentWrite(job, history)
 		if err == nil {
 			err = app.runBackupCommand(job.ctx, job.cancel, device, job.id, backupDir, effectiveRequest)
