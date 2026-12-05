@@ -197,14 +197,14 @@ func TestReleaseWorkflowPinsActionsAndRegistryDependencies(t *testing.T) {
 	wantUses := map[string]string{
 		"actions/checkout":            "3d3c42e5aac5ba805825da76410c181273ba90b1",
 		"actions/download-artifact":   "9000827ccba6bdab643e8b6fd33ac0654aef8333",
-		"actions/setup-go":            "b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
+		"actions/setup-go":            "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 		"actions/upload-artifact":     "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-		"anchore/sbom-action":         "66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c",
+		"anchore/sbom-action":         "dfcb83b97731532d72be422cbc51ee64adb6fd56",
 		"docker/build-push-action":    "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
 		"docker/login-action":         "8aa5831fb8d48d8f76594c7ddde61ae58019f550",
 		"docker/setup-buildx-action":  "f87e5991a6d7451dcb8d9637bfbc97413f497069",
 		"docker/setup-qemu-action":    "99012661954931238ded8c8b007157a8430204e1",
-		"sigstore/cosign-installer":   "756fe2d284c7292c4e9b62c8a28f1e5629c59532",
+		"sigstore/cosign-installer":   "881c63bd87e38389154debd8331404ce7ca8a3ab",
 		"softprops/action-gh-release": "8a0cd651e5b2365bd640854a3fa5dfc70e4875f3",
 	}
 	assertPinnedUses(t, workflow, wantUses)
@@ -219,7 +219,7 @@ func TestReleaseWorkflowPinsActionsAndRegistryDependencies(t *testing.T) {
 	}
 	assertPinnedUses(t, string(ciBytes), map[string]string{
 		"actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
-		"actions/setup-go": "b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
+		"actions/setup-go": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 	})
 
 	allowedDependencyImages := []string{
