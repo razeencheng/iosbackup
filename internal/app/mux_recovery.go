@@ -69,7 +69,7 @@ func (app *application) beginConnectionCommand() (func(), error) {
 }
 
 func (app *application) connectionBusyUnsafe() bool {
-	return app.connectionTasks > 0 || len(app.backupInProgress) > 0 || len(app.checkInProgress) > 0 || len(app.networkRegistrations) > 0 || len(app.activeDeviceCommands) > 0 || app.connectionFlights[0] != nil || app.connectionFlights[1] != nil
+	return app.connectionTasks > 0 || len(app.backupInProgress) > 0 || len(app.checkInProgress) > 0 || len(app.networkRegistrations) > 0 || len(app.activeDeviceCommands) > 0 || app.connectionFlights[0] != nil || app.connectionFlights[1] != nil || app.connectionFlights[connectionRemote] != nil
 }
 
 func (app *application) connectionTargets() []int {
@@ -347,7 +347,9 @@ func (app *application) RestartNetmuxd() {
 
 func (app *application) connectionEpochUnsafe(d *device) uint64 {
 	logical := connectionUSB
-	if d != nil && isNetworkConnection(d.Connection) {
+	if d != nil && d.RemoteConnection {
+		logical = connectionRemote
+	} else if d != nil && isNetworkConnection(d.Connection) {
 		logical = connectionWiFi
 	}
 	return app.connectionServices[app.connectionBackend(logical)].generation

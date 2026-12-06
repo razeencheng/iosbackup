@@ -117,41 +117,27 @@ func (app *application) pairDeviceInTask(device *device) {
 	}
 	setState := app.pairingStatePublisher(device)
 	setState(device.UDID, pairingStateChecking, "", "")
-	if app.attemptPairingInTask(device, setState, true) == pairingStateWaitingForTrust {
+	state := app.attemptPairingInTask(device, setState, true)
+	if state == pairingStateWaitingForTrust {
 		go app.retryPairAfterTrust(device.UDID)
+		return
 	}
-	// 远程配对链路：配对成功后立即回填会话状态并启用 Wi-Fi 同步（可失败，不阻塞）。
-	if device.RemoteConnection {
-		app.completeAssistantPairing(device)
+	if state == pairingStatePaired && device.RemoteConnection {
+		app.completeConnectorPairing(device)
 	}
 }
 
-// completeAssistantPairing 远程配对成功后：更新助手会话状态、
-// 尝试 idevice_wifi_sync on（经 bridge socket 的 USB 连接执行），并刷新设备列表。
-// WiFi 同步开启失败仅记录日志——用户仍可手动重试，不影响配对结果。
-func (app *application) completeAssistantPairing(device *device) {
-	app.mu.Lock()
-	m := app.assistantManagerUnsafe()
-	var session *assistantSession
-	for _, item := range m.sessions {
-		if item.CodeUsed && item.State == assistantStateConnected {
-			if session == nil || item.CreatedAt.After(session.CreatedAt) {
-				session = item
-			}
-		}
-	}
-	if session != nil {
-		session.State = assistantStatePaired
-		session.UDID = device.UDID
-	}
-	app.mu.Unlock()
-	if session == nil {
+func (app *application) completeConnectorPairing(device *device) {
+	if app.connector == nil {
 		return
 	}
-	app.addInfoLog(device.UDID, "event=assistant.pairing_completed")
-	app.enableAssistantWiFiSync(device)
-	// 立即刷新设备列表，让新设备出现在页面（经 remote 后端枚举）。
-	app.remoteBridgeConnected()
+	if !app.connector.MarkPaired(device.UDID) {
+		return
+	}
+	app.addInfoLog(device.UDID, "event=connector.pairing_completed")
+	app.enableConnectorWiFiSync(device)
+	app.requestConnectorPairRecords()
+	app.requestConnectionRefresh()
 	app.broadcastStatus()
 }
 
@@ -234,33 +220,31 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 		if !sleepOrDone(app.rootCtx, interval) || app.connectionEpoch(device) != epoch {
 			return
 		}
-		if app.attemptPairingInTask(device, setState, true) != pairingStateWaitingForTrust {
+		state := app.attemptPairingInTask(device, setState, true)
+		if state != pairingStateWaitingForTrust {
+			if state == pairingStatePaired && device.RemoteConnection {
+				app.completeConnectorPairing(device)
+			}
 			return
 		}
 	}
 	setState(udid, pairingStateFailed, "pair_timeout", "等待设备确认信任超时，请确认后重试")
 }
 
-// enableAssistantWiFiSync 打开设备侧 EnableWifiConnections，让 NAS 拔线后能经 Wi-Fi 发现它。
-// 幂等：可在配对完成后、也可在隧道重连枚举出已配对设备时重复调用。
-// 失败只记日志（设备锁屏等属于用户可修复状态），不阻塞配对/备份。
-func (app *application) enableAssistantWiFiSync(device *device) {
+func (app *application) enableConnectorWiFiSync(device *device) {
 	if device == nil || !device.RemoteConnection || !device.IsOnline {
 		return
 	}
-	// runIdeviceCmd 自动注入 -u <UDID> 与 bridge socket 环境变量。
 	out, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, "on")
 	output := strings.TrimSpace(string(out))
 	if err != nil {
-		app.addWarnLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enable_failed error=%v output=%q", err, output))
+		app.addWarnLog(device.UDID, fmt.Sprintf("event=connector.wifi_sync_enable_failed error=%v output=%q", err, output))
 		return
 	}
-	app.addInfoLog(device.UDID, fmt.Sprintf("event=assistant.wifi_sync_enabled state=%s", output))
+	app.addInfoLog(device.UDID, fmt.Sprintf("event=connector.wifi_sync_enabled state=%s", output))
 }
 
-// retryAssistantWiFiSync 隧道（重新）连上后，对已配对且尚未尝试过的远端设备补一次
-// EnableWifiConnections。用户拔线重插即可完成之前因锁屏等原因失败的一步。
-func (app *application) retryAssistantWiFiSync() {
+func (app *application) retryConnectorWiFiSync() {
 	app.mu.Lock()
 	if app.wifiSyncAttempted == nil {
 		app.wifiSyncAttempted = make(map[string]bool)
@@ -278,12 +262,11 @@ func (app *application) retryAssistantWiFiSync() {
 	}
 	app.mu.Unlock()
 	for _, d := range pending {
-		app.enableAssistantWiFiSync(d)
+		app.enableConnectorWiFiSync(d)
 	}
 }
 
-// resetAssistantWiFiSyncAttempts 隧道断开时重置，下次连接可再次尝试。
-func (app *application) resetAssistantWiFiSyncAttempts() {
+func (app *application) resetConnectorWiFiSyncAttempts() {
 	app.mu.Lock()
 	app.wifiSyncAttempted = make(map[string]bool)
 	app.mu.Unlock()
@@ -320,10 +303,9 @@ func (app *application) scheduleRemotePairing() {
 	}()
 }
 
-// pairRemoteDevices 隧道连上后对在线的远端设备做配对校验（复用 pairDeviceAndUpdateInfo：
-// 校验 → 必要时配对 → 刷新名称/电量）。与 RefreshDevices 对本地设备的处理一致。
 func (app *application) pairRemoteDevices() {
 	app.mu.RLock()
+	gen := app.deviceRefreshGeneration
 	var queue []device
 	for _, d := range app.devices {
 		if d.RemoteConnection && d.IsOnline && !d.PresenceUnknown {
@@ -332,6 +314,6 @@ func (app *application) pairRemoteDevices() {
 	}
 	app.mu.RUnlock()
 	for _, d := range queue {
-		app.pairDeviceAndUpdateInfo(d, app.deviceRefreshGeneration)
+		app.pairDeviceAndUpdateInfo(d, gen)
 	}
 }

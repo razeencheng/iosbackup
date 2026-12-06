@@ -71,7 +71,7 @@ func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
 	count := 2
 	// 远端后端只在隧道就绪时对外暴露："没有助手连接"是常态，不该作为服务故障
 	// 出现在状态栏或触发告警（默认开启后尤其重要）。
-	if app.remoteBridgeEnabled() && app.assistant != nil && app.assistant.bridge != nil {
+	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
 		count = 3
 	}
 	out := make([]connectionServiceDTO, 0, count)
@@ -86,7 +86,7 @@ func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
 			dto.Backend = "netmuxd"
 		}
 		if backend == connectionRemote {
-			dto.Backend = "assistant"
+			dto.Backend = "connector"
 		}
 		if dto.Health == "" {
 			dto.Health = "unknown"

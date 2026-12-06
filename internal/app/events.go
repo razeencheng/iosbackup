@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"iosbackup/internal/buildinfo"
+	"iosbackup/internal/connector"
 	"iosbackup/internal/i18n"
 )
 
@@ -138,9 +139,8 @@ type statusSnapshot struct {
 	Devices            []deviceStatusDTO      `json:"devices"`
 	BackupInProgress   int                    `json:"backup_in_progress"`
 	RemovedDeviceCount int                    `json:"removed_device_count"`
-	// assistant_session 最近一次助手会话的公开状态（无活跃会话时省略）。
-	AssistantSession map[string]any `json:"assistant_session,omitempty"`
-	Version          string         `json:"version"` // 构建版本；前端比对以检测「已部署新版本」（SSE 重连即拿到新版本）
+	ConnectorSession   *connector.SessionView `json:"connector_session,omitempty"`
+	Version            string                 `json:"version"` // 构建版本；前端比对以检测「已部署新版本」（SSE 重连即拿到新版本）
 }
 
 // activeOperationUnsafe 只解释现有占用，不替代任何准入/互斥判断；调用方持有 app.mu。
@@ -180,6 +180,7 @@ func lastBackupStr(t time.Time) string {
 
 // buildStatusSnapshot 在读锁下生成当前快照（排序与 handleHome 一致）。
 func (app *application) buildStatusSnapshot() statusSnapshot {
+	connectorSession := app.connectorStatusSnapshot()
 	app.mu.RLock()
 	defer app.mu.RUnlock()
 	devs := make([]deviceStatusDTO, 0, len(app.devices))
@@ -296,7 +297,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 		Devices:            devs,
 		BackupInProgress:   len(app.backupInProgress),
 		RemovedDeviceCount: removedDeviceCount,
-		AssistantSession:   app.assistantStatusSnapshotUnsafe(),
+		ConnectorSession:   connectorSession,
 		Version:            buildinfo.Version,
 	}
 }
@@ -388,7 +389,7 @@ func (app *application) statusPoller(ctx context.Context) {
 			pending := app.connectionRefreshPending
 			app.mu.RUnlock()
 			if app.remoteBridgeEnabled() {
-				app.requestAssistantPairRecords()
+				app.requestConnectorPairRecords()
 			}
 			if newOnline || pending || time.Since(lastDetail) >= detailPollInterval {
 				scheduleDetails()

@@ -56,6 +56,12 @@ func TestLoadDefaults(t *testing.T) {
 	if !cfg.WiFiPowerAssertion {
 		t.Fatal("Wi-Fi power assertion must default to enabled")
 	}
+	if cfg.ConnectorEnabled {
+		t.Fatal("remote USB connector must default to disabled")
+	}
+	if cfg.ConnectorDownloadBaseURL != "" {
+		t.Fatalf("connector download base URL=%q", cfg.ConnectorDownloadBaseURL)
+	}
 }
 
 func TestLoadCustomValues(t *testing.T) {
@@ -350,6 +356,43 @@ func TestSecretKeyRuntimeSources(t *testing.T) {
 		if _, err := config.Load(mapEnv(values)); err == nil {
 			t.Fatal("冲突或非法路径应被拒绝")
 		}
+	}
+}
+
+func TestConnectorRuntimeConfig(t *testing.T) {
+	cfg, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_CONNECTOR_ENABLED":           "true",
+		"IOSBK_CONNECTOR_DOWNLOAD_BASE_URL": " https://mirror.example.internal/iosbk-connector/ ",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.ConnectorEnabled {
+		t.Fatal("IOSBK_CONNECTOR_ENABLED=true was not applied")
+	}
+	if cfg.ConnectorDownloadBaseURL != "https://mirror.example.internal/iosbk-connector" {
+		t.Fatalf("normalized base URL = %q", cfg.ConnectorDownloadBaseURL)
+	}
+
+	for _, bad := range []string{
+		"ftp://mirror.example.internal/connector",
+		"https://user:pass@mirror.example.internal/connector",
+		"https://mirror.example.internal/connector?a=1",
+		"https://mirror.example.internal/connector#frag",
+		"https://mirror.example.internal/connector;rm -rf /",
+		"https://mirror.example.internal/connector'test",
+		"https://",
+	} {
+		if _, err := config.Load(mapEnv(map[string]string{
+			"IOSBK_CONNECTOR_DOWNLOAD_BASE_URL": bad,
+		})); err == nil {
+			t.Fatalf("invalid IOSBK_CONNECTOR_DOWNLOAD_BASE_URL %q was accepted", bad)
+		}
+	}
+	if _, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_CONNECTOR_ENABLED": "1",
+	})); err == nil {
+		t.Fatal("non-strict IOSBK_CONNECTOR_ENABLED should be rejected")
 	}
 }
 

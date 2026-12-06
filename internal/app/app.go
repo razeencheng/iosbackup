@@ -5,6 +5,7 @@ import (
 	"embed"
 	"html/template"
 	"iosbackup/internal/backupstore"
+	"iosbackup/internal/connector"
 	"sync"
 	"time"
 )
@@ -44,7 +45,7 @@ type device struct {
 	IsCharging      bool      `json:"is_charging"`
 	// 仅标记显示用的 UDID 兜底，不序列化；不能根据名称文本猜测来源。
 	nameIsFallback bool
-	// RemoteConnection 标记该设备经远程助手隧道可见（backend=2）。
+	// RemoteConnection 标记该设备经远程连接器隧道可见（backend=2）。
 	// 不序列化；设备命令据此注入 remote-mux-bridge socket。
 	RemoteConnection bool
 }
@@ -218,14 +219,16 @@ type application struct {
 	deviceRemovalPending       map[string]bool
 	// manifestRows 可注入，生产默认使用 sqlite3 流式读取 Manifest.db。
 	manifestRows backupManifestRowStreamer
-	// assistant 远程配对助手会话状态（app.mu 保护）；nil 表示禁用。
-	assistant *assistantManager
+	// connector 远程 USB 连接器状态（内部独立锁保护）。
+	connector *connector.Manager
 	// wifiSyncAttempted 本次隧道内已尝试开启 Wi-Fi 同步的设备（app.mu 保护）。
 	wifiSyncAttempted map[string]bool
 	// lockdownDir 配对记录目录；空时用 dirLockdown（测试可注入临时目录）。
 	lockdownDir string
-	// pairRecordRequested 本次隧道内已请求过的配对记录（app.mu 保护）。
-	pairRecordRequested map[string]bool
+	// remoteSocketPath 测试可注入自定义伪 usbmuxd socket 路径。
+	remoteSocketPath string
+	// connectorHeartbeatInterval 测试可注入缩短的心跳间隔。
+	connectorHeartbeatInterval time.Duration
 	// remotePairingMu 远端设备补配对校验的去重锁。
 	remotePairingMu sync.Mutex
 }
@@ -263,6 +266,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		deviceOfflineSince:           make(map[string]time.Time),
 		devicePresenceMissingSince:   make(map[string]time.Time),
 		deviceRemovalPending:         make(map[string]bool),
+		connector:                    connector.NewManager(),
 	}
 }
 

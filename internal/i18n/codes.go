@@ -4,11 +4,6 @@
 package i18n
 
 const (
-	AssistantCodeConsumed                 = "api.assistant_code_consumed"
-	AssistantCodeExpired                  = "api.assistant_code_expired"
-	AssistantCodeInvalid                  = "api.assistant_code_invalid"
-	AssistantDisabled                     = "api.assistant_disabled"
-	AssistantSessionConflict              = "api.assistant_session_conflict"
 	BackupAutoHeld                        = "api.backup_auto_held"
 	BackupAutoResumed                     = "api.backup_auto_resumed"
 	BackupBusy                            = "api.backup_busy"
@@ -66,6 +61,15 @@ const (
 	ConnectionRestarting                  = "api.connection_restarting"
 	ConnectionTimeout                     = "api.connection_timeout"
 	ConnectionUnavailable                 = "api.connection_unavailable"
+	ConnectorClaimFailed                  = "api.connector_claim_failed"
+	ConnectorCodeConsumed                 = "api.connector_code_consumed"
+	ConnectorCodeExpired                  = "api.connector_code_expired"
+	ConnectorCodeInvalid                  = "api.connector_code_invalid"
+	ConnectorDisabled                     = "api.connector_disabled"
+	ConnectorDisconnected                 = "api.connector_disconnected"
+	ConnectorPairRecordPermission         = "api.connector_pair_record_permission"
+	ConnectorProtocolMismatch             = "api.connector_protocol_mismatch"
+	ConnectorSessionConflict              = "api.connector_session_conflict"
 	CrossSiteRejected                     = "api.cross_site_rejected"
 	CSRFInvalid                           = "api.csrf_invalid"
 	CSRFRequired                          = "api.csrf_required"
