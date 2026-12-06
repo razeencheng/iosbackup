@@ -180,7 +180,18 @@
     "api.history_check_unknown": "Backup encryption is unknown, so a file-manifest check is unavailable. This does not establish whether the backup is restorable.",
     "api.history_capacity": "There is not enough space for an independent backup. Existing history has been preserved.",
     "api.history_session_expired": "This session expired or the server restarted. Start the operation again.",
-    "api.notification_channel_context": "Notification channel “{name}” ({channel}): {reason}"
+    "api.notification_channel_context": "Notification channel “{name}” ({channel}): {reason}",
+    "api.hook_not_configured": "Trigger URLs are not configured. Create one under Settings → Shortcuts.",
+    "api.hook_token_required": "This request is missing the trigger token.",
+    "api.hook_token_invalid": "The trigger token is not valid.",
+    "api.hook_rate_limited": "Too many invalid trigger attempts. Retry in {minutes} minute(s).",
+    "api.hook_device_missing": "No device matched “{device}”.",
+    "api.hook_device_offline": "No online device can be backed up right now. Connect the phone and retry.",
+    "api.hook_device_ambiguous": "{count} devices are online. Add device=<udid> to choose one.",
+    "api.hook_unavailable": "The secret store is unavailable, so trigger URLs cannot be created or used.",
+    "api.hook_enabled": "Trigger URL is ready.",
+    "api.hook_disabled": "Trigger URL disabled.",
+    "api.hook_rotated": "Trigger URL regenerated."
   },
   "zh-CN": {
     "api.operation_failed": "操作未能完成，请重试或查看服务日志。",
@@ -363,6 +374,17 @@
     "api.history_check_unknown": "无法确认备份的加密状态，暂不能检查文件清单；这并不表示备份无法恢复。",
     "api.history_capacity": "空间不足，无法建立独立备份；已有历史已保留。",
     "api.history_session_expired": "会话已过期或服务已重启，请重新发起操作。",
-    "api.notification_channel_context": "通知渠道“{name}”（{channel}）：{reason}"
+    "api.notification_channel_context": "通知渠道“{name}”（{channel}）：{reason}",
+    "api.hook_not_configured": "尚未创建触发链接，请在“设置 → 快捷指令”中创建。",
+    "api.hook_token_required": "请求缺少触发令牌。",
+    "api.hook_token_invalid": "触发令牌无效。",
+    "api.hook_rate_limited": "失败次数过多，请在 {minutes} 分钟后重试。",
+    "api.hook_device_missing": "没有匹配“{device}”的设备。",
+    "api.hook_device_offline": "当前没有在线设备可备份，请连接手机后重试。",
+    "api.hook_device_ambiguous": "有 {count} 台设备在线，请加 device=<udid> 指定一台。",
+    "api.hook_unavailable": "密钥库不可用，无法创建或使用触发链接。",
+    "api.hook_enabled": "触发链接已就绪。",
+    "api.hook_disabled": "触发链接已停用。",
+    "api.hook_rotated": "触发链接已重新生成。"
   }
 }
