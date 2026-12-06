@@ -334,7 +334,7 @@ func (app *application) connectionListsUnsafe() (map[string]*device, map[string]
 			}
 		}
 	}
-	if app.remoteBridgeEnabled() {
+	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
 		s := &app.connectionServices[connectionRemote]
 		if s.scan.sequence != 0 && s.scan.generation == s.generation && s.scan.err == nil {
 			for udid, d := range s.scan.devices {

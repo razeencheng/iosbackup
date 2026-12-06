@@ -181,7 +181,7 @@ func TestRemoteBackendScanRequiresTunnelAndMergesIntoUSB(t *testing.T) {
 		t.Fatalf("scan without tunnel must fail fast, got err=%v devices=%v", result.err, result.devices)
 	}
 
-	attachTestConnectorTunnel(t, app)
+	sid := attachTestConnectorTunnel(t, app)
 	t.Cleanup(func() {
 		app.remotePairingMu.Lock()
 		app.remotePairingMu.Unlock()
@@ -224,21 +224,39 @@ func TestRemoteBackendScanRequiresTunnelAndMergesIntoUSB(t *testing.T) {
 	if !remoteFlag {
 		t.Fatalf("presence snapshot dropped remoteConnection marker: %+v", pub)
 	}
+
+	app.connector.DetachTunnel(sid, i18n.ConnectorDisconnected, "")
+	app.remoteBridgeDisconnected()
+	app.mu.RLock()
+	usbAfter, _, _ := app.connectionListsUnsafe()
+	app.mu.RUnlock()
+	if len(usbAfter) != 0 {
+		t.Fatalf("stale remote device remained in USB list after disconnect: %v", usbAfter)
+	}
 }
 
 func TestBackupCommandEnvSelectsSocket(t *testing.T) {
+	t.Setenv("USBMUXD_SOCKET_ADDRESS", "")
+	envValue := func(env []string, key string) string {
+		prefix := key + "="
+		val := ""
+		for _, entry := range env {
+			if strings.HasPrefix(entry, prefix) {
+				val = strings.TrimPrefix(entry, prefix)
+			}
+		}
+		return val
+	}
+
 	app := newConnectorTestApplication(t)
-	remoteEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB, remoteConnection: true}), "\n")
-	if !strings.Contains(remoteEnv, "USBMUXD_SOCKET_ADDRESS=UNIX:"+app.remoteBridgeSocketPath()) {
-		t.Fatalf("remote device env missing bridge socket: %s", remoteEnv)
+	if got, want := envValue(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB, remoteConnection: true}), "USBMUXD_SOCKET_ADDRESS"), "UNIX:"+app.remoteBridgeSocketPath(); got != want {
+		t.Fatalf("remote device USBMUXD_SOCKET_ADDRESS = %q, want %q", got, want)
 	}
-	localEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB}), "\n")
-	if strings.Contains(localEnv, app.remoteBridgeSocketPath()) || strings.Contains(localEnv, netmuxdAddr) {
-		t.Fatalf("local USB device should not override socket: %s", localEnv)
+	if got := envValue(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB}), "USBMUXD_SOCKET_ADDRESS"); got != "" {
+		t.Fatalf("local USB device should not override USBMUXD_SOCKET_ADDRESS, got %q", got)
 	}
-	wifiEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeNetwork}), "\n")
-	if !strings.Contains(wifiEnv, "USBMUXD_SOCKET_ADDRESS="+netmuxdAddr) {
-		t.Fatalf("Wi-Fi device env missing netmuxd: %s", wifiEnv)
+	if got := envValue(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeNetwork}), "USBMUXD_SOCKET_ADDRESS"); got != netmuxdAddr {
+		t.Fatalf("Wi-Fi device USBMUXD_SOCKET_ADDRESS = %q, want %q", got, netmuxdAddr)
 	}
 }
 
@@ -336,7 +354,7 @@ func TestHandleConnectorControlMessageSecurityAndPermissions(t *testing.T) {
 }
 
 func TestPairingOnlyMarksConnectorPairedOnActualSuccess(t *testing.T) {
-	setupApp := func(t *testing.T, allowValidate bool) (*application, string, *device) {
+	setupApp := func(t *testing.T, allowValidate bool) (*application, string, *device, *atomic.Int32) {
 		t.Helper()
 		app := newConnectorTestApplication(t)
 		now := time.Now()
@@ -353,6 +371,7 @@ func TestPairingOnlyMarksConnectorPairedOnActualSuccess(t *testing.T) {
 		app.mu.Lock()
 		app.devices[udid] = dev
 		app.mu.Unlock()
+		var wifiSyncCalls atomic.Int32
 		app.cmdRunner = func(_ context.Context, name string, _ []string, _ []string) ([]byte, error) {
 			if name == cmdIdevicePair {
 				if allowValidate {
@@ -361,15 +380,16 @@ func TestPairingOnlyMarksConnectorPairedOnActualSuccess(t *testing.T) {
 				return []byte("ERROR: Please accept the trust dialog on the screen of device"), errors.New("exit 1")
 			}
 			if name == cmdIdeviceWiFiSync {
+				wifiSyncCalls.Add(1)
 				return []byte("EnableWifiConnections=true\n"), nil
 			}
 			return nil, nil
 		}
-		return app, sid, dev
+		return app, sid, dev, &wifiSyncCalls
 	}
 
 	t.Run("waiting_for_trust_does_not_mark_paired", func(t *testing.T) {
-		app, sid, dev := setupApp(t, false)
+		app, sid, dev, _ := setupApp(t, false)
 		app.pairDeviceInTask(dev)
 		view, _ := app.connector.GetSession(sid, time.Now())
 		if view.State == connector.StatePaired {
@@ -378,11 +398,15 @@ func TestPairingOnlyMarksConnectorPairedOnActualSuccess(t *testing.T) {
 	})
 
 	t.Run("retry_after_trust_marks_paired", func(t *testing.T) {
-		app, sid, dev := setupApp(t, true)
+		app, sid, dev, wifiSyncCalls := setupApp(t, true)
 		app.retryPairAfterTrustWithSchedule(dev.UDID, 1*time.Millisecond, 3)
+		app.retryConnectorWiFiSync()
 		view, _ := app.connector.GetSession(sid, time.Now())
 		if view.State != connector.StatePaired || view.UDID != dev.UDID {
 			t.Fatalf("expected paired session after trust retry, got %+v", view)
+		}
+		if got := wifiSyncCalls.Load(); got != 1 {
+			t.Fatalf("idevice_wifi_sync calls = %d, want 1", got)
 		}
 	})
 }

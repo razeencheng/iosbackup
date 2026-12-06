@@ -271,6 +271,7 @@ func (app *application) handleConnectorWS(w http.ResponseWriter, r *http.Request
 			_ = detached.Close()
 		}
 		app.resetConnectorWiFiSyncAttempts()
+		app.remoteBridgeDisconnected()
 		app.broadcastStatus()
 	}()
 
@@ -331,6 +332,21 @@ func (app *application) remoteBridgeConnected() {
 		app.pairRemoteDevices()
 		app.retryConnectorWiFiSync()
 	}()
+}
+
+func (app *application) remoteBridgeDisconnected() {
+	app.mu.Lock()
+	s := &app.connectionServices[connectionRemote]
+	s.generation++
+	s.scan = connectionScan{}
+	s.health = "unknown"
+	s.failures = 0
+	app.connectionRevision++
+	revision := app.connectionRevision
+	usb, network, valid := app.connectionListsUnsafe()
+	app.requestConnectionRefreshUnsafe()
+	app.mu.Unlock()
+	app.applyPresenceSnapshotValid(mergeDeviceLists(usb, network), network, app.nowTime(), valid, revision)
 }
 
 func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *connector.Bridge, onReady func()) {

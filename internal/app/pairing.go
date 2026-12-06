@@ -235,6 +235,16 @@ func (app *application) enableConnectorWiFiSync(device *device) {
 	if device == nil || !device.remoteConnection || !device.IsOnline {
 		return
 	}
+	app.mu.Lock()
+	if app.wifiSyncAttempted == nil {
+		app.wifiSyncAttempted = make(map[string]bool)
+	}
+	if app.wifiSyncAttempted[device.UDID] {
+		app.mu.Unlock()
+		return
+	}
+	app.wifiSyncAttempted[device.UDID] = true
+	app.mu.Unlock()
 	out, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, "on")
 	output := strings.TrimSpace(string(out))
 	if err != nil {
@@ -245,10 +255,7 @@ func (app *application) enableConnectorWiFiSync(device *device) {
 }
 
 func (app *application) retryConnectorWiFiSync() {
-	app.mu.Lock()
-	if app.wifiSyncAttempted == nil {
-		app.wifiSyncAttempted = make(map[string]bool)
-	}
+	app.mu.RLock()
 	var pending []*device
 	for udid, d := range app.devices {
 		if d == nil || !d.remoteConnection || !d.IsOnline || app.wifiSyncAttempted[udid] {
@@ -257,10 +264,9 @@ func (app *application) retryConnectorWiFiSync() {
 		if app.deviceOperationStates[udid].PairingState != pairingStatePaired {
 			continue
 		}
-		app.wifiSyncAttempted[udid] = true
 		pending = append(pending, cloneDevice(d))
 	}
-	app.mu.Unlock()
+	app.mu.RUnlock()
 	for _, d := range pending {
 		app.enableConnectorWiFiSync(d)
 	}
