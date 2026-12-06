@@ -13,6 +13,7 @@ type Paths struct {
 	SecretsFile            string
 	AuthCredentialsFile    string
 	AdminPasswordFile      string
+	TrustedDevicesFile     string
 	SecretKeyFile          string
 	CSRFSecretFile         string
 }
@@ -29,6 +30,7 @@ func NewPaths(cfg Runtime) Paths {
 		SecretsFile:            filepath.Join(cfg.ConfigsRoot, "secrets.enc"),
 		AuthCredentialsFile:    filepath.Join(cfg.ConfigsRoot, "auth_credentials.json"),
 		AdminPasswordFile:      filepath.Join(cfg.ConfigsRoot, "admin_password"),
+		TrustedDevicesFile:     filepath.Join(cfg.ConfigsRoot, "trusted_devices.json"),
 		SecretKeyFile:          filepath.Join(cfg.ConfigsRoot, "secret_key"),
 		CSRFSecretFile:         filepath.Join(cfg.ConfigsRoot, "csrf_secret.json"),
 	}

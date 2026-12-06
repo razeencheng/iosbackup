@@ -49,6 +49,10 @@ func (a *authManager) authenticateRequest(r *http.Request) bool {
 	if cookie, err := r.Cookie(authSessionCookieName); err == nil && a.validateSession(cookie.Value, time.Now()) {
 		return true
 	}
+	// 设备令牌：一次密码登录后长期有效，避免每次重新输入管理员密码。
+	if cookie, err := r.Cookie(authDeviceCookieName); err == nil && a.validateDevice(cookie.Value, time.Now()) {
+		return true
+	}
 	username, password, ok := r.BasicAuth()
 	return ok && a.Authenticate(username, password)
 }
