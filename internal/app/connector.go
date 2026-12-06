@@ -23,7 +23,6 @@ import (
 
 const (
 	connectionRemote           = 2
-	remoteBridgeSocket         = "/var/run/usbmuxd-remote"
 	connectorClaimTimeout      = 15 * time.Second
 	connectorHeartbeatInterval = 25 * time.Second
 )
@@ -40,7 +39,7 @@ func (app *application) remoteBridgeSocketPath() string {
 	if app.remoteSocketPath != "" {
 		return app.remoteSocketPath
 	}
-	return filepath.Join(dirRemoteSocket, "usbmuxd-remote")
+	return filepath.Join(dirRun, "usbmuxd-remote")
 }
 
 func (app *application) remoteIdeviceEnvVars() []string {
@@ -251,7 +250,6 @@ func (app *application) handleConnectorWS(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Upgrade happens outside every mutex so a slow client cannot stall the server.
 	conn, err := connector.Upgrade(w, r)
 	if err != nil {
 		app.connector.AbortReservation(sid, i18n.ConnectorClaimFailed, "")
@@ -313,8 +311,7 @@ func (app *application) handleConnectorWS(w http.ResponseWriter, r *http.Request
 		app.addErrorLog("SYSTEM", fmt.Sprintf("event=connector.bridge_start_failed error=%v", err))
 		return
 	}
-	app.remoteBridgeConnected()
-	app.runConnectorTunnel(conn, bridge)
+	app.runConnectorTunnel(conn, bridge, app.remoteBridgeConnected)
 }
 
 func (app *application) remoteBridgeConnected() {
@@ -336,7 +333,7 @@ func (app *application) remoteBridgeConnected() {
 	}()
 }
 
-func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *connector.Bridge) {
+func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *connector.Bridge, onReady func()) {
 	done := make(chan struct{})
 	var once sync.Once
 	stop := func() {
@@ -347,7 +344,9 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 	}
 
 	var wg sync.WaitGroup
+	var ready sync.WaitGroup
 	wg.Add(4)
+	ready.Add(2)
 
 	go func() {
 		defer wg.Done()
@@ -378,6 +377,7 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 	go func() {
 		defer wg.Done()
 		defer stop()
+		ready.Done()
 		for {
 			select {
 			case <-done:
@@ -400,6 +400,7 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 	go func() {
 		defer wg.Done()
 		defer stop()
+		ready.Done()
 		for {
 			select {
 			case <-done:
@@ -412,6 +413,12 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 		}
 	}()
 
+	ready.Wait()
+	if onReady != nil {
+		onReady()
+	}
+
+loop:
 	for {
 		frameType, body, err := conn.ReadAppFrame()
 		if err != nil {
@@ -422,7 +429,7 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 			streamID, data, ok := connector.SplitStreamBody(body)
 			if !ok {
 				stop()
-				break
+				break loop
 			}
 			if streamID == connector.ControlStreamID {
 				app.handleConnectorControlMessage(data)
@@ -434,13 +441,14 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 				bridge.CloseStream(streamID)
 				if err := conn.WriteAppFrame(connector.FrameMuxClose, connector.EncodeStreamBody(streamID, nil)); err != nil {
 					stop()
+					break loop
 				}
 			}
 		case connector.FrameMuxClose:
 			streamID, _, ok := connector.SplitStreamBody(body)
 			if !ok {
 				stop()
-				break
+				break loop
 			}
 			if streamID != connector.ControlStreamID {
 				bridge.CloseStream(streamID)
@@ -459,7 +467,7 @@ func (app *application) requestConnectorPairRecords() {
 	app.mu.RLock()
 	var candidates []string
 	for udid, d := range app.devices {
-		if d == nil || !d.RemoteConnection || !d.IsOnline {
+		if d == nil || !d.remoteConnection || !d.IsOnline {
 			continue
 		}
 		candidates = append(candidates, udid)

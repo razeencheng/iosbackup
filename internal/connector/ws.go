@@ -35,10 +35,6 @@ type WSConn struct {
 	wmu sync.Mutex
 }
 
-func NewWSConnForTest(rw net.Conn, br io.Reader) *WSConn {
-	return &WSConn{rw: rw, br: br}
-}
-
 func ComputeWebSocketAccept(key string) string {
 	h := sha1.New()
 	h.Write([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))

@@ -19,7 +19,6 @@ func newBufReader(r io.Reader) *bufio.Reader {
 	return bufio.NewReader(r)
 }
 
-// serverWSWrite writes an unmasked server-to-client WebSocket binary frame.
 func serverWSWrite(w io.Writer, ft byte, body []byte) error {
 	app := make([]byte, 6+len(body))
 	app[0] = frameMagic
@@ -45,7 +44,6 @@ func serverWSWrite(w io.Writer, ft byte, body []byte) error {
 	return err
 }
 
-// serverWSRead reads a masked client-to-server WebSocket binary frame and parses the app frame.
 func serverWSRead(br *bufio.Reader) (byte, []byte, error) {
 	var head [2]byte
 	if _, err := io.ReadFull(br, head[:]); err != nil {
@@ -188,61 +186,66 @@ func TestHandleControlMessagePrintsPermissionErrorAndDistinguishesMissing(t *tes
 	clientTunnel := newTunnelConn(&wsClient{conn: clientSide, br: bufio.NewReader(clientSide)})
 	srvReader := bufio.NewReader(serverSide)
 
-	// 1. Missing record sends kind=missing (no stderr spam).
-	emptyDir := t.TempDir()
 	origDirs := lockdownDirsFn
 	origErr := stderrWriter
 	var errBuf bytes.Buffer
 	stderrWriter = &errBuf
-	lockdownDirsFn = func() []string { return []string{emptyDir} }
 	defer func() {
 		lockdownDirsFn = origDirs
 		stderrWriter = origErr
 	}()
 
 	reqBytes, _ := json.Marshal(map[string]any{"op": "need-pair-records", "udids": []string{"NEW-UDID-1"}})
-	clientTunnel.handleControlMessage(reqBytes)
 
-	_ = serverSide.SetReadDeadline(time.Now().Add(3 * time.Second))
-	ft, body, err := serverWSRead(srvReader)
-	if err != nil || ft != frameMuxData {
-		t.Fatalf("expected control frame: ft=%#x err=%v", ft, err)
-	}
-	_, payload, ok := splitStream(body)
-	if !ok {
-		t.Fatal("invalid control payload")
-	}
-	var resp map[string]any
-	if err := json.Unmarshal(payload, &resp); err != nil {
-		t.Fatal(err)
-	}
-	if resp["op"] != "pair-record-error" || resp["kind"] != "missing" {
-		t.Fatalf("expected kind=missing, got %+v", resp)
-	}
-	if errBuf.Len() != 0 {
-		t.Fatalf("missing record should not print stderr warning: %q", errBuf.String())
-	}
+	t.Run("missing_record_sends_missing_without_stderr", func(t *testing.T) {
+		emptyDir := t.TempDir()
+		lockdownDirsFn = func() []string { return []string{emptyDir} }
 
-	// 2. Unreadable directory prints guidance to stderr and sends kind=permission.
-	lockedDir := filepath.Join(t.TempDir(), "locked")
-	if err := os.Mkdir(lockedDir, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(lockedDir, 0o700)
-	lockdownDirsFn = func() []string { return []string{lockedDir} }
+		clientTunnel.handleControlMessage(reqBytes)
 
-	clientTunnel.handleControlMessage(reqBytes)
-	ft, body, err = serverWSRead(srvReader)
-	if err != nil || ft != frameMuxData {
-		t.Fatalf("expected permission error control frame: ft=%#x err=%v", ft, err)
-	}
-	_, payload, _ = splitStream(body)
-	resp = nil
-	_ = json.Unmarshal(payload, &resp)
-	if resp["op"] != "pair-record-error" || resp["kind"] != "permission" {
-		t.Fatalf("expected kind=permission, got %+v", resp)
-	}
-	if !strings.Contains(errBuf.String(), "cannot read pairing records") {
-		t.Fatalf("expected terminal permission warning, got %q", errBuf.String())
-	}
+		_ = serverSide.SetReadDeadline(time.Now().Add(3 * time.Second))
+		ft, body, err := serverWSRead(srvReader)
+		if err != nil || ft != frameMuxData {
+			t.Fatalf("expected control frame: ft=%#x err=%v", ft, err)
+		}
+		_, payload, ok := splitStream(body)
+		if !ok {
+			t.Fatal("invalid control payload")
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(payload, &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp["op"] != "pair-record-error" || resp["kind"] != "missing" {
+			t.Fatalf("expected kind=missing, got %+v", resp)
+		}
+		if errBuf.Len() != 0 {
+			t.Fatalf("missing record should not print stderr warning: %q", errBuf.String())
+		}
+	})
+
+	t.Run("unreadable_dir_prints_guidance_and_sends_permission", func(t *testing.T) {
+		lockedDir := filepath.Join(t.TempDir(), "locked")
+		if err := os.Mkdir(lockedDir, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(lockedDir, 0o700)
+		lockdownDirsFn = func() []string { return []string{lockedDir} }
+
+		clientTunnel.handleControlMessage(reqBytes)
+		_ = serverSide.SetReadDeadline(time.Now().Add(3 * time.Second))
+		ft, body, err := serverWSRead(srvReader)
+		if err != nil || ft != frameMuxData {
+			t.Fatalf("expected permission error control frame: ft=%#x err=%v", ft, err)
+		}
+		_, payload, _ := splitStream(body)
+		var resp map[string]any
+		_ = json.Unmarshal(payload, &resp)
+		if resp["op"] != "pair-record-error" || resp["kind"] != "permission" {
+			t.Fatalf("expected kind=permission, got %+v", resp)
+		}
+		if !strings.Contains(errBuf.String(), "cannot read pairing records") {
+			t.Fatalf("expected terminal permission warning, got %q", errBuf.String())
+		}
+	})
 }

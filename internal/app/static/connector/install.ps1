@@ -1,6 +1,3 @@
-# One-line installer for iosbk-connector (Windows PowerShell 5.1+).
-# Downloads the matching binary and iosbk-connector-sha256sums.txt from GitHub
-# Releases (or -DownloadBase), verifies SHA-256, and starts `connect`.
 param(
     [Parameter(Mandatory = $true)][string]$Server,
     [Parameter(Mandatory = $true)][string]$Code,

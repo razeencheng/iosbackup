@@ -498,11 +498,9 @@ func (app *application) applyPresenceSnapshotValid(online, networkOnline map[str
 			d.PresenceUnknown = false
 			d.LastSeen = now
 			d.Connection = od.Connection
-			// 来源标记随扫描结果同步：远端隧道设备必须保留 RemoteConnection，
-			// 否则后续设备命令会走本地 usbmuxd 而找不到设备。
-			d.RemoteConnection = od.RemoteConnection
+			d.remoteConnection = od.remoteConnection
 		} else {
-			d := &device{UDID: udid, IsOnline: true, Connection: od.Connection, LastSeen: now, RemoteConnection: od.RemoteConnection}
+			d := &device{UDID: udid, IsOnline: true, Connection: od.Connection, LastSeen: now, remoteConnection: od.remoteConnection}
 			var savedName string
 			if config := app.configs[udid]; config != nil {
 				savedName = config.Name

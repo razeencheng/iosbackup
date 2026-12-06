@@ -164,13 +164,13 @@ func (b *Bridge) WriteData(streamID uint32, data []byte) bool {
 	return err == nil
 }
 
-func (b *Bridge) CloseStream(streamID uint32) bool {
+func (b *Bridge) CloseStream(streamID uint32) {
 	b.mu.Lock()
 	bc := b.conns[streamID]
 	delete(b.conns, streamID)
 	b.mu.Unlock()
 	if bc == nil {
-		return true
+		return
 	}
 	_ = bc.rw.Close()
 	select {
@@ -178,7 +178,6 @@ func (b *Bridge) CloseStream(streamID uint32) bool {
 	case <-b.done:
 	default:
 	}
-	return true
 }
 
 func (b *Bridge) Close() error {

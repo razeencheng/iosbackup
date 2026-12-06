@@ -38,17 +38,17 @@ test('connector SSE status preserves local pairing code and shows permission war
 });
 
 test('connector command handles dev version fallback and custom download base',()=>{
-  const pDev=page({meta:{'iosbk-version':'dev','iosbk-connector-download-base':'https://mirror.lan/connector'}});
+  const pDev=page({meta:{'iosbk-version':'dev','iosbk-connector-download-base':'https://mirror.example.com/connector'}});
   pDev.run("connectorSessionState=null;connectorSelectedPlatform='linux';renderConnectorModalState();");
   const sh=pDev.get('connectorCommandText').textContent;
   assert.match(sh,/--code <CODE>/);
   assert.doesNotMatch(sh,/--version /);
-  assert.match(sh,/--download-base https:\/\/mirror\.lan\/connector/);
+  assert.match(sh,/--download-base https:\/\/mirror\.example\.com\/connector/);
 
-  pDev.run("connectorSelectedPlatform='windows';connectorSessionState={state:'waiting',code:'ABCD2345',session_id:'s1',version:'v1.5.8',download_base_url:'https://mirror.lan/connector'};renderConnectorModalState();");
+  pDev.run("connectorSelectedPlatform='windows';connectorSessionState={state:'waiting',code:'ABCD2345',session_id:'s1',version:'v1.5.8',download_base_url:'https://mirror.example.com/connector'};renderConnectorModalState();");
   const ps=pDev.get('connectorCommandText').textContent;
   assert.match(ps,/-Version 'v1\.5\.8'/);
-  assert.match(ps,/-DownloadBase 'https:\/\/mirror\.lan\/connector'/);
+  assert.match(ps,/-DownloadBase 'https:\/\/mirror\.example\.com\/connector'/);
 });
 
 test('connector session API error is not treated as pairing code and switches to failed step',async()=>{

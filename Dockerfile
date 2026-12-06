@@ -134,8 +134,6 @@ RUN cd /build/iosbk-tools && \
         -o /usr/local/bin/ideviceassertion \
         $(pkg-config --cflags --libs libimobiledevice-1.0 libplist-2.0)
 
-# idevice_wifi_sync：切换设备侧 EnableWifiConnections（远程配对后启用 Wi-Fi 同步）。
-# 仅依赖 libimobiledevice lockdown 公共 API；随远程 USB 连接器流程在容器内调用。
 COPY tools/idevice_wifi_sync.c /build/iosbk-tools/idevice_wifi_sync.c
 RUN cd /build/iosbk-tools && \
     cc -std=c11 -Wall -Wextra -Werror \

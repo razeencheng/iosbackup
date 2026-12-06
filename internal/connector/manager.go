@@ -89,13 +89,17 @@ func (s *sessionRecord) view() SessionView {
 	}
 }
 
+type pairRecordKey string
+
+func normalizePairRecordKey(udid string) pairRecordKey {
+	return pairRecordKey(strings.ToUpper(udid))
+}
+
 type pairRecordEntry struct {
 	canonicalUDID string
 	status        PairRecordStatus
 }
 
-// Manager owns connector session state, tunnel admission, and pair-record sync
-// status under its own mutex so callers never mutate under app.mu.RLock().
 type Manager struct {
 	mu             sync.Mutex
 	sessions       map[string]*sessionRecord
@@ -103,18 +107,16 @@ type Manager struct {
 	tunnelSID      string
 	bridge         *Bridge
 	tunnel         *WSConn
-	pairRecords    map[string]pairRecordEntry // keyed by upper-case UDID
+	pairRecords    map[pairRecordKey]pairRecordEntry
 }
 
 func NewManager() *Manager {
 	return &Manager{
 		sessions:    make(map[string]*sessionRecord),
-		pairRecords: make(map[string]pairRecordEntry),
+		pairRecords: make(map[pairRecordKey]pairRecordEntry),
 	}
 }
 
-// GeneratePairingCode draws CodeLength symbols from the 31-character alphabet
-// using rejection sampling (threshold 248 = 256 - 256%31) to avoid modulo bias.
 func GeneratePairingCode() (string, error) {
 	alphabetLen := len(CodeAlphabet)
 	limit := 256 - 256%alphabetLen
@@ -252,7 +254,7 @@ func (m *Manager) AttachTunnel(sessionID string, conn *WSConn, bridge *Bridge) e
 	m.bridge = bridge
 	m.tunnel = conn
 	session.state = StateConnected
-	m.pairRecords = make(map[string]pairRecordEntry)
+	m.pairRecords = make(map[pairRecordKey]pairRecordEntry)
 	return nil
 }
 
@@ -276,7 +278,7 @@ func (m *Manager) DetachTunnel(sessionID, fallbackErrCode, fallbackErrDetail str
 		m.tunnel = nil
 		m.tunnelReserved = false
 		m.tunnelSID = ""
-		m.pairRecords = make(map[string]pairRecordEntry)
+		m.pairRecords = make(map[pairRecordKey]pairRecordEntry)
 	}
 	if session := m.sessions[sessionID]; session != nil && !session.state.Terminal() {
 		session.state = StateFailed
@@ -372,14 +374,6 @@ func (m *Manager) HasBridge() bool {
 	return m.bridge != nil
 }
 
-// SetBridgeForTest attaches a bridge directly for offline unit tests that exercise
-// remote device scanning without running a WebSocket handshake.
-func (m *Manager) SetBridgeForTest(bridge *Bridge) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.bridge = bridge
-}
-
 func (m *Manager) BeginPairRecordRequest(missingUDIDs []string) ([]string, *WSConn) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -388,7 +382,7 @@ func (m *Manager) BeginPairRecordRequest(missingUDIDs []string) ([]string, *WSCo
 	}
 	var toRequest []string
 	for _, udid := range missingUDIDs {
-		key := strings.ToUpper(udid)
+		key := normalizePairRecordKey(udid)
 		entry := m.pairRecords[key]
 		if entry.status != PairRecordIdle {
 			continue
@@ -408,7 +402,7 @@ func (m *Manager) BeginPairRecordRequest(missingUDIDs []string) ([]string, *WSCo
 func (m *Manager) MatchRequestedPairRecord(udid string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	entry, ok := m.pairRecords[strings.ToUpper(udid)]
+	entry, ok := m.pairRecords[normalizePairRecordKey(udid)]
 	if !ok || entry.status != PairRecordPending {
 		return "", false
 	}
@@ -418,7 +412,7 @@ func (m *Manager) MatchRequestedPairRecord(udid string) (string, bool) {
 func (m *Manager) MarkPairRecordInstalled(udid string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := strings.ToUpper(udid)
+	key := normalizePairRecordKey(udid)
 	entry := m.pairRecords[key]
 	if entry.canonicalUDID == "" {
 		entry.canonicalUDID = udid
@@ -431,7 +425,7 @@ func (m *Manager) MarkPairRecordRetryable(udids []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, udid := range udids {
-		key := strings.ToUpper(udid)
+		key := normalizePairRecordKey(udid)
 		if entry, ok := m.pairRecords[key]; ok && entry.status == PairRecordPending {
 			delete(m.pairRecords, key)
 		}
@@ -451,21 +445,12 @@ func (m *Manager) MarkPairRecordUnrecoverable(udids []string) {
 		return
 	}
 	for _, udid := range udids {
-		key := strings.ToUpper(udid)
+		key := normalizePairRecordKey(udid)
 		entry := m.pairRecords[key]
 		if entry.canonicalUDID == "" {
 			entry.canonicalUDID = udid
 		}
 		entry.status = PairRecordUnrecoverable
 		m.pairRecords[key] = entry
-	}
-}
-
-func (m *Manager) MarkPendingPairRecordForTest(udid string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.pairRecords[strings.ToUpper(udid)] = pairRecordEntry{
-		canonicalUDID: udid,
-		status:        PairRecordPending,
 	}
 }

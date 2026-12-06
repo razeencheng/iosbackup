@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -91,12 +93,20 @@ func exchangeCode(base *url.URL, code string, insecure bool) (string, string, er
 	client := &http.Client{Timeout: dialTimeout}
 	if insecure && base.Scheme == "https" {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit --insecure flag
+		tr.TLSClientConfig = &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true,
+		}
 		client.Transport = tr
 	}
-	body := strings.NewReader(`{"code":` + mustJSON(code) + `}`)
+	reqBody, err := json.Marshal(struct {
+		Code string `json:"code"`
+	}{Code: code})
+	if err != nil {
+		return "", "", err
+	}
 	endpoint := base.String() + exchangePath
-	resp, err := client.Post(endpoint, "application/json", body)
+	resp, err := client.Post(endpoint, "application/json", bytes.NewReader(reqBody))
 	if err != nil {
 		return "", "", err
 	}
@@ -109,14 +119,6 @@ func exchangeCode(base *url.URL, code string, insecure bool) (string, string, er
 		return "", "", fmt.Errorf("HTTP %d: pairing code rejected (expired, used, or invalid)", resp.StatusCode)
 	}
 	return payload.SessionID, payload.Token, nil
-}
-
-func mustJSON(s string) string {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return `""`
-	}
-	return string(raw)
 }
 
 var defaultUnixMuxerAddr = "unix:///var/run/usbmuxd"
@@ -145,7 +147,7 @@ func resolveMuxer(explicit string) (string, error) {
 func dialMuxer(addr string) (net.Conn, error) {
 	network, address := parseAddr(addr)
 	d := net.Dialer{Timeout: dialTimeout}
-	return d.DialContext(defaultCtx(), network, address)
+	return d.DialContext(context.Background(), network, address)
 }
 
 func parseAddr(addr string) (network, address string) {

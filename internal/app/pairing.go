@@ -122,7 +122,7 @@ func (app *application) pairDeviceInTask(device *device) {
 		go app.retryPairAfterTrust(device.UDID)
 		return
 	}
-	if state == pairingStatePaired && device.RemoteConnection {
+	if state == pairingStatePaired && device.remoteConnection {
 		app.completeConnectorPairing(device)
 	}
 }
@@ -222,7 +222,7 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 		}
 		state := app.attemptPairingInTask(device, setState, true)
 		if state != pairingStateWaitingForTrust {
-			if state == pairingStatePaired && device.RemoteConnection {
+			if state == pairingStatePaired && device.remoteConnection {
 				app.completeConnectorPairing(device)
 			}
 			return
@@ -232,7 +232,7 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 }
 
 func (app *application) enableConnectorWiFiSync(device *device) {
-	if device == nil || !device.RemoteConnection || !device.IsOnline {
+	if device == nil || !device.remoteConnection || !device.IsOnline {
 		return
 	}
 	out, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, "on")
@@ -251,7 +251,7 @@ func (app *application) retryConnectorWiFiSync() {
 	}
 	var pending []*device
 	for udid, d := range app.devices {
-		if d == nil || !d.RemoteConnection || !d.IsOnline || app.wifiSyncAttempted[udid] {
+		if d == nil || !d.remoteConnection || !d.IsOnline || app.wifiSyncAttempted[udid] {
 			continue
 		}
 		if app.deviceOperationStates[udid].PairingState != pairingStatePaired {
@@ -272,10 +272,6 @@ func (app *application) resetConnectorWiFiSyncAttempts() {
 	app.mu.Unlock()
 }
 
-// scheduleRemotePairing 远端扫描成功后，对「配对状态未知」的在设备补一次校验。
-// 隧道刚连上时首次扫描常因 muxer 未就绪而失败（admission 拒绝），
-// 单次触发会永久停在 unknown，因此改为跟随扫描成功事件重试。
-// 同一时刻只允许一个补校验在跑；失败后状态变为 failed，不再重复触发。
 func (app *application) scheduleRemotePairing() {
 	if !app.remotePairingMu.TryLock() {
 		return
@@ -283,7 +279,7 @@ func (app *application) scheduleRemotePairing() {
 	app.mu.RLock()
 	need := false
 	for udid, d := range app.devices {
-		if d == nil || !d.RemoteConnection || !d.IsOnline || d.PresenceUnknown {
+		if d == nil || !d.remoteConnection || !d.IsOnline || d.PresenceUnknown {
 			continue
 		}
 		state := app.deviceOperationStates[udid].PairingState
@@ -308,7 +304,7 @@ func (app *application) pairRemoteDevices() {
 	gen := app.deviceRefreshGeneration
 	var queue []device
 	for _, d := range app.devices {
-		if d.RemoteConnection && d.IsOnline && !d.PresenceUnknown {
+		if d.remoteConnection && d.IsOnline && !d.PresenceUnknown {
 			queue = append(queue, *d)
 		}
 	}

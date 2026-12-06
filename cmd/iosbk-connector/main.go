@@ -1,6 +1,3 @@
-// iosbk-connector bridges a desktop USB muxer (Windows AMDS or macOS/Linux
-// usbmuxd) to an iOS Backup server over a one-time-authenticated WebSocket
-// tunnel. Kept self-contained in package main to satisfy cmd/* dependency rules.
 package main
 
 import (

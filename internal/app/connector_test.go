@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,12 +70,12 @@ func TestConnectorDisabledHidesAddDeviceMenuItem(t *testing.T) {
 		Timezone:                 "Asia/Shanghai",
 		Version:                  "v1.5.7",
 		ConnectorEnabled:         true,
-		ConnectorDownloadBaseURL: "https://mirror.example.internal/connector",
+		ConnectorDownloadBaseURL: "https://mirror.example.com/connector",
 	})
 	if !strings.Contains(enabledHTML, `id="addDeviceMenuItem"`) {
 		t.Fatal("addDeviceMenuItem must render when ConnectorEnabled is true")
 	}
-	if !strings.Contains(enabledHTML, `https://mirror.example.internal/connector`) {
+	if !strings.Contains(enabledHTML, `https://mirror.example.com/connector`) {
 		t.Fatal("download base meta tag missing when configured")
 	}
 }
@@ -117,36 +119,89 @@ func TestConnectorTokenKeyDerivedAndStable(t *testing.T) {
 	}
 }
 
+func attachTestConnectorTunnel(t *testing.T, app *application) string {
+	t.Helper()
+	now := time.Now()
+	sid, code, _, err := app.connector.CreateSession(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tok, err := app.connector.ExchangeCode(code, now, app.signConnectorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.connector.ReserveTunnel(sid, tok, now); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := make(chan *connector.WSConn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := connector.Upgrade(w, r)
+		if err != nil {
+			t.Errorf("test upgrade failed: %v", err)
+			return
+		}
+		upgraded <- ws
+	}))
+	clientConn, _, err := wsTestDial("ws"+strings.TrimPrefix(srv.URL, "http"), "")
+	if err != nil {
+		srv.Close()
+		t.Fatalf("test ws dial: %v", err)
+	}
+	serverWS := <-upgraded
+	t.Cleanup(func() {
+		_ = clientConn.Close()
+		_ = serverWS.Close()
+		srv.Close()
+	})
+	if err := app.connector.AttachTunnel(sid, serverWS, connector.NewBridge(app.remoteBridgeSocketPath())); err != nil {
+		t.Fatal(err)
+	}
+	return sid
+}
+
 func TestRemoteBackendScanRequiresTunnelAndMergesIntoUSB(t *testing.T) {
 	app := newConnectorTestApplication(t)
-	called := 0
-	app.cmdRunner = func(_ context.Context, _ string, args []string, env []string) ([]byte, error) {
-		called++
+	var called atomic.Int32
+	app.cmdRunner = func(_ context.Context, name string, args []string, env []string) ([]byte, error) {
+		called.Add(1)
 		joined := strings.Join(env, "\n")
 		if !strings.Contains(joined, "USBMUXD_SOCKET_ADDRESS=UNIX:"+app.remoteBridgeSocketPath()) {
-			t.Fatalf("remote scan missing bridge socket in env: %s", joined)
+			return nil, fmt.Errorf("remote scan missing bridge socket in env: %s", joined)
 		}
-		if len(args) > 0 && args[len(args)-1] == "-n" {
-			t.Fatalf("remote USB scan must not pass -n: %v", args)
+		if name == cmdIdeviceID && len(args) > 0 && args[len(args)-1] == "-n" {
+			return nil, fmt.Errorf("remote USB scan must not pass -n: %v", args)
 		}
-		return []byte("remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde (usb)\n"), nil
+		if name == cmdIdeviceID {
+			return []byte("remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde (usb)\n"), nil
+		}
+		return []byte(""), nil
 	}
-
 	result := app.scanConnection(t.Context(), connectionRemote, false)
 	if result.err == nil || len(result.devices) != 0 {
 		t.Fatalf("scan without tunnel must fail fast, got err=%v devices=%v", result.err, result.devices)
 	}
 
-	app.connector.SetBridgeForTest(connector.NewBridge(app.remoteBridgeSocketPath()))
+	attachTestConnectorTunnel(t, app)
+	t.Cleanup(func() {
+		app.remotePairingMu.Lock()
+		app.remotePairingMu.Unlock()
+	})
 	result = app.scanConnection(t.Context(), connectionRemote, false)
 	if result.err != nil {
 		t.Fatalf("scan with tunnel failed: %v", result.err)
 	}
 	d := result.devices["remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde"]
-	if d == nil || !d.RemoteConnection || d.Connection != connectTypeUSB {
+	if d == nil || !d.remoteConnection || d.Connection != connectTypeUSB {
 		t.Fatalf("unexpected remote device: %+v", d)
 	}
-	if called == 0 {
+	rawJSON, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(rawJSON)), "remoteconnection") {
+		t.Fatalf("device JSON must not serialize internal remoteConnection marker: %s", rawJSON)
+	}
+	if called.Load() == 0 {
 		t.Fatal("cmdRunner was not invoked")
 	}
 
@@ -164,16 +219,16 @@ func TestRemoteBackendScanRequiresTunnelAndMergesIntoUSB(t *testing.T) {
 	app.applyPresenceSnapshotValid(usb, nil, time.Now(), [2]bool{true, true}, 0)
 	app.mu.RLock()
 	pub := app.devices["remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde"]
-	remoteFlag := pub != nil && pub.RemoteConnection
+	remoteFlag := pub != nil && pub.remoteConnection
 	app.mu.RUnlock()
 	if !remoteFlag {
-		t.Fatalf("presence snapshot dropped RemoteConnection marker: %+v", pub)
+		t.Fatalf("presence snapshot dropped remoteConnection marker: %+v", pub)
 	}
 }
 
 func TestBackupCommandEnvSelectsSocket(t *testing.T) {
 	app := newConnectorTestApplication(t)
-	remoteEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB, RemoteConnection: true}), "\n")
+	remoteEnv := strings.Join(app.backupCommandEnv(&device{UDID: "u", Connection: connectTypeUSB, remoteConnection: true}), "\n")
 	if !strings.Contains(remoteEnv, "USBMUXD_SOCKET_ADDRESS=UNIX:"+app.remoteBridgeSocketPath()) {
 		t.Fatalf("remote device env missing bridge socket: %s", remoteEnv)
 	}
@@ -191,7 +246,7 @@ func TestMuxRecoveryAccountsForRemoteConnection(t *testing.T) {
 	app := newConnectorTestApplication(t)
 	app.mu.Lock()
 	app.connectionServices[connectionRemote].generation = 7
-	epoch := app.connectionEpochUnsafe(&device{UDID: "u", Connection: connectTypeUSB, RemoteConnection: true})
+	epoch := app.connectionEpochUnsafe(&device{UDID: "u", Connection: connectTypeUSB, remoteConnection: true})
 	app.connectionFlights[connectionRemote] = &connectionFlight{done: make(chan struct{})}
 	busy := app.connectionBusyUnsafe()
 	app.connectionFlights[connectionRemote] = nil
@@ -208,69 +263,76 @@ func TestHandleConnectorControlMessageSecurityAndPermissions(t *testing.T) {
 	app := newConnectorTestApplication(t)
 	dir := t.TempDir()
 	app.lockdownDir = dir
+	sid := attachTestConnectorTunnel(t, app)
 
 	validPlist := []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>HostID</key><string>HOST-1</string></dict></plist>`)
 	b64 := base64.StdEncoding.EncodeToString(validPlist)
 
-	// 1. SystemConfiguration must always be rejected even if somehow marked pending.
-	app.connector.MarkPendingPairRecordForTest("SystemConfiguration")
-	sysMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": "SystemConfiguration", "plist": b64})
-	app.handleConnectorControlMessage(sysMsg)
-	if _, err := os.Stat(filepath.Join(dir, "SystemConfiguration.plist")); err == nil {
-		t.Fatal("SystemConfiguration.plist must never be written via control channel")
-	}
-
-	// 2. Unrequested UDID must be rejected.
-	unreqMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": "UNREQUESTED1111", "plist": b64})
-	app.handleConnectorControlMessage(unreqMsg)
-	if _, err := os.Stat(filepath.Join(dir, "UNREQUESTED1111.plist")); err == nil {
-		t.Fatal("unrequested UDID must not be written")
-	}
-
-	// 3. Requested UDID with valid plist is written atomically at 0600.
-	const udid = "AAAA1111BBBB2222CCCC3333"
-	app.connector.MarkPendingPairRecordForTest(udid)
-	okMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": strings.ToLower(udid), "plist": b64})
-	app.handleConnectorControlMessage(okMsg)
-	target := filepath.Join(dir, udid+".plist")
-	got, err := os.ReadFile(target)
-	if err != nil || string(got) != string(validPlist) {
-		t.Fatalf("expected pair record at %s: err=%v got=%q", target, err, got)
-	}
-	info, err := os.Stat(target)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("expected mode 0600, got %v %o", err, info.Mode().Perm())
-	}
-
-	// 4. Existing local record must not be overwritten.
-	const existingUDID = "EEEE5555FFFF666677778888"
-	existingPath := filepath.Join(dir, existingUDID+".plist")
-	if err := os.WriteFile(existingPath, []byte("original-record"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	app.connector.MarkPendingPairRecordForTest(existingUDID)
-	overwriteMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": existingUDID, "plist": b64})
-	app.handleConnectorControlMessage(overwriteMsg)
-	gotExisting, err := os.ReadFile(existingPath)
-	if err != nil || string(gotExisting) != "original-record" {
-		t.Fatalf("existing pair record was overwritten: %q %v", gotExisting, err)
-	}
-
-	// 5. Permission error surfaces warning on session for UI display.
-	sid, code, _, _ := app.connector.CreateSession(time.Now())
-	_, tok, _ := app.connector.ExchangeCode(code, time.Now(), app.signConnectorToken)
-	_ = app.connector.ReserveTunnel(sid, tok, time.Now())
-	errMsg, _ := json.Marshal(map[string]any{
-		"op":    "pair-record-error",
-		"kind":  "permission",
-		"udids": []string{"NEWUDID1"},
-		"error": "sudo iosbk-connector connect --server <URL> --code <NEW_CODE>",
+	t.Run("rejects_system_configuration", func(t *testing.T) {
+		app.connector.BeginPairRecordRequest([]string{"SystemConfiguration"})
+		sysMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": "SystemConfiguration", "plist": b64})
+		app.handleConnectorControlMessage(sysMsg)
+		if _, err := os.Stat(filepath.Join(dir, "SystemConfiguration.plist")); err == nil {
+			t.Fatal("SystemConfiguration.plist must never be written via control channel")
+		}
 	})
-	app.handleConnectorControlMessage(errMsg)
-	view, ok := app.connector.GetSession(sid, time.Now())
-	if !ok || view.WarningCode != i18n.ConnectorPairRecordPermission || !strings.Contains(view.WarningDetail, "sudo iosbk-connector connect") {
-		t.Fatalf("permission warning not surfaced on session: %+v", view)
-	}
+
+	t.Run("rejects_unrequested_udid", func(t *testing.T) {
+		unreqMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": "UNREQUESTED1111", "plist": b64})
+		app.handleConnectorControlMessage(unreqMsg)
+		if _, err := os.Stat(filepath.Join(dir, "UNREQUESTED1111.plist")); err == nil {
+			t.Fatal("unrequested UDID must not be written")
+		}
+	})
+
+	t.Run("installs_requested_udid_privately", func(t *testing.T) {
+		const udid = "AAAA1111BBBB2222CCCC3333"
+		if req, _ := app.connector.BeginPairRecordRequest([]string{udid}); len(req) != 1 {
+			t.Fatalf("expected pair record request for %s, got %v", udid, req)
+		}
+		okMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": strings.ToLower(udid), "plist": b64})
+		app.handleConnectorControlMessage(okMsg)
+		target := filepath.Join(dir, udid+".plist")
+		got, err := os.ReadFile(target)
+		if err != nil || string(got) != string(validPlist) {
+			t.Fatalf("expected pair record at %s: err=%v got=%q", target, err, got)
+		}
+		info, err := os.Stat(target)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("expected mode 0600, got %v %o", err, info.Mode().Perm())
+		}
+	})
+
+	t.Run("preserves_existing_record", func(t *testing.T) {
+		const existingUDID = "EEEE5555FFFF666677778888"
+		existingPath := filepath.Join(dir, existingUDID+".plist")
+		if err := os.WriteFile(existingPath, []byte("original-record"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if req, _ := app.connector.BeginPairRecordRequest([]string{existingUDID}); len(req) != 1 {
+			t.Fatalf("expected pair record request for %s, got %v", existingUDID, req)
+		}
+		overwriteMsg, _ := json.Marshal(map[string]string{"op": "pair-record", "udid": existingUDID, "plist": b64})
+		app.handleConnectorControlMessage(overwriteMsg)
+		gotExisting, err := os.ReadFile(existingPath)
+		if err != nil || string(gotExisting) != "original-record" {
+			t.Fatalf("existing pair record was overwritten: %q %v", gotExisting, err)
+		}
+	})
+
+	t.Run("surfaces_permission_warning_on_session", func(t *testing.T) {
+		errMsg, _ := json.Marshal(map[string]any{
+			"op":    "pair-record-error",
+			"kind":  "permission",
+			"udids": []string{"NEWUDID1"},
+			"error": "sudo iosbk-connector connect --server <URL> --code <NEW_CODE>",
+		})
+		app.handleConnectorControlMessage(errMsg)
+		view, ok := app.connector.GetSession(sid, time.Now())
+		if !ok || view.WarningCode != i18n.ConnectorPairRecordPermission || !strings.Contains(view.WarningDetail, "sudo iosbk-connector connect") {
+			t.Fatalf("permission warning not surfaced on session: %+v", view)
+		}
+	})
 }
 
 func TestPairingOnlyMarksConnectorPairedOnActualSuccess(t *testing.T) {
@@ -287,7 +349,7 @@ func TestPairingOnlyMarksConnectorPairedOnActualSuccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		const udid = "REMOTE-TRUST-TEST-001"
-		dev := &device{UDID: udid, Connection: connectTypeUSB, IsOnline: true, RemoteConnection: true}
+		dev := &device{UDID: udid, Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
 		app.mu.Lock()
 		app.devices[udid] = dev
 		app.mu.Unlock()
@@ -336,7 +398,7 @@ func TestScheduleRemotePairingRetriesUnknownStateOffline(t *testing.T) {
 	app.mu.Lock()
 	app.devices["AAAA1111BBBB2222CCCC3333"] = &device{
 		UDID: "AAAA1111BBBB2222CCCC3333", Connection: connectTypeUSB,
-		IsOnline: true, RemoteConnection: true,
+		IsOnline: true, remoteConnection: true,
 	}
 	app.deviceOperationStates["AAAA1111BBBB2222CCCC3333"] = deviceOperationState{PairingState: pairingStateUnknown}
 	app.mu.Unlock()

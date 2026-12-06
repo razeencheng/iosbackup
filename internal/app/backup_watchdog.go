@@ -150,7 +150,7 @@ func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {
 func (app *application) backupCommandEnv(device *device) []string {
 	env := append(os.Environ(), "IOSBK_BACKUP_ACTIVITY=1")
 	switch {
-	case device != nil && device.RemoteConnection:
+	case device != nil && device.remoteConnection:
 		env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
 		env = append(env, app.remoteIdeviceEnvVars()...)
 	case device != nil && isNetworkConnection(device.Connection):

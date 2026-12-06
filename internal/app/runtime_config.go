@@ -20,8 +20,6 @@ var (
 	dirBackups      = initialAppPaths.BackupsRoot
 	dirBackupBase   = initialAppPaths.BackupBase
 	configFile      = initialAppPaths.BackupConfigFile
-	// dirRemoteSocket remote-mux-bridge 伪 usbmuxd socket（connector 链路）。
-	dirRemoteSocket = "/var/run"
 )
 
 func defaultRuntimeConfig() runtimeConfig {

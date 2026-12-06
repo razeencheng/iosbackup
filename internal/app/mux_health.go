@@ -68,25 +68,13 @@ func (app *application) connectionBackend(logical int) int {
 }
 
 func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
-	count := 2
-	// 远端后端只在隧道就绪时对外暴露："没有助手连接"是常态，不该作为服务故障
-	// 出现在状态栏或触发告警（默认开启后尤其重要）。
-	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
-		count = 3
-	}
-	out := make([]connectionServiceDTO, 0, count)
-	for logical, name := range []string{"usb", "wifi", "remote"} {
-		if logical >= count {
-			break
-		}
+	out := make([]connectionServiceDTO, 0, 2)
+	for logical, name := range []string{"usb", "wifi"} {
 		backend := app.connectionBackend(logical)
 		s := app.connectionServices[backend]
 		dto := connectionServiceDTO{Connection: name, Backend: "usbmuxd2", Health: s.health, Recovery: s.phase, ErrorCode: s.code, Attempts: len(s.attempts)}
 		if backend == connectionWiFi {
 			dto.Backend = "netmuxd"
-		}
-		if backend == connectionRemote {
-			dto.Backend = "connector"
 		}
 		if dto.Health == "" {
 			dto.Health = "unknown"
@@ -112,8 +100,6 @@ func parseConnectionLists(output []byte) (map[string]*device, map[string]*device
 	return parseConnectionListsRemote(output, false)
 }
 
-// parseConnectionListsRemote 解析 idevice_id -l 输出；remote 标记远端隧道设备（backend=2）。
-// 远端设备物理上是 USB，但承载在助手隧道上，需要单独标记以便命令注入 bridge socket。
 func parseConnectionListsRemote(output []byte, remote bool) (map[string]*device, map[string]*device, error) {
 	usb, network := make(map[string]*device), make(map[string]*device)
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
@@ -134,7 +120,7 @@ func parseConnectionListsRemote(output []byte, remote bool) (map[string]*device,
 				return nil, nil, fmt.Errorf("invalid connection type")
 			}
 		}
-		d := &device{UDID: fields[0], Connection: connectionTypeDesc(conn), IsOnline: true, RemoteConnection: remote}
+		d := &device{UDID: fields[0], Connection: connectionTypeDesc(conn), IsOnline: true, remoteConnection: remote}
 		if conn == connectTypeUSB {
 			usb[d.UDID] = d
 		} else {
@@ -195,7 +181,6 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 	env := os.Environ()
 	env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
 	if backend == connectionRemote {
-		// 远端 USB：走 remote-mux-bridge 伪 socket；bridge 未就绪时快速失败。
 		if !app.remoteDeviceConnected() {
 			result.err = errConnectionUnavailable
 			result.code = "query_failed"
@@ -297,7 +282,6 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 			s.phase = "manual_required"
 		}
 	}
-	// 远端后端的"无隧道"是常态，不触发系统告警（设备掉线由设备在线事件负责）。
 	notifyFailure := backend != connectionRemote && result.err != nil &&
 		!errors.Is(result.err, context.Canceled) && app.rootCtx.Err() == nil &&
 		s.failures >= 3 && !result.completed.Before(s.graceUntil) && !s.notified
@@ -321,7 +305,6 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 	if created {
 		_ = app.saveConfigs()
 	}
-	// 远端后端扫描成功：对配对状态未知的设备补校验（隧道刚连上时首次常失败）。
 	if backend == connectionRemote && result.err == nil {
 		app.scheduleRemotePairing()
 	}
@@ -351,7 +334,6 @@ func (app *application) connectionListsUnsafe() (map[string]*device, map[string]
 			}
 		}
 	}
-	// 远端隧道设备合并进 USB 视图（保持 RemoteConnection 标记）；不参与 Wi-Fi 列表。
 	if app.remoteBridgeEnabled() {
 		s := &app.connectionServices[connectionRemote]
 		if s.scan.sequence != 0 && s.scan.generation == s.generation && s.scan.err == nil {
@@ -373,7 +355,6 @@ func (app *application) scanConnections(ctx context.Context) {
 	if app.usesUSBMuxd2WiFi() {
 		count = 1
 	}
-	// 远端后端只在隧道就绪时枚举；无隧道时跳过，避免每轮空转与误判健康状态。
 	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
 		wg.Add(1)
 		go func() { defer wg.Done(); app.scanConnection(ctx, connectionRemote, false) }()

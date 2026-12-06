@@ -27,8 +27,7 @@ func (app *application) connectionAdmissionUnsafe(d *device) error {
 		if isNetworkConnection(d.Connection) {
 			backend = connectionWiFi
 		}
-		// 远端隧道设备检查 backend=2 的健康；隧道断开即不可用。
-		if d.RemoteConnection {
+		if d.remoteConnection {
 			backend = connectionRemote
 		}
 		s := app.connectionServices[app.connectionBackend(backend)]
@@ -347,7 +346,7 @@ func (app *application) RestartNetmuxd() {
 
 func (app *application) connectionEpochUnsafe(d *device) uint64 {
 	logical := connectionUSB
-	if d != nil && d.RemoteConnection {
+	if d != nil && d.remoteConnection {
 		logical = connectionRemote
 	} else if d != nil && isNetworkConnection(d.Connection) {
 		logical = connectionWiFi

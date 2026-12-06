@@ -122,7 +122,6 @@ func (app *application) setupRoutes() http.Handler {
 	mux.HandleFunc("/api/notifications/test", app.handleNotificationTest)
 	mux.HandleFunc("/api/notifications/status", app.handleNotificationStatus)
 
-	// 远程 USB 连接器（登录态内）：创建会话 / 查询会话状态
 	mux.HandleFunc("/api/connector/session", app.handleConnectorSessionCreate)
 	mux.HandleFunc("/api/connector/session/", app.handleConnectorSessionStatus)
 
@@ -134,8 +133,6 @@ func (app *application) setupRoutes() http.Handler {
 	root.HandleFunc("/static/ui-messages.js", handleUIMessages)
 	root.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	root.Handle("/login", bodyLimitMiddleware(http.HandlerFunc(app.handleLogin)))
-	// 连接器端点（登录中间件之外，短码/token 自认证）：
-	// exchange 消费一次性短码换 token；wss 隧道凭 Authorization Bearer token 接入。
 	root.Handle("/api/connector/exchange", bodyLimitMiddleware(http.HandlerFunc(app.handleConnectorExchange)))
 	root.Handle("/connector/ws", http.HandlerFunc(app.handleConnectorWS))
 	root.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {

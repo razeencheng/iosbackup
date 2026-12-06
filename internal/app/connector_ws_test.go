@@ -62,13 +62,11 @@ func TestConnectorExchangeAndWSAuthContract(t *testing.T) {
 		t.Fatalf("exchange failed: status=%d payload=%+v", resp.StatusCode, payload)
 	}
 
-	// Token in URL query string must be rejected (must use Authorization: Bearer).
 	base := "ws" + strings.TrimPrefix(srv.URL, "http")
 	if _, _, err := wsTestDial(base+"/connector/ws?token="+payload.Token, ""); err == nil {
 		t.Fatal("query string token must be rejected")
 	}
 
-	// Non-WebSocket request must return 400.
 	plainReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/connector/ws", nil)
 	plainReq.Header.Set("Authorization", "Bearer "+payload.Token)
 	plainResp, err := http.DefaultClient.Do(plainReq)
@@ -131,7 +129,6 @@ func TestConnectorTunnelEndToEndAndSingleUseToken(t *testing.T) {
 	}
 	conn.Close()
 
-	// Wait briefly for server defer cleanup, then verify the same token cannot reconnect.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if !app.remoteDeviceConnected() {
@@ -209,8 +206,6 @@ func TestConnectorSingleStreamWriteFailureDoesNotKillTunnel(t *testing.T) {
 		t.Fatalf("claim ack: %v", err)
 	}
 
-	// Wait for bridge unix socket to become ready, open a local stream, close client end
-	// immediately, then push MUX_DATA for that stream and verify the tunnel stays alive.
 	var local net.Conn
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -237,7 +232,6 @@ func TestConnectorSingleStreamWriteFailureDoesNotKillTunnel(t *testing.T) {
 	}
 	_ = local.Close()
 
-	// Write data for the closed local stream; tunnel must remain open and keep exchanging ping/pong.
 	if err := tunnel.writeAppFrame(connector.FrameMuxData, connector.EncodeStreamBody(streamID, []byte("late-bytes"))); err != nil {
 		t.Fatal(err)
 	}

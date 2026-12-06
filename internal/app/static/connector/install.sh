@@ -1,7 +1,4 @@
 #!/bin/sh
-# One-line installer for iosbk-connector (macOS / Linux, POSIX sh).
-# Downloads the matching binary and iosbk-connector-sha256sums.txt from GitHub
-# Releases (or --download-base), verifies SHA-256, and starts `connect`.
 set -eu
 
 SERVER=""
@@ -76,21 +73,22 @@ sha256_file() {
     fi
 }
 
+fetch_file() {
+    if [ -n "$INSECURE" ] && [ -n "$DOWNLOAD_BASE" ]; then
+        curl -fsSL --insecure "$1" -o "$2"
+    else
+        curl -fsSL "$1" -o "$2"
+    fi
+}
+
 if [ "${need_download}" -eq 1 ]; then
     tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/iosbk-connector.XXXXXX")
     cleanup() { rm -rf "${tmp_dir}"; }
     trap cleanup EXIT
 
-    curl_tls=""
-    if [ -n "$INSECURE" ] && [ -n "$DOWNLOAD_BASE" ]; then
-        curl_tls="--insecure"
-    fi
-
     echo "downloading ${asset} from ${base} ..."
-    # shellcheck disable=SC2086
-    curl -fsSL $curl_tls "${base}/${asset}" -o "${tmp_dir}/${asset}"
-    # shellcheck disable=SC2086
-    curl -fsSL $curl_tls "${base}/iosbk-connector-sha256sums.txt" -o "${tmp_dir}/sha256sums.txt"
+    fetch_file "${base}/${asset}" "${tmp_dir}/${asset}"
+    fetch_file "${base}/iosbk-connector-sha256sums.txt" "${tmp_dir}/sha256sums.txt"
 
     expected=$(awk -v f="${asset}" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "${tmp_dir}/sha256sums.txt")
     if ! printf '%s' "${expected}" | grep -Eq '^[0-9a-f]{64}$'; then
@@ -115,5 +113,8 @@ case ":${PATH}:" in
     *) echo "note: add ${install_dir} to PATH to reuse iosbk-connector later" >&2 ;;
 esac
 
-# shellcheck disable=SC2086
-exec "${target}" connect --server "${SERVER}" --code "${CODE}" $INSECURE
+set -- connect --server "${SERVER}" --code "${CODE}"
+if [ -n "$INSECURE" ]; then
+    set -- "$@" --insecure
+fi
+exec "${target}" "$@"

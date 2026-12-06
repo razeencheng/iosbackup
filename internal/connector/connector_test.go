@@ -3,6 +3,7 @@ package connector
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,9 +14,11 @@ import (
 	"time"
 )
 
+func newTestWSConn(rw net.Conn, br io.Reader) *WSConn {
+	return &WSConn{rw: rw, br: br}
+}
+
 func TestWSReadMessageRejects64BitOverflowWithoutPanic(t *testing.T) {
-	// Masked frame with 64-bit length 0xFFFFFFFFFFFFFFFF (MSB set) used to turn
-	// negative under int64 conversion and panic in make([]byte, length).
 	raw := []byte{0x82, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
 	left, right := net.Pipe()
 	defer left.Close()
@@ -24,7 +27,7 @@ func TestWSReadMessageRejects64BitOverflowWithoutPanic(t *testing.T) {
 		buf := make([]byte, 256)
 		_, _ = right.Read(buf)
 	}()
-	c := NewWSConnForTest(left, bytes.NewReader(raw))
+	c := newTestWSConn(left, bytes.NewReader(raw))
 	if _, _, err := c.ReadMessage(); err == nil {
 		t.Fatal("expected error for 64-bit overflow length")
 	}
@@ -41,7 +44,7 @@ func TestWSReadMessageRejectsUnmaskedClientFrame(t *testing.T) {
 		n, _ := right.Read(buf)
 		closed <- buf[:n]
 	}()
-	c := NewWSConnForTest(left, bytes.NewReader(raw))
+	c := newTestWSConn(left, bytes.NewReader(raw))
 	if _, _, err := c.ReadMessage(); err == nil {
 		t.Fatal("expected error for unmasked client frame")
 	}
@@ -60,14 +63,13 @@ func TestWSReadMessageRejectsFragmentedFrame(t *testing.T) {
 		buf := make([]byte, 256)
 		_, _ = right.Read(buf)
 	}()
-	c := NewWSConnForTest(left, bytes.NewReader(raw))
+	c := newTestWSConn(left, bytes.NewReader(raw))
 	if _, _, err := c.ReadMessage(); err == nil {
 		t.Fatal("expected error for fragmented frame")
 	}
 }
 
 func TestWSReadMessageRejectsOversizedControlFrame(t *testing.T) {
-	// Masked ping frame with extended 16-bit length 126 (> RFC 6455 125-byte limit).
 	raw := []byte{0x89, 0xFE, 0x00, 0x7E, 0x01, 0x02, 0x03, 0x04}
 	left, right := net.Pipe()
 	defer left.Close()
@@ -76,7 +78,7 @@ func TestWSReadMessageRejectsOversizedControlFrame(t *testing.T) {
 		buf := make([]byte, 256)
 		_, _ = right.Read(buf)
 	}()
-	c := NewWSConnForTest(left, bytes.NewReader(raw))
+	c := newTestWSConn(left, bytes.NewReader(raw))
 	if _, _, err := c.ReadMessage(); err == nil {
 		t.Fatal("expected error for control frame > 125 bytes")
 	}
@@ -112,10 +114,10 @@ func TestValidatePairRecordGuards(t *testing.T) {
 	validXML := []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>HostID</key><string>ABC</string></dict></plist>`)
 	validBinary := append([]byte("bplist00"), make([]byte, 32)...)
 
-	if err := ValidatePairRecord("00008030-0011223344556677", validXML); err != nil {
+	if err := ValidatePairRecord("TEST-UDID-0001", validXML); err != nil {
 		t.Fatalf("valid XML plist rejected: %v", err)
 	}
-	if err := ValidatePairRecord("00008030-0011223344556677", validBinary); err != nil {
+	if err := ValidatePairRecord("TEST-UDID-0001", validBinary); err != nil {
 		t.Fatalf("valid binary plist rejected: %v", err)
 	}
 	for _, badUDID := range []string{"SystemConfiguration", "systemconfiguration", "../etc/passwd", ""} {
@@ -148,15 +150,12 @@ func TestManagerTokenSingleUseAndTerminalRejection(t *testing.T) {
 	if err != nil || gotSID != sid {
 		t.Fatalf("ExchangeCode: sid=%q err=%v", gotSID, err)
 	}
-	// Wrong token fails constant-time hash check.
 	if err := m.ReserveTunnel(sid, "wrong-token", now); err != ErrTokenInvalid {
 		t.Fatalf("wrong token got %v, want ErrTokenInvalid", err)
 	}
-	// Valid token reserves once.
 	if err := m.ReserveTunnel(sid, token, now); err != nil {
 		t.Fatalf("ReserveTunnel: %v", err)
 	}
-	// Detach marks terminal failed; reconnecting with same token must fail.
 	m.DetachTunnel(sid, "api.connector_disconnected", "")
 	if err := m.ReserveTunnel(sid, token, now); err != ErrTokenInvalid {
 		t.Fatalf("replay after detach got %v, want ErrTokenInvalid", err)
@@ -175,7 +174,7 @@ func TestManagerPairRecordStateMachine(t *testing.T) {
 	defer left.Close()
 	defer right.Close()
 	bridge := NewBridge(filepath.Join(t.TempDir(), "s"))
-	if err := m.AttachTunnel(sid, NewWSConnForTest(left, left), bridge); err != nil {
+	if err := m.AttachTunnel(sid, newTestWSConn(left, left), bridge); err != nil {
 		t.Fatal(err)
 	}
 
@@ -183,7 +182,6 @@ func TestManagerPairRecordStateMachine(t *testing.T) {
 	if len(req) != 1 || ws == nil {
 		t.Fatalf("expected request for UDID-1, got %v", req)
 	}
-	// Retryable failure (device not trusted yet) unlocks retry later.
 	m.MarkPairRecordRetryable([]string{"UDID-1"})
 	if _, ok := m.MatchRequestedPairRecord("UDID-1"); ok {
 		t.Fatal("retryable udid should not remain pending")
@@ -247,7 +245,6 @@ func TestBridgeStreamsAndCleanShutdown(t *testing.T) {
 		t.Fatalf("downstream mismatch: %q %v", buf[:n], err)
 	}
 
-	// Concurrent snapshot/close safety under -race.
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {

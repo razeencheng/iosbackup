@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // RFC 6455 Sec-WebSocket-Accept requires SHA-1
 	"crypto/tls"
@@ -26,8 +25,6 @@ type wsClient struct {
 	br   *bufio.Reader
 	wmu  sync.Mutex
 }
-
-func defaultCtx() context.Context { return context.Background() }
 
 func wsDialAddress(u *url.URL) (string, error) {
 	if u.Host == "" {
@@ -62,7 +59,11 @@ func wsDial(rawURL, bearerToken string, skipVerify bool) (*wsClient, error) {
 	case "ws":
 		conn, err = d.Dial("tcp", dialAddr)
 	case "wss":
-		conn, err = tls.DialWithDialer(&d, "tcp", dialAddr, &tls.Config{ServerName: u.Hostname(), InsecureSkipVerify: skipVerify}) //nolint:gosec // explicit --insecure flag
+		conn, err = tls.DialWithDialer(&d, "tcp", dialAddr, &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			ServerName:         u.Hostname(),
+			InsecureSkipVerify: skipVerify,
+		})
 	default:
 		return nil, fmt.Errorf("unsupported scheme %q", u.Scheme)
 	}

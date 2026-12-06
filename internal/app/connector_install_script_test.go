@@ -57,46 +57,49 @@ func TestConnectorInstallScriptDownloadsVerifiesAndReuses(t *testing.T) {
 
 	installDir := filepath.Join(t.TempDir(), "bin")
 
-	// 1. Fresh download verifies SHA-256 and runs `connect`.
-	cmd := exec.Command("sh", scriptPath, "--server", "http://nas.local:9000", "--code", "ABCD2345", "--version", "v1.5.7", "--download-base", srv.URL)
-	cmd.Env = append(os.Environ(), "IOSBK_CONNECTOR_INSTALL_DIR="+installDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("install.sh failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(string(out), "SHA-256 verified") || !strings.Contains(string(out), "INVOKED:connect --server http://nas.local:9000 --code ABCD2345") {
-		t.Fatalf("unexpected install.sh output:\n%s", out)
-	}
-	if downloads.Load() != 1 {
-		t.Fatalf("expected 1 download, got %d", downloads.Load())
-	}
+	t.Run("fresh_download_verifies_sha256_and_connects", func(t *testing.T) {
+		cmd := exec.Command("sh", scriptPath, "--server", "http://nas.local:9000", "--code", "ABCD2345", "--version", "v1.5.7", "--download-base", srv.URL)
+		cmd.Env = append(os.Environ(), "IOSBK_CONNECTOR_INSTALL_DIR="+installDir)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("install.sh failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "SHA-256 verified") || !strings.Contains(string(out), "INVOKED:connect --server http://nas.local:9000 --code ABCD2345") {
+			t.Fatalf("unexpected install.sh output:\n%s", out)
+		}
+		if downloads.Load() != 1 {
+			t.Fatalf("expected 1 download, got %d", downloads.Load())
+		}
+	})
 
-	// 2. Matching installed version is reused without re-downloading.
-	cmd2 := exec.Command("sh", scriptPath, "--server", "http://nas.local:9000", "--code", "EFGH6789", "--version", "v1.5.7", "--download-base", srv.URL)
-	cmd2.Env = append(os.Environ(), "IOSBK_CONNECTOR_INSTALL_DIR="+installDir)
-	out2, err := cmd2.CombinedOutput()
-	if err != nil {
-		t.Fatalf("reuse run failed: %v\n%s", err, out2)
-	}
-	if !strings.Contains(string(out2), "reusing installed iosbk-connector v1.5.7") || downloads.Load() != 1 {
-		t.Fatalf("expected version reuse without redownload, downloads=%d out=\n%s", downloads.Load(), out2)
-	}
+	t.Run("matching_version_reuses_local_binary", func(t *testing.T) {
+		cmd := exec.Command("sh", scriptPath, "--server", "http://nas.local:9000", "--code", "EFGH6789", "--version", "v1.5.7", "--download-base", srv.URL)
+		cmd.Env = append(os.Environ(), "IOSBK_CONNECTOR_INSTALL_DIR="+installDir)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("reuse run failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "reusing installed iosbk-connector v1.5.7") || downloads.Load() != 1 {
+			t.Fatalf("expected version reuse without redownload, downloads=%d out=\n%s", downloads.Load(), out)
+		}
+	})
 
-	// 3. Tampered binary fails SHA-256 verification before overwriting target.
-	tamper.Store(true)
-	badDir := filepath.Join(t.TempDir(), "badbin")
-	cmd3 := exec.Command("sh", scriptPath, "--server", "http://nas.local:9000", "--code", "ABCD2345", "--version", "v1.5.7", "--download-base", srv.URL)
-	cmd3.Env = append(os.Environ(), "IOSBK_CONNECTOR_INSTALL_DIR="+badDir)
-	out3, err := cmd3.CombinedOutput()
-	if err == nil {
-		t.Fatalf("tampered download must fail:\n%s", out3)
-	}
-	if !strings.Contains(string(out3), "SHA-256 mismatch") {
-		t.Fatalf("expected SHA-256 mismatch error:\n%s", out3)
-	}
-	if _, statErr := os.Stat(filepath.Join(badDir, "iosbk-connector")); statErr == nil {
-		t.Fatal("tampered binary must not be installed")
-	}
+	t.Run("tampered_binary_rejected_before_install", func(t *testing.T) {
+		tamper.Store(true)
+		badDir := filepath.Join(t.TempDir(), "badbin")
+		cmd := exec.Command("sh", scriptPath, "--server", "http://nas.local:9000", "--code", "ABCD2345", "--version", "v1.5.7", "--download-base", srv.URL)
+		cmd.Env = append(os.Environ(), "IOSBK_CONNECTOR_INSTALL_DIR="+badDir)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("tampered download must fail:\n%s", out)
+		}
+		if !strings.Contains(string(out), "SHA-256 mismatch") {
+			t.Fatalf("expected SHA-256 mismatch error:\n%s", out)
+		}
+		if _, statErr := os.Stat(filepath.Join(badDir, "iosbk-connector")); statErr == nil {
+			t.Fatal("tampered binary must not be installed")
+		}
+	})
 }
 
 func TestConnectorInstallPowerShellScriptContracts(t *testing.T) {

@@ -362,7 +362,7 @@ func TestSecretKeyRuntimeSources(t *testing.T) {
 func TestConnectorRuntimeConfig(t *testing.T) {
 	cfg, err := config.Load(mapEnv(map[string]string{
 		"IOSBK_CONNECTOR_ENABLED":           "true",
-		"IOSBK_CONNECTOR_DOWNLOAD_BASE_URL": " https://mirror.example.internal/iosbk-connector/ ",
+		"IOSBK_CONNECTOR_DOWNLOAD_BASE_URL": " https://mirror.example.com/iosbk-connector/ ",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -370,17 +370,17 @@ func TestConnectorRuntimeConfig(t *testing.T) {
 	if !cfg.ConnectorEnabled {
 		t.Fatal("IOSBK_CONNECTOR_ENABLED=true was not applied")
 	}
-	if cfg.ConnectorDownloadBaseURL != "https://mirror.example.internal/iosbk-connector" {
+	if cfg.ConnectorDownloadBaseURL != "https://mirror.example.com/iosbk-connector" {
 		t.Fatalf("normalized base URL = %q", cfg.ConnectorDownloadBaseURL)
 	}
 
 	for _, bad := range []string{
-		"ftp://mirror.example.internal/connector",
-		"https://user:pass@mirror.example.internal/connector",
-		"https://mirror.example.internal/connector?a=1",
-		"https://mirror.example.internal/connector#frag",
-		"https://mirror.example.internal/connector;rm -rf /",
-		"https://mirror.example.internal/connector'test",
+		"ftp://mirror.example.com/connector",
+		"https://user:pass@mirror.example.com/connector",
+		"https://mirror.example.com/connector?a=1",
+		"https://mirror.example.com/connector#frag",
+		"https://mirror.example.com/connector;rm -rf /",
+		"https://mirror.example.com/connector'test",
 		"https://",
 	} {
 		if _, err := config.Load(mapEnv(map[string]string{

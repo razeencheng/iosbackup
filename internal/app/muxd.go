@@ -197,7 +197,7 @@ func (app *application) ideviceCommand(ctx context.Context, kind cmdKind, device
 		env = append(env, app.networkIdeviceEnvVars()...)
 	}
 	// 远端 USB 设备：指向 remote-mux-bridge 伪 socket（优先级高于网络分支，互斥）。
-	if device != nil && device.RemoteConnection {
+	if device != nil && device.remoteConnection {
 		env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
 		env = append(env, app.remoteIdeviceEnvVars()...)
 	}

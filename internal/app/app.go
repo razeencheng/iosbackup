@@ -11,11 +11,10 @@ import (
 )
 
 const (
-	cmdIdeviceID      = "/usr/local/bin/idevice_id"
-	cmdIdevicePair    = "/usr/local/bin/idevicepair"
-	cmdIdeviceInfo    = "/usr/local/bin/ideviceinfo"
-	cmdIdevicebackup2 = "/usr/local/bin/idevicebackup2"
-	// cmdIdeviceWiFiSync 切换设备侧 EnableWifiConnections（远程配对后启用 Wi-Fi 同步）。
+	cmdIdeviceID       = "/usr/local/bin/idevice_id"
+	cmdIdevicePair     = "/usr/local/bin/idevicepair"
+	cmdIdeviceInfo     = "/usr/local/bin/ideviceinfo"
+	cmdIdevicebackup2  = "/usr/local/bin/idevicebackup2"
 	cmdIdeviceWiFiSync = "/usr/local/bin/idevice_wifi_sync"
 	cmdUSBMuxd         = "/usr/local/bin/usbmuxd"
 
@@ -44,10 +43,8 @@ type device struct {
 	BatteryLevel    int       `json:"battery_level"`
 	IsCharging      bool      `json:"is_charging"`
 	// 仅标记显示用的 UDID 兜底，不序列化；不能根据名称文本猜测来源。
-	nameIsFallback bool
-	// RemoteConnection 标记该设备经远程连接器隧道可见（backend=2）。
-	// 不序列化；设备命令据此注入 remote-mux-bridge socket。
-	RemoteConnection bool
+	nameIsFallback   bool
+	remoteConnection bool
 }
 
 // BackupConfig 备份配置结构
@@ -218,19 +215,13 @@ type application struct {
 	devicePresenceMissingSince map[string]time.Time
 	deviceRemovalPending       map[string]bool
 	// manifestRows 可注入，生产默认使用 sqlite3 流式读取 Manifest.db。
-	manifestRows backupManifestRowStreamer
-	// connector 远程 USB 连接器状态（内部独立锁保护）。
-	connector *connector.Manager
-	// wifiSyncAttempted 本次隧道内已尝试开启 Wi-Fi 同步的设备（app.mu 保护）。
-	wifiSyncAttempted map[string]bool
-	// lockdownDir 配对记录目录；空时用 dirLockdown（测试可注入临时目录）。
-	lockdownDir string
-	// remoteSocketPath 测试可注入自定义伪 usbmuxd socket 路径。
-	remoteSocketPath string
-	// connectorHeartbeatInterval 测试可注入缩短的心跳间隔。
+	manifestRows               backupManifestRowStreamer
+	connector                  *connector.Manager
+	wifiSyncAttempted          map[string]bool
+	lockdownDir                string
+	remoteSocketPath           string
 	connectorHeartbeatInterval time.Duration
-	// remotePairingMu 远端设备补配对校验的去重锁。
-	remotePairingMu sync.Mutex
+	remotePairingMu            sync.Mutex
 }
 
 // NewApp 创建新的应用实例
