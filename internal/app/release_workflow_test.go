@@ -61,6 +61,7 @@ var releaseWorkflowStepNames = []string{
 	"Verify Docker Hub signature and SBOM attestations",
 	"Set up Go for Synology SPK packaging",
 	"Build and verify Synology SPK packages",
+	"Build and verify remote USB connector binaries",
 	"Generate deterministic release notes",
 	"Upload verified release assets",
 	"Download verified release assets",
@@ -102,7 +103,7 @@ var releaseWorkflowJobSpecs = []workflowJobSpec{
 			"arm64_digest": "${{ steps.platforms.outputs.arm64_digest }}",
 			"artifact_id":  "${{ steps.assets.outputs.artifact-id }}",
 		},
-		steps: releaseWorkflowStepNames[4:30],
+		steps: releaseWorkflowStepNames[4:31],
 	},
 	{
 		name:    "release",
@@ -112,7 +113,7 @@ var releaseWorkflowJobSpecs = []workflowJobSpec{
 			"contents": "write",
 			"packages": "write",
 		},
-		steps: releaseWorkflowStepNames[30:],
+		steps: releaseWorkflowStepNames[31:],
 	},
 }
 
@@ -129,6 +130,12 @@ var releaseSupplyChainAssetPaths = []string{
 	"dist/iosbackup-synology-x86_64.spk",
 	"dist/iosbackup-synology-armv8.spk",
 	"dist/iosbackup-synology-spk-sha256sums.txt",
+	"dist/iosbk-connector-windows-amd64.exe",
+	"dist/iosbk-connector-darwin-amd64",
+	"dist/iosbk-connector-darwin-arm64",
+	"dist/iosbk-connector-linux-amd64",
+	"dist/iosbk-connector-linux-arm64",
+	"dist/iosbk-connector-sha256sums.txt",
 }
 
 var releaseTransferPaths = append(
@@ -370,6 +377,7 @@ func TestReleaseWorkflowPublishesPerPlatformEvidenceAfterPublicGate(t *testing.T
 		"Verify Cosign signature and platform SBOM attestations",
 		"Set up Go for Synology SPK packaging",
 		"Build and verify Synology SPK packages",
+		"Build and verify remote USB connector binaries",
 		"Generate deterministic release notes",
 		"Upload verified release assets",
 		"Download verified release assets",
@@ -1615,6 +1623,12 @@ func validateReleaseWorkflowSafety(workflow string) error {
 			`--output-file dist/iosbackup-synology-armv8.spk`,
 			`sha256sum -c iosbackup-synology-spk-sha256sums.txt`,
 		},
+		"Build and verify remote USB connector binaries": {
+			"VERSION: ${{ needs.validate.outputs.version }}",
+			`-ldflags="-w -s -X main.version=$VERSION" \`,
+			`-o "dist/iosbk-connector-${os}-${arch}${ext}" ./cmd/iosbk-connector`,
+			`sha256sum -c iosbk-connector-sha256sums.txt`,
+		},
 		"Generate deterministic release notes": {
 			"VERSION: ${{ needs.validate.outputs.version }}",
 			`heading_count="$(grep -Fxc -- "$heading" CHANGELOG.md)"`,
@@ -1637,6 +1651,7 @@ func validateReleaseWorkflowSafety(workflow string) error {
 		"Validate downloaded release assets": {
 			`test "$image_ref" = "ghcr.io/razeencheng/iosbackup@${{ needs.publish.outputs.image_digest }}"`,
 			`diff -u "$expected" "$actual"`,
+			`sha256sum -c iosbk-connector-sha256sums.txt`,
 			"test -s dist/iosbackup-release-notes.md",
 		},
 		"Create GitHub release": {

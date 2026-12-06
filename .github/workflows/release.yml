@@ -468,6 +468,40 @@ jobs:
             sha256sum -c iosbackup-synology-spk-sha256sums.txt
           )
 
+      - name: Build and verify remote USB connector binaries
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          for target in windows/amd64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [ "$os" = "windows" ]; then
+              ext=".exe"
+            fi
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags="-w -s -X main.version=$VERSION" \
+              -o "dist/iosbk-connector-${os}-${arch}${ext}" ./cmd/iosbk-connector
+          done
+          test -s dist/iosbk-connector-windows-amd64.exe
+          test -s dist/iosbk-connector-darwin-amd64
+          test -s dist/iosbk-connector-darwin-arm64
+          test -s dist/iosbk-connector-linux-amd64
+          test -s dist/iosbk-connector-linux-arm64
+          (
+            cd dist
+            sha256sum \
+              iosbk-connector-windows-amd64.exe \
+              iosbk-connector-darwin-amd64 \
+              iosbk-connector-darwin-arm64 \
+              iosbk-connector-linux-amd64 \
+              iosbk-connector-linux-arm64 \
+              > iosbk-connector-sha256sums.txt
+            sha256sum -c iosbk-connector-sha256sums.txt
+          )
+
       - name: Generate deterministic release notes
         shell: bash
         env:
@@ -512,6 +546,12 @@ jobs:
             dist/iosbackup-synology-x86_64.spk
             dist/iosbackup-synology-armv8.spk
             dist/iosbackup-synology-spk-sha256sums.txt
+            dist/iosbk-connector-windows-amd64.exe
+            dist/iosbk-connector-darwin-amd64
+            dist/iosbk-connector-darwin-arm64
+            dist/iosbk-connector-linux-amd64
+            dist/iosbk-connector-linux-arm64
+            dist/iosbk-connector-sha256sums.txt
             dist/iosbackup-release-notes.md
           if-no-files-found: error
           retention-days: 1
@@ -561,6 +601,12 @@ jobs:
             iosbackup-synology-x86_64.spk
             iosbackup-synology-armv8.spk
             iosbackup-synology-spk-sha256sums.txt
+            iosbk-connector-windows-amd64.exe
+            iosbk-connector-darwin-amd64
+            iosbk-connector-darwin-arm64
+            iosbk-connector-linux-amd64
+            iosbk-connector-linux-arm64
+            iosbk-connector-sha256sums.txt
             iosbackup-release-notes.md
           )
           printf '%s\n' "${expected_assets[@]}" | sort > "$expected"
@@ -596,6 +642,7 @@ jobs:
           (
             cd dist
             sha256sum -c iosbackup-synology-spk-sha256sums.txt
+            sha256sum -c iosbk-connector-sha256sums.txt
           )
           test -s dist/iosbackup-release-notes.md
           test "$(grep -Ec '^## ' dist/iosbackup-release-notes.md)" = "0"
@@ -627,6 +674,12 @@ jobs:
             dist/iosbackup-synology-x86_64.spk
             dist/iosbackup-synology-armv8.spk
             dist/iosbackup-synology-spk-sha256sums.txt
+            dist/iosbk-connector-windows-amd64.exe
+            dist/iosbk-connector-darwin-amd64
+            dist/iosbk-connector-darwin-arm64
+            dist/iosbk-connector-linux-amd64
+            dist/iosbk-connector-linux-arm64
+            dist/iosbk-connector-sha256sums.txt
 
       - name: Set up Docker Buildx for promotion
         # docker/setup-buildx-action v4.4.1; registry operations only, no second build

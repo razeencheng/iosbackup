@@ -61,7 +61,7 @@ jobs:
           node --test internal/app/testdata/backup-jobs-persistence.test.js
           node internal/app/testdata/backup-progress.test.js
           node internal/app/testdata/backup-control-ui.test.js
-          node --test internal/app/testdata/assistant-session.test.js
+          node --test internal/app/testdata/connector-session.test.js
       - name: Backup check UI behavior
         run: |
           node internal/app/testdata/backup-checks.test.js
@@ -76,6 +76,21 @@ jobs:
         run: go test -count=1 ./...
       - name: Race test
         run: go test -race -count=1 ./...
+      - name: Connector race test and cross-platform build
+        shell: bash
+        run: |
+          go test -race -count=1 ./cmd/iosbk-connector
+          for target in windows/amd64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [ "$os" = "windows" ]; then
+              ext=".exe"
+            fi
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags="-w -s -X main.version=$IOSBK_VERSION" \
+              -o "/tmp/iosbk-connector-${os}-${arch}${ext}" ./cmd/iosbk-connector
+          done
       - name: Static release build
         shell: bash
         run: |
