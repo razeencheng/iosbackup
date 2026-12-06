@@ -14,6 +14,7 @@
 | [安装、登录与更换管理员密码](manual/installation.zh-CN.md) | 创建全新实例并检查版本和持久化目录 |
 | [在群晖 DSM 部署](manual/synology.zh-CN.md) | 核对 Container Manager、Compose、USB 与目录权限 |
 | [连接 USB 并完成首次备份](manual/usb-backup.zh-CN.md) | 按手机提示输入密码或确认信任、配对、开始备份并确认备份结果 |
+| [使用远程 USB 连接器](manual/connector.zh-CN.md) | 可选实验功能：通过同一网络内的另一台电脑桥接 USB 完成配对与首次备份 |
 | [设置自动备份](manual/scheduling.zh-CN.md) | 设置时间窗、间隔、电量和充电条件并观察一次执行 |
 | [启用并验证 Wi-Fi 备份](manual/wifi.zh-CN.md) | 用电脑准备手机、与 NAS 配对、测试无线备份，失败时改用 USB |
 | [管理备份加密与密码](manual/encryption.zh-CN.md) | 区分四类密码，处理已有加密备份和接管限制 |

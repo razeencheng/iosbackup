@@ -122,6 +122,9 @@ func (app *application) setupRoutes() http.Handler {
 	mux.HandleFunc("/api/notifications/test", app.handleNotificationTest)
 	mux.HandleFunc("/api/notifications/status", app.handleNotificationStatus)
 
+	mux.HandleFunc("/api/connector/session", app.handleConnectorSessionCreate)
+	mux.HandleFunc("/api/connector/session/", app.handleConnectorSessionStatus)
+
 	protected := bodyLimitMiddleware(mux)
 	protected = app.csrfManager.Middleware(protected)
 	protected = app.authManager.Middleware(protected)
@@ -130,6 +133,8 @@ func (app *application) setupRoutes() http.Handler {
 	root.HandleFunc("/static/ui-messages.js", handleUIMessages)
 	root.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	root.Handle("/login", bodyLimitMiddleware(http.HandlerFunc(app.handleLogin)))
+	root.Handle("/api/connector/exchange", bodyLimitMiddleware(http.HandlerFunc(app.handleConnectorExchange)))
+	root.Handle("/connector/ws", http.HandlerFunc(app.handleConnectorWS))
 	root.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
@@ -507,6 +512,8 @@ func (app *application) handleHome(w http.ResponseWriter, r *http.Request) {
 		SourceURL                     string
 		CSRFToken                     string
 		AuthEnabled                   bool
+		ConnectorEnabled              bool
+		ConnectorDownloadBaseURL      string
 	}{
 		Locale:                        i18n.ResolveRequest(r),
 		Timezone:                      app.deploymentLocation().String(),
@@ -524,6 +531,8 @@ func (app *application) handleHome(w http.ResponseWriter, r *http.Request) {
 		SourceURL:                     buildinfo.SourceURL,
 		CSRFToken:                     app.csrfManager.Token(),
 		AuthEnabled:                   app.authManager.Enabled(),
+		ConnectorEnabled:              app.remoteBridgeEnabled(),
+		ConnectorDownloadBaseURL:      app.runtimeConfig.ConnectorDownloadBaseURL,
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

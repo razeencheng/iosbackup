@@ -97,6 +97,10 @@ func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
 }
 
 func parseConnectionLists(output []byte) (map[string]*device, map[string]*device, error) {
+	return parseConnectionListsRemote(output, false)
+}
+
+func parseConnectionListsRemote(output []byte, remote bool) (map[string]*device, map[string]*device, error) {
 	usb, network := make(map[string]*device), make(map[string]*device)
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		fields := strings.Fields(line)
@@ -116,7 +120,7 @@ func parseConnectionLists(output []byte) (map[string]*device, map[string]*device
 				return nil, nil, fmt.Errorf("invalid connection type")
 			}
 		}
-		d := &device{UDID: fields[0], Connection: connectionTypeDesc(conn), IsOnline: true}
+		d := &device{UDID: fields[0], Connection: connectionTypeDesc(conn), IsOnline: true, remoteConnection: remote}
 		if conn == connectTypeUSB {
 			usb[d.UDID] = d
 		} else {
@@ -169,25 +173,40 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 	stop := context.AfterFunc(app.rootCtx, cancel)
 	defer stop()
 	args := []string{"-l"}
-	env := os.Environ()
-	// 移除外部继承的 socket 覆盖，USB 始终使用默认服务。
-	env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
-	if backend == connectionWiFi {
-		env = append(env, app.networkIdeviceEnvVars()...)
-		args = append(args, "-n")
-	} else if app.usesUSBMuxd2WiFi() {
-		args = append(args, "-n")
-	}
 	runner := app.cmdRunner
 	if runner == nil {
 		runner = defaultConnectionListRunner
+	}
+	// 移除外部继承的 socket 覆盖，USB 始终使用默认服务。
+	env := os.Environ()
+	env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
+	if backend == connectionRemote {
+		if !app.remoteDeviceConnected() {
+			result.err = errConnectionUnavailable
+			result.code = "query_failed"
+			result.completed = app.nowTime()
+			app.mu.Lock()
+			flight.result = result
+			app.connectionFlights[backend] = nil
+			close(flight.done)
+			app.mu.Unlock()
+			return result
+		}
+		env = append(env, app.remoteIdeviceEnvVars()...)
+	} else {
+		if backend == connectionWiFi {
+			env = append(env, app.networkIdeviceEnvVars()...)
+			args = append(args, "-n")
+		} else if app.usesUSBMuxd2WiFi() {
+			args = append(args, "-n")
+		}
 	}
 	out, err := runner(ctx, cmdIdeviceID, args, env)
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
 	if err == nil {
-		result.devices, result.networkDevices, err = parseConnectionLists(out)
+		result.devices, result.networkDevices, err = parseConnectionListsRemote(out, backend == connectionRemote)
 		if err != nil {
 			result.code = "invalid_response"
 		}
@@ -263,7 +282,8 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 			s.phase = "manual_required"
 		}
 	}
-	notifyFailure := result.err != nil && !errors.Is(result.err, context.Canceled) && app.rootCtx.Err() == nil &&
+	notifyFailure := backend != connectionRemote && result.err != nil &&
+		!errors.Is(result.err, context.Canceled) && app.rootCtx.Err() == nil &&
 		s.failures >= 3 && !result.completed.Before(s.graceUntil) && !s.notified
 	if notifyFailure {
 		s.notified = true
@@ -284,6 +304,9 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 	_, created := app.applyPresenceSnapshotValid(mergeDeviceLists(usb, network), network, result.completed, valid, revision)
 	if created {
 		_ = app.saveConfigs()
+	}
+	if backend == connectionRemote && result.err == nil {
+		app.scheduleRemotePairing()
 	}
 	if result.err != nil && previous != "suspect" && previous != "unhealthy" {
 		app.addWarnLog("SYSTEM", fmt.Sprintf("event=connection.query_failed backend=%d generation=%d scan=%d code=%s", backend, result.generation, result.sequence, result.code))
@@ -311,6 +334,18 @@ func (app *application) connectionListsUnsafe() (map[string]*device, map[string]
 			}
 		}
 	}
+	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
+		s := &app.connectionServices[connectionRemote]
+		if s.scan.sequence != 0 && s.scan.generation == s.generation && s.scan.err == nil {
+			for udid, d := range s.scan.devices {
+				if !isNetworkConnection(d.Connection) {
+					if _, exists := lists[0][udid]; !exists {
+						lists[0][udid] = cloneDevice(d)
+					}
+				}
+			}
+		}
+	}
 	return lists[0], lists[1], valid
 }
 
@@ -319,6 +354,10 @@ func (app *application) scanConnections(ctx context.Context) {
 	count := 2
 	if app.usesUSBMuxd2WiFi() {
 		count = 1
+	}
+	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
+		wg.Add(1)
+		go func() { defer wg.Done(); app.scanConnection(ctx, connectionRemote, false) }()
 	}
 	for backend := 0; backend < count; backend++ {
 		wg.Add(1)

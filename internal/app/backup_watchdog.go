@@ -144,7 +144,24 @@ func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {
 	return fmt.Errorf("%w (phase %s, inactive for %s)", errBackupStalled, a.phase, limit)
 }
 
-func (app *application) runBackupCommand(ctx context.Context, cancel context.CancelCauseFunc, udid, sessionID, directory string, network bool, requests ...backupRequest) error {
+// backupCommandEnv 返回 idevicebackup2 的完整环境。
+// 设备连接类型决定 socket：Wi-Fi 走 netmuxd，远端隧道走 remote-mux-bridge，
+// 本地 USB 用默认 socket。远端标记优先于网络判断（两者互斥）。
+func (app *application) backupCommandEnv(device *device) []string {
+	env := append(os.Environ(), "IOSBK_BACKUP_ACTIVITY=1")
+	switch {
+	case device != nil && device.remoteConnection:
+		env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
+		env = append(env, app.remoteIdeviceEnvVars()...)
+	case device != nil && isNetworkConnection(device.Connection):
+		env = append(env, app.networkIdeviceEnvVars()...)
+	}
+	return env
+}
+
+func (app *application) runBackupCommand(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) error {
+	udid := device.UDID
+	network := isNetworkConnection(device.Connection)
 	ctx, releaseWriter, err := app.historyWorkWriterContext(ctx, udid, directory)
 	if err != nil {
 		return err
@@ -177,11 +194,7 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 	}
 	cmd.SetGracefulCancel(3 * time.Second)
 	cmd.cmd.Dir = app.paths.BackupBase
-	env := append(os.Environ(), "IOSBK_BACKUP_ACTIVITY=1")
-	if network {
-		env = append(env, app.networkIdeviceEnvVars()...)
-	}
-	cmd.SetEnv(env)
+	cmd.SetEnv(app.backupCommandEnv(device))
 	if network {
 		defer app.registerActiveDeviceCommand(udid, connectTypeNetwork, cancel)()
 	}

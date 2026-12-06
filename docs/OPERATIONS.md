@@ -14,6 +14,7 @@ Before enabling a schedule, **complete one USB backup on a non-critical device**
 | [Install, log in and change the administrator password](manual/installation.md) | Create a new instance and verify version and persistence |
 | [Deploy on Synology DSM](manual/synology.md) | Check Container Manager, Compose, USB and directory permissions |
 | [Pair over USB and complete a first backup](manual/usb-backup.md) | Respond to passcode or trust prompts, pair, start and confirm the actual result |
+| [Use the remote USB connector](manual/connector.md) | Opt-in experimental bridge for pairing and first USB backup from another computer |
 | [Schedule automatic backups](manual/scheduling.md) | Set window, interval, battery and charging rules, then observe a run |
 | [Enable and validate Wi-Fi backup](manual/wifi.md) | Prepare on a computer, pair on the NAS, validate Wi-Fi and fall back to USB |
 | [Manage backup encryption and passwords](manual/encryption.md) | Distinguish four credentials and handle existing encrypted backups |

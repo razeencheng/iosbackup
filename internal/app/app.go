@@ -5,16 +5,18 @@ import (
 	"embed"
 	"html/template"
 	"iosbackup/internal/backupstore"
+	"iosbackup/internal/connector"
 	"sync"
 	"time"
 )
 
 const (
-	cmdIdeviceID      = "/usr/local/bin/idevice_id"
-	cmdIdevicePair    = "/usr/local/bin/idevicepair"
-	cmdIdeviceInfo    = "/usr/local/bin/ideviceinfo"
-	cmdIdevicebackup2 = "/usr/local/bin/idevicebackup2"
-	cmdUSBMuxd        = "/usr/local/bin/usbmuxd"
+	cmdIdeviceID       = "/usr/local/bin/idevice_id"
+	cmdIdevicePair     = "/usr/local/bin/idevicepair"
+	cmdIdeviceInfo     = "/usr/local/bin/ideviceinfo"
+	cmdIdevicebackup2  = "/usr/local/bin/idevicebackup2"
+	cmdIdeviceWiFiSync = "/usr/local/bin/idevice_wifi_sync"
+	cmdUSBMuxd         = "/usr/local/bin/usbmuxd"
 
 	dirLockdown = "/var/lib/lockdown"
 	dirRun      = "/var/run"
@@ -41,7 +43,8 @@ type device struct {
 	BatteryLevel    int       `json:"battery_level"`
 	IsCharging      bool      `json:"is_charging"`
 	// 仅标记显示用的 UDID 兜底，不序列化；不能根据名称文本猜测来源。
-	nameIsFallback bool
+	nameIsFallback   bool
+	remoteConnection bool
 }
 
 // BackupConfig 备份配置结构
@@ -155,8 +158,8 @@ type application struct {
 	connectionRefreshPending  bool
 	connectionRefreshRevision uint64
 	connectionPublishMu       sync.Mutex
-	connectionServices        [2]connectionService
-	connectionFlights         [2]*connectionFlight
+	connectionServices        [3]connectionService
+	connectionFlights         [3]*connectionFlight
 	connectionRevision        uint64
 	connectionRecoveryActive  bool
 	connectionTasks           int
@@ -212,7 +215,13 @@ type application struct {
 	devicePresenceMissingSince map[string]time.Time
 	deviceRemovalPending       map[string]bool
 	// manifestRows 可注入，生产默认使用 sqlite3 流式读取 Manifest.db。
-	manifestRows backupManifestRowStreamer
+	manifestRows               backupManifestRowStreamer
+	connector                  *connector.Manager
+	wifiSyncAttempted          map[string]bool
+	lockdownDir                string
+	remoteSocketPath           string
+	connectorHeartbeatInterval time.Duration
+	remotePairingMu            sync.Mutex
 }
 
 // NewApp 创建新的应用实例
@@ -248,6 +257,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		deviceOfflineSince:           make(map[string]time.Time),
 		devicePresenceMissingSince:   make(map[string]time.Time),
 		deviceRemovalPending:         make(map[string]bool),
+		connector:                    connector.NewManager(),
 	}
 }
 

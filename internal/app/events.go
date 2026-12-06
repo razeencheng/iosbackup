@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"iosbackup/internal/buildinfo"
+	"iosbackup/internal/connector"
 	"iosbackup/internal/i18n"
 )
 
@@ -138,6 +139,7 @@ type statusSnapshot struct {
 	Devices            []deviceStatusDTO      `json:"devices"`
 	BackupInProgress   int                    `json:"backup_in_progress"`
 	RemovedDeviceCount int                    `json:"removed_device_count"`
+	ConnectorSession   *connector.SessionView `json:"connector_session,omitempty"`
 	Version            string                 `json:"version"` // 构建版本；前端比对以检测「已部署新版本」（SSE 重连即拿到新版本）
 }
 
@@ -178,6 +180,7 @@ func lastBackupStr(t time.Time) string {
 
 // buildStatusSnapshot 在读锁下生成当前快照（排序与 handleHome 一致）。
 func (app *application) buildStatusSnapshot() statusSnapshot {
+	connectorSession := app.connectorStatusSnapshot()
 	app.mu.RLock()
 	defer app.mu.RUnlock()
 	devs := make([]deviceStatusDTO, 0, len(app.devices))
@@ -294,6 +297,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 		Devices:            devs,
 		BackupInProgress:   len(app.backupInProgress),
 		RemovedDeviceCount: removedDeviceCount,
+		ConnectorSession:   connectorSession,
 		Version:            buildinfo.Version,
 	}
 }
@@ -384,6 +388,9 @@ func (app *application) statusPoller(ctx context.Context) {
 			app.mu.RLock()
 			pending := app.connectionRefreshPending
 			app.mu.RUnlock()
+			if app.remoteBridgeEnabled() {
+				app.requestConnectorPairRecords()
+			}
 			if newOnline || pending || time.Since(lastDetail) >= detailPollInterval {
 				scheduleDetails()
 				lastDetail = time.Now()
@@ -491,8 +498,9 @@ func (app *application) applyPresenceSnapshotValid(online, networkOnline map[str
 			d.PresenceUnknown = false
 			d.LastSeen = now
 			d.Connection = od.Connection
+			d.remoteConnection = od.remoteConnection
 		} else {
-			d := &device{UDID: udid, IsOnline: true, Connection: od.Connection, LastSeen: now}
+			d := &device{UDID: udid, IsOnline: true, Connection: od.Connection, LastSeen: now, remoteConnection: od.remoteConnection}
 			var savedName string
 			if config := app.configs[udid]; config != nil {
 				savedName = config.Name

@@ -32,6 +32,7 @@ Core 能力仍需在你的设备和网络上验证。更换设备或升级设备
 | 整机恢复 | 每设备 `restore_enabled=false` | 会修改设备数据；还需要 CSRF 防护和多重明确确认，目前不能作为已验证的日常恢复方案。 |
 | 本地解包 | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | 只支持具有明文 SQLite `Manifest.db` 的完整未加密备份；会生成第二份文件并占用大量磁盘空间。 |
 | 删除本地备份 | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | 输入设备名确认后，不可逆地删除该设备的本地备份。 |
+| [远程 USB 连接器](manual/connector.zh-CN.md) | `IOSBK_CONNECTOR_ENABLED=false` | 在登录中间件之外暴露一次性配对码兑换端点（`/api/connector/exchange`）和 Bearer 令牌认证的 WebSocket 隧道端点（`/connector/ws`）。Linux、macOS 与 Windows 端均已完成真机验证。 |
 
 全局实验开关只严格接受 `true`。为 false 时，解包/删除控件不会显示，对应 API 会在访问备份状态或文件系统前返回 `403`。开启开关不会绕过 CSRF、输入校验、并发保护和确认步骤。
 

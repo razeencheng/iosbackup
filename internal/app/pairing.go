@@ -117,9 +117,28 @@ func (app *application) pairDeviceInTask(device *device) {
 	}
 	setState := app.pairingStatePublisher(device)
 	setState(device.UDID, pairingStateChecking, "", "")
-	if app.attemptPairingInTask(device, setState, true) == pairingStateWaitingForTrust {
+	state := app.attemptPairingInTask(device, setState, true)
+	if state == pairingStateWaitingForTrust {
 		go app.retryPairAfterTrust(device.UDID)
+		return
 	}
+	if state == pairingStatePaired && device.remoteConnection {
+		app.completeConnectorPairing(device)
+	}
+}
+
+func (app *application) completeConnectorPairing(device *device) {
+	if app.connector == nil {
+		return
+	}
+	if !app.connector.MarkPaired(device.UDID) {
+		return
+	}
+	app.addInfoLog(device.UDID, "event=connector.pairing_completed")
+	app.enableConnectorWiFiSync(device)
+	app.requestConnectorPairRecords()
+	app.requestConnectionRefresh()
+	app.broadcastStatus()
 }
 
 // 一次校验/配对流程，供手动操作和信任重试共用。网络连接始终只校验。
@@ -201,9 +220,102 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 		if !sleepOrDone(app.rootCtx, interval) || app.connectionEpoch(device) != epoch {
 			return
 		}
-		if app.attemptPairingInTask(device, setState, true) != pairingStateWaitingForTrust {
+		state := app.attemptPairingInTask(device, setState, true)
+		if state != pairingStateWaitingForTrust {
+			if state == pairingStatePaired && device.remoteConnection {
+				app.completeConnectorPairing(device)
+			}
 			return
 		}
 	}
 	setState(udid, pairingStateFailed, "pair_timeout", "等待设备确认信任超时，请确认后重试")
+}
+
+func (app *application) enableConnectorWiFiSync(device *device) {
+	if device == nil || !device.remoteConnection || !device.IsOnline {
+		return
+	}
+	app.mu.Lock()
+	if app.wifiSyncAttempted == nil {
+		app.wifiSyncAttempted = make(map[string]bool)
+	}
+	if app.wifiSyncAttempted[device.UDID] {
+		app.mu.Unlock()
+		return
+	}
+	app.wifiSyncAttempted[device.UDID] = true
+	app.mu.Unlock()
+	out, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, "on")
+	output := strings.TrimSpace(string(out))
+	if err != nil {
+		app.addWarnLog(device.UDID, fmt.Sprintf("event=connector.wifi_sync_enable_failed error=%v output=%q", err, output))
+		return
+	}
+	app.addInfoLog(device.UDID, fmt.Sprintf("event=connector.wifi_sync_enabled state=%s", output))
+}
+
+func (app *application) retryConnectorWiFiSync() {
+	app.mu.RLock()
+	var pending []*device
+	for udid, d := range app.devices {
+		if d == nil || !d.remoteConnection || !d.IsOnline || app.wifiSyncAttempted[udid] {
+			continue
+		}
+		if app.deviceOperationStates[udid].PairingState != pairingStatePaired {
+			continue
+		}
+		pending = append(pending, cloneDevice(d))
+	}
+	app.mu.RUnlock()
+	for _, d := range pending {
+		app.enableConnectorWiFiSync(d)
+	}
+}
+
+func (app *application) resetConnectorWiFiSyncAttempts() {
+	app.mu.Lock()
+	app.wifiSyncAttempted = make(map[string]bool)
+	app.mu.Unlock()
+}
+
+func (app *application) scheduleRemotePairing() {
+	if !app.remotePairingMu.TryLock() {
+		return
+	}
+	app.mu.RLock()
+	need := false
+	for udid, d := range app.devices {
+		if d == nil || !d.remoteConnection || !d.IsOnline || d.PresenceUnknown {
+			continue
+		}
+		state := app.deviceOperationStates[udid].PairingState
+		if state == "" || state == pairingStateUnknown {
+			need = true
+			break
+		}
+	}
+	app.mu.RUnlock()
+	if !need {
+		app.remotePairingMu.Unlock()
+		return
+	}
+	go func() {
+		defer app.remotePairingMu.Unlock()
+		app.pairRemoteDevices()
+	}()
+}
+
+func (app *application) pairRemoteDevices() {
+	app.mu.RLock()
+	gen := app.deviceRefreshGeneration
+	var queue []device
+	for _, d := range app.devices {
+		if d.remoteConnection && d.IsOnline && !d.PresenceUnknown {
+			queue = append(queue, *d)
+		}
+	}
+	app.mu.RUnlock()
+	for _, d := range queue {
+		app.pairDeviceAndUpdateInfo(d, gen)
+	}
 }

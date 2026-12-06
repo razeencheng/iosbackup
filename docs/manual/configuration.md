@@ -58,6 +58,8 @@ Only the password and master key are credentials themselves, but paths and netwo
 | `IOSBK_NETMUXD_LOG_LEVEL` | `warn` | `warn` | error / warn / info / debug / trace; netmuxd logging only. |
 | `IOSBK_WIFI_POWER_ASSERTION` | `true` | `true` | true / false; the app requests a Wi-Fi power assertion automatically, without requiring the user to keep the screen on. Phone authorization prompts still need a response; unattended operation is not guaranteed across all devices and networks. |
 | `IOSBK_MIN_FREE_BYTES` | `0` | `0` | Unsigned 64-bit integer; currently parsed but not connected to a free-space check. Setting it does not prevent a full disk. |
+| `IOSBK_CONNECTOR_ENABLED` | `false` | `false` | true / false; enables the experimental [remote USB connector](connector.md). Disabled by default. When true, exposes `/api/connector/exchange` (one-time 8-character code) and `/connector/ws` (single-use Bearer token) plus the **Add device** UI entry. |
+| `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL` | `—` | `—` | Optional clean `http://` or `https://` directory URL hosting `iosbk-connector` binaries and `iosbk-connector-sha256sums.txt` for LAN or mirror downloads. Passed automatically into the UI install command when set. |
 | `IOSBK_WEBHOOK_ALLOW_CIDRS` | `—` | `—` | Comma-separated private-network CIDRs; allow only the required range. Loopback and link-local destinations remain blocked. |
 
 With authentication enabled, the rules below determine whether to use an existing password or generate one for a new instance. See [installation and login](installation.md) for retrieval. Web sessions last 12 hours and live in memory; a restart requires login again.
