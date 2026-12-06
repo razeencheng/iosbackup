@@ -2,14 +2,15 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
-// TestReadPairRecordsFiltersUDID 只回传被请求的 UDID，且跳过 SystemConfiguration。
-func TestReadPairRecordsFiltersUDID(t *testing.T) {
+func TestReadPairRecordsFiltersUDIDAndSkipsSystemConfiguration(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
@@ -20,31 +21,27 @@ func TestReadPairRecordsFiltersUDID(t *testing.T) {
 	write("DDDD4444EEEE5555FFFF6666.plist", "other")
 	write("SystemConfiguration.plist", "sys")
 
-	// 覆盖平台目录：直接把 lockdownDirs 指向临时目录。
 	orig := lockdownDirsFn
 	lockdownDirsFn = func() []string { return []string{dir} }
 	defer func() { lockdownDirsFn = orig }()
 
-	records, err := readPairRecords([]string{"AAAA1111BBBB2222CCCC3333"})
+	records, err := readPairRecords([]string{"AAAA1111BBBB2222CCCC3333", "SystemConfiguration"})
 	if err != nil {
 		t.Fatalf("readPairRecords: %v", err)
 	}
 	if len(records) != 1 || records[0].UDID != "AAAA1111BBBB2222CCCC3333" || string(records[0].Plist) != "wanted" {
-		t.Fatalf("记录筛选错误: %+v", records)
+		t.Fatalf("unexpected records: %+v", records)
 	}
-	// UDID 大小写不敏感（iOS 记录常为小写）。
 	records, err = readPairRecords([]string{"aaaa1111bbbb2222cccc3333"})
 	if err != nil || len(records) != 1 {
-		t.Fatalf("大小写不敏感匹配失败: %v %d", err, len(records))
+		t.Fatalf("case-insensitive lookup failed: %v %d", err, len(records))
 	}
-	// 未请求的 UDID 不回传。
 	records, _ = readPairRecords([]string{"ZZZZ9999YYYY8888XXXX7777"})
 	if len(records) != 0 {
-		t.Fatalf("不应回传未请求的记录: %+v", records)
+		t.Fatalf("unexpected unrequested record: %+v", records)
 	}
 }
 
-// TestReadPairRecordsMissingDirIsQuiet 目录不存在（如未装 usbmuxd）不算错误。
 func TestReadPairRecordsMissingDirIsQuiet(t *testing.T) {
 	orig := lockdownDirsFn
 	lockdownDirsFn = func() []string { return []string{filepath.Join(t.TempDir(), "nope")} }
@@ -52,36 +49,44 @@ func TestReadPairRecordsMissingDirIsQuiet(t *testing.T) {
 
 	records, err := readPairRecords([]string{"AAAA1111BBBB2222CCCC3333"})
 	if err != nil || len(records) != 0 {
-		t.Fatalf("目录缺失应静默: records=%v err=%v", records, err)
+		t.Fatalf("missing dir should be quiet: records=%v err=%v", records, err)
 	}
 }
 
-// TestEncodePairRecord 载荷可被 base64 还原。
+func TestPermissionExplainUsesConnectorCommandAndFreshCode(t *testing.T) {
+	msg := permissionExplain(errors.New("permission denied"), []string{"/var/db/lockdown"}).Error()
+	if strings.Contains(msg, "iosbk-assistant") || strings.Contains(msg, "./iosbk") {
+		t.Fatalf("permission guidance retains stale binary reference: %s", msg)
+	}
+	if !strings.Contains(msg, "new pairing code") {
+		t.Fatalf("permission guidance should instruct user to generate a new pairing code: %s", msg)
+	}
+}
+
 func TestEncodePairRecord(t *testing.T) {
 	msg := encodePairRecord(pairRecordFile{UDID: "U1", Plist: []byte{0x00, 0x01, 0xff}})
 	if msg["op"] != "pair-record" || msg["udid"] != "U1" {
-		t.Fatalf("字段错误: %+v", msg)
+		t.Fatalf("unexpected encoded message: %+v", msg)
 	}
 	raw, err := base64.StdEncoding.DecodeString(msg["plist"].(string))
 	if err != nil || string(raw) != string([]byte{0x00, 0x01, 0xff}) {
-		t.Fatalf("base64 往返失败: %v %v", raw, err)
+		t.Fatalf("base64 round-trip failed: %v %v", raw, err)
 	}
 }
 
-// TestLockdownDirsPerPlatform 平台目录符合预期（普通用户可读的 Linux 路径优先）。
 func TestLockdownDirsPerPlatform(t *testing.T) {
 	dirs := lockdownDirs()
 	if len(dirs) == 0 {
-		t.Fatal("平台目录不能为空")
+		t.Fatal("lockdownDirs must not be empty")
 	}
 	switch runtime.GOOS {
 	case "linux":
 		if dirs[0] != "/var/lib/lockdown" {
-			t.Fatalf("linux 目录错误: %v", dirs)
+			t.Fatalf("linux dir=%v", dirs)
 		}
 	case "darwin":
 		if dirs[0] != "/var/db/lockdown" {
-			t.Fatalf("darwin 目录错误: %v", dirs)
+			t.Fatalf("darwin dir=%v", dirs)
 		}
 	}
 }

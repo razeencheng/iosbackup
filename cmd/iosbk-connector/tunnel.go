@@ -4,22 +4,22 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // RFC 6455 Sec-WebSocket-Accept 固定要求 SHA-1
+	"crypto/sha1" //nolint:gosec // RFC 6455 Sec-WebSocket-Accept requires SHA-1
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 )
 
-// ---- 最小 WebSocket 客户端（RFC 6455 子集，标准库实现）----
-//
-// 与 NAS 侧服务端帧格式互补：客户端→服务端必须掩码，服务端→客户端不掩码。
+const wsControlMaxLen uint64 = 125
 
 type wsClient struct {
 	conn net.Conn
@@ -29,20 +29,40 @@ type wsClient struct {
 
 func defaultCtx() context.Context { return context.Background() }
 
-// wsDial 建立 WS 连接（wss 走 TLS；skipVerify 用于自签名）。
-func wsDial(rawURL string, skipVerify bool) (*wsClient, error) {
+func wsDialAddress(u *url.URL) (string, error) {
+	if u.Host == "" {
+		return "", fmt.Errorf("missing host in %q", u.String())
+	}
+	port := u.Port()
+	if port == "" {
+		switch u.Scheme {
+		case "ws":
+			port = "80"
+		case "wss":
+			port = "443"
+		default:
+			return "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port), nil
+}
+
+func wsDial(rawURL, bearerToken string, skipVerify bool) (*wsClient, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
 	}
-	host := u.Host
+	dialAddr, err := wsDialAddress(u)
+	if err != nil {
+		return nil, err
+	}
 	var conn net.Conn
 	d := net.Dialer{Timeout: dialTimeout}
 	switch u.Scheme {
 	case "ws":
-		conn, err = d.Dial("tcp", host)
+		conn, err = d.Dial("tcp", dialAddr)
 	case "wss":
-		conn, err = tls.DialWithDialer(&d, "tcp", host, &tls.Config{ServerName: hostOnly(host), InsecureSkipVerify: skipVerify}) //nolint:gosec // 用户显式 --insecure
+		conn, err = tls.DialWithDialer(&d, "tcp", dialAddr, &tls.Config{ServerName: u.Hostname(), InsecureSkipVerify: skipVerify}) //nolint:gosec // explicit --insecure flag
 	default:
 		return nil, fmt.Errorf("unsupported scheme %q", u.Scheme)
 	}
@@ -51,33 +71,37 @@ func wsDial(rawURL string, skipVerify bool) (*wsClient, error) {
 	}
 	keyRaw := make([]byte, 16)
 	if _, err := rand.Read(keyRaw); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	key := base64.StdEncoding.EncodeToString(keyRaw)
 	req := "GET " + u.RequestURI() + " HTTP/1.1\r\n" +
-		"Host: " + host + "\r\n" +
+		"Host: " + u.Host + "\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
 		"Sec-WebSocket-Key: " + key + "\r\n" +
-		"Sec-WebSocket-Version: 13\r\n\r\n"
+		"Sec-WebSocket-Version: 13\r\n"
+	if bearerToken != "" {
+		req += "Authorization: Bearer " + bearerToken + "\r\n"
+	}
+	req += "\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("upgrade rejected: HTTP %d", resp.StatusCode)
 	}
 	if resp.Header.Get("Sec-WebSocket-Accept") != wsClientAccept(key) {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("websocket accept mismatch")
 	}
 	return &wsClient{conn: conn, br: br}, nil
@@ -89,75 +113,71 @@ func wsClientAccept(key string) string {
 	return base64.StdEncoding.EncodeToString(h.Sum(nil))
 }
 
-func hostOnly(host string) string {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		return h
-	}
-	return host
-}
+func (c *wsClient) Close() error                      { return c.conn.Close() }
+func (c *wsClient) SetReadDeadline(t time.Time) error { return c.conn.SetReadDeadline(t) }
 
-func (c *wsClient) Close() error { return c.conn.Close() }
-
-// readMessage 读一条完整消息（客户端侧服务端帧不掩码；容忍服务端 pong 插入）。
-func (c *wsClient) readMessage() (opcode byte, payload []byte, err error) {
+func (c *wsClient) readMessage() (byte, []byte, error) {
 	for {
 		var head [2]byte
 		if _, err := io.ReadFull(c.br, head[:]); err != nil {
 			return 0, nil, err
 		}
+		fin := head[0]&0x80 != 0
+		rsv := head[0]&0x70 != 0
 		opcode := head[0] & 0x0F
-		length := int64(head[1] & 0x7F)
+		masked := head[1]&0x80 != 0
+		if !fin || rsv {
+			return 0, nil, errors.New("fragmented or reserved websocket frame unsupported")
+		}
+		if masked {
+			return 0, nil, errors.New("server websocket frame must not be masked")
+		}
+
+		length := uint64(head[1] & 0x7F)
 		switch length {
 		case 126:
 			var ext [2]byte
 			if _, err := io.ReadFull(c.br, ext[:]); err != nil {
 				return 0, nil, err
 			}
-			length = int64(binary.BigEndian.Uint16(ext[:]))
+			length = uint64(binary.BigEndian.Uint16(ext[:]))
 		case 127:
 			var ext [8]byte
 			if _, err := io.ReadFull(c.br, ext[:]); err != nil {
 				return 0, nil, err
 			}
-			length = int64(binary.BigEndian.Uint64(ext[:]))
+			length = binary.BigEndian.Uint64(ext[:])
+		}
+		isControl := opcode >= 0x8
+		if isControl && length > wsControlMaxLen {
+			return 0, nil, errors.New("websocket control frame too large")
 		}
 		if length > frameMaxPayload {
-			return 0, nil, fmt.Errorf("message too large")
+			return 0, nil, errors.New("websocket message too large")
 		}
-		// RFC 6455：服务端不得掩码，但读侧仍按掩码位解掩码，避免非标准对端把帧解析错位。
-		var mask [4]byte
-		masked := head[1]&0x80 != 0
-		if masked {
-			if _, err := io.ReadFull(c.br, mask[:]); err != nil {
-				return 0, nil, err
-			}
-		}
-		payload := make([]byte, length)
+
+		payload := make([]byte, int(length))
 		if _, err := io.ReadFull(c.br, payload); err != nil {
 			return 0, nil, err
-		}
-		if masked {
-			for i := range payload {
-				payload[i] ^= mask[i%4]
-			}
 		}
 		switch opcode {
 		case 0x8:
 			return 0x8, payload, nil
-		case 0x9: // ping → pong
+		case 0x9:
 			if err := c.writeMessage(0xA, payload); err != nil {
 				return 0, nil, err
 			}
 			continue
+		case 0xA:
+			continue
 		case 0x1, 0x2:
 			return opcode, payload, nil
 		default:
-			continue
+			return 0, nil, fmt.Errorf("unsupported websocket opcode %#x", opcode)
 		}
 	}
 }
 
-// writeMessage 写一条消息（客户端帧必须掩码）。
 func (c *wsClient) writeMessage(opcode byte, payload []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
@@ -165,32 +185,32 @@ func (c *wsClient) writeMessage(opcode byte, payload []byte) error {
 	if _, err := rand.Read(mask[:]); err != nil {
 		return err
 	}
-	head := []byte{0x80 | opcode}
+	var head [14]byte
+	head[0] = 0x80 | opcode
 	n := len(payload)
+	headLen := 2
 	switch {
 	case n < 126:
-		head = append(head, 0x80|byte(n))
+		head[1] = 0x80 | byte(n)
 	case n < 65536:
-		head = append(head, 0x80|126, byte(n>>8), byte(n))
+		head[1] = 0x80 | 126
+		binary.BigEndian.PutUint16(head[2:4], uint16(n))
+		headLen = 4
 	default:
-		var ext [8]byte
-		binary.BigEndian.PutUint64(ext[:], uint64(n))
-		head = append(head, 0x80|127)
-		head = append(head, ext[:]...)
+		head[1] = 0x80 | 127
+		binary.BigEndian.PutUint64(head[2:10], uint64(n))
+		headLen = 10
 	}
-	head = append(head, mask[:]...)
-	masked := make([]byte, n)
+	copy(head[headLen:headLen+4], mask[:])
+	headLen += 4
+	frame := make([]byte, headLen+n)
+	copy(frame[:headLen], head[:headLen])
 	for i := range payload {
-		masked[i] = payload[i] ^ mask[i%4]
+		frame[headLen+i] = payload[i] ^ mask[i%4]
 	}
-	if _, err := c.conn.Write(head); err != nil {
-		return err
-	}
-	_, err := c.conn.Write(masked)
+	_, err := c.conn.Write(frame)
 	return err
 }
-
-// ---- 应用帧（与 NAS 侧一致）：WS 消息内 [magic][type][len:4B BE][payload] ----
 
 type tunnelConn struct {
 	ws *wsClient
@@ -219,8 +239,8 @@ func (t *tunnelConn) readAppFrame() (byte, []byte, error) {
 		if len(payload) < 6 || payload[0] != frameMagic {
 			return 0, nil, fmt.Errorf("invalid frame from server")
 		}
-		length := binary.BigEndian.Uint32(payload[2:6])
-		if length > frameMaxPayload || int(length) != len(payload)-6 {
+		length := uint64(binary.BigEndian.Uint32(payload[2:6]))
+		if length > frameMaxPayload || length != uint64(len(payload)-6) {
 			return 0, nil, fmt.Errorf("invalid frame length")
 		}
 		ft := payload[1]
@@ -233,8 +253,6 @@ func (t *tunnelConn) readAppFrame() (byte, []byte, error) {
 	}
 }
 
-// ---- 转发循环：streamID ↔ muxer 连接 ----
-
 type muxStream struct {
 	id    uint32
 	conn  net.Conn
@@ -242,9 +260,6 @@ type muxStream struct {
 	table *streamTable
 }
 
-// pump 主转发循环：
-//   - NAS → 助手 MUX_DATA(streamID,data)：写入对应 muxer 连接（不存在则拨号）
-//   - muxer 响应 → MUX_DATA 帧回传；连接 EOF → MUX_CLOSE
 func (t *tunnelConn) pump(muxerAddr string) error {
 	network, address := parseAddr(muxerAddr)
 	streams := newStreamTable()
@@ -265,51 +280,47 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 		}
 	}()
 
-	for {
-		select {
-		case item := <-frames:
-			if item.err != nil {
-				streams.closeAll()
-				return item.err
+	for item := range frames {
+		if item.err != nil {
+			streams.closeAll()
+			return item.err
+		}
+		switch item.ft {
+		case frameMuxData:
+			id, data, ok := splitStream(item.body)
+			if !ok {
+				continue
 			}
-			switch item.ft {
-			case frameMuxData:
-				id, data, ok := splitStream(item.body)
-				if !ok {
-					continue
-				}
-				// streamID 0 是控制通道（JSON 指令），不参与 muxer 流。
-				if id == controlStreamID {
-					t.handleControlMessage(data)
-					continue
-				}
-				stream, err := streams.getOrCreate(id, network, address, t)
-				if err != nil {
-					// muxer 拨号失败：回 CLOSE 让 NAS 侧释放对应 idevice 连接。
-					_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
-					continue
-				}
-				if _, err := stream.conn.Write(data); err != nil {
-					streams.remove(id)
-					_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
-				}
-			case frameMuxClose:
-				id, _, ok := splitStream(item.body)
-				if ok && id != controlStreamID {
-					streams.remove(id)
-				}
-			case frameMuxOpen:
-				// bridge 通知为这条流拨号 muxer；随后该流的 MUX_DATA 直接写入。
-				id, _, ok := splitStream(item.body)
-				if !ok || id == controlStreamID {
-					continue
-				}
-				if _, err := streams.getOrCreate(id, network, address, t); err != nil {
-					_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
-				}
+			if id == controlStreamID {
+				t.handleControlMessage(data)
+				continue
+			}
+			stream, err := streams.getOrCreate(id, network, address, t)
+			if err != nil {
+				_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
+				continue
+			}
+			if _, err := stream.conn.Write(data); err != nil {
+				streams.remove(id)
+				_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
+			}
+		case frameMuxClose:
+			id, _, ok := splitStream(item.body)
+			if ok && id != controlStreamID {
+				streams.remove(id)
+			}
+		case frameMuxOpen:
+			id, _, ok := splitStream(item.body)
+			if !ok || id == controlStreamID {
+				continue
+			}
+			if _, err := streams.getOrCreate(id, network, address, t); err != nil {
+				_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
 			}
 		}
 	}
+	streams.closeAll()
+	return nil
 }
 
 func splitStream(body []byte) (uint32, []byte, bool) {
@@ -325,7 +336,6 @@ func streamIDBody(id uint32) []byte {
 	return body
 }
 
-// streamTable 管理活动 muxer 连接；读端 goroutine 把 muxer 响应回传隧道。
 type streamTable struct {
 	mu      sync.Mutex
 	streams map[uint32]*muxStream
@@ -348,10 +358,9 @@ func (s *streamTable) getOrCreate(id uint32, network, address string, t *tunnelC
 	}
 	stream := &muxStream{id: id, conn: conn, t: t, table: s}
 	s.mu.Lock()
-	// 双检：并发拨号时保留既有流，关闭多余的。
 	if existing, ok := s.streams[id]; ok {
 		s.mu.Unlock()
-		conn.Close()
+		_ = conn.Close()
 		return existing, nil
 	}
 	s.streams[id] = stream
@@ -383,7 +392,6 @@ func (s *streamTable) closeAll() {
 	}
 }
 
-// pumpOut muxer 响应 → 隧道；EOF → MUX_CLOSE 并从表中移除。
 func (m *muxStream) pumpOut() {
 	defer func() {
 		m.table.remove(m.id)
@@ -406,8 +414,6 @@ func (m *muxStream) pumpOut() {
 	}
 }
 
-// ---- 控制通道（streamID 0）：NAS 请求配对记录，助手回传 ----
-
 const controlStreamID uint32 = 0
 
 type controlRequest struct {
@@ -415,7 +421,6 @@ type controlRequest struct {
 	UDIDs []string `json:"udids,omitempty"`
 }
 
-// handleControlMessage 处理 NAS 经控制通道下发的 JSON 指令。
 func (t *tunnelConn) handleControlMessage(data []byte) {
 	var req controlRequest
 	if err := json.Unmarshal(data, &req); err != nil {
@@ -425,12 +430,22 @@ func (t *tunnelConn) handleControlMessage(data []byte) {
 	case "need-pair-records":
 		records, err := readPairRecords(req.UDIDs)
 		if err != nil {
-			// 权限等阻塞项：回一条带说明的错误，由 NAS 写日志并在页面提示。
-			t.writeControl(map[string]any{"op": "pair-record-error", "error": err.Error()})
+			fmt.Fprintf(stderrWriter, "\nwarning: %v\n\n", err)
+			t.writeControl(map[string]any{
+				"op":    "pair-record-error",
+				"kind":  "permission",
+				"udids": req.UDIDs,
+				"error": err.Error(),
+			})
 			return
 		}
 		if len(records) == 0 {
-			t.writeControl(map[string]any{"op": "pair-record-error", "error": "no matching pairing record on this computer"})
+			t.writeControl(map[string]any{
+				"op":    "pair-record-error",
+				"kind":  "missing",
+				"udids": req.UDIDs,
+				"error": "no matching pairing record on this computer yet",
+			})
 			return
 		}
 		for _, rec := range records {

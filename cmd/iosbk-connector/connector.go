@@ -1,6 +1,3 @@
-// assistant 实现远程 USB 配对助手：短码兑换、wss 隧道与 muxer 转发。
-// 与 main.go 同包（package main），不依赖任何 internal 包——仓库架构约束
-// 要求 cmd/* 只能依赖 internal/app，助手实现因此自包含在命令包内。
 package main
 
 import (
@@ -11,36 +8,37 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"time"
 )
 
-// 帧协议常量（与 NAS 侧 internal/app/assistant.go 保持一致）。
 const (
-	frameMagic    = 0xA7
-	frameClaim    = 0x01
-	frameMuxData  = 0x02
-	frameMuxOpen  = 0x03
-	frameMuxClose = 0x04
-	framePing     = 0x05
-	framePong     = 0x06
+	frameMagic      = 0xA7
+	protocolVersion = 1
+	frameClaim      = 0x01
+	frameMuxData    = 0x02
+	frameMuxOpen    = 0x03
+	frameMuxClose   = 0x04
+	framePing       = 0x05
+	framePong       = 0x06
 
-	frameMaxPayload = 4 << 20
+	frameMaxPayload uint64 = 4 << 20
 
-	claimTimeout  = 15 * time.Second
-	exchangePath  = "/api/assistant/exchange"
-	wsPath        = "/assistant/ws"
-	dialTimeout   = 10 * time.Second
-	handshakeHTTP = "HTTP/1.1 101"
+	claimTimeout = 15 * time.Second
+	exchangePath = "/api/connector/exchange"
+	wsPath       = "/connector/ws"
+	dialTimeout  = 10 * time.Second
 )
 
-// InstallOptions install 子命令参数。
-type InstallOptions struct {
-	Server   string // NAS base URL
-	Code     string // 6 位短码
-	Muxer    string // 本机 muxer 地址；空则自动探测
-	Insecure bool   // 跳过 TLS 校验（自签名部署）
+var stderrWriter io.Writer = os.Stderr
+
+type ConnectOptions struct {
+	Server   string
+	Code     string
+	Muxer    string
+	Insecure bool
 }
 
 type exchangeResponse struct {
@@ -48,8 +46,18 @@ type exchangeResponse struct {
 	Token     string `json:"token"`
 }
 
-// RunInstall 完整 install 流程：兑换 token → 连接隧道 → 转发直到关闭。
-func runInstall(opts InstallOptions) error {
+type claimPayload struct {
+	SessionID       string `json:"session_id"`
+	ProtocolVersion int    `json:"protocol_version"`
+}
+
+type claimAckPayload struct {
+	OK              bool   `json:"ok"`
+	ProtocolVersion int    `json:"protocol_version"`
+	Error           string `json:"error,omitempty"`
+}
+
+func runConnect(opts ConnectOptions) error {
 	base := strings.TrimRight(opts.Server, "/")
 	if !strings.Contains(base, "://") {
 		base = "https://" + base
@@ -59,35 +67,31 @@ func runInstall(opts InstallOptions) error {
 		return fmt.Errorf("invalid --server %q", opts.Server)
 	}
 
-	// 1. 配对码换 (sessionID, token)。
-	sessionID, token, err := exchangeCode(u, opts.Code, opts.Insecure)
-	if err != nil {
-		return fmt.Errorf("exchange pairing code: %w", err)
-	}
-	fmt.Println("pairing code accepted; connecting tunnel ...")
-
-	// 2. 解析本机 muxer。
 	muxerAddr, err := resolveMuxer(opts.Muxer)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("using local muxer %s\n", muxerAddr)
 
-	// 3. 建立隧道并转发。
-	wsURL := wsEndpointURL(u, token)
-	if err := runTunnel(wsURL, muxerAddr, sessionID, u.Scheme == "https" && opts.Insecure); err != nil {
+	sessionID, token, err := exchangeCode(u, opts.Code, opts.Insecure)
+	if err != nil {
+		return fmt.Errorf("exchange pairing code: %w", err)
+	}
+	fmt.Println("pairing code accepted; connecting tunnel ...")
+
+	wsURL := wsEndpointURL(u)
+	if err := runTunnel(wsURL, token, muxerAddr, sessionID, u.Scheme == "https" && opts.Insecure); err != nil {
 		return err
 	}
 	fmt.Println("tunnel closed")
 	return nil
 }
 
-// exchangeCode POST /api/assistant/exchange {"code": ...} → {"session_id","token"}。
 func exchangeCode(base *url.URL, code string, insecure bool) (string, string, error) {
 	client := &http.Client{Timeout: dialTimeout}
 	if insecure && base.Scheme == "https" {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 用户显式 --insecure
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit --insecure flag
 		client.Transport = tr
 	}
 	body := strings.NewReader(`{"code":` + mustJSON(code) + `}`)
@@ -115,9 +119,8 @@ func mustJSON(s string) string {
 	return string(raw)
 }
 
-// resolveMuxer 解析本机 muxer 地址：
-//   - Windows：AMDS TCP 127.0.0.1:27015（Apple Devices 服务；缺失时提示安装）
-//   - macOS/Linux：系统 usbmuxd unix socket /var/run/usbmuxd
+var defaultUnixMuxerAddr = "unix:///var/run/usbmuxd"
+
 func resolveMuxer(explicit string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
@@ -128,16 +131,15 @@ func resolveMuxer(explicit string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("Apple Mobile Device Service (AMDS) not reachable on 127.0.0.1:27015; install \"Apple Devices\" from the Microsoft Store or run: winget install Apple.AppleDevices")
 		}
-		conn.Close()
+		_ = conn.Close()
 		return amds, nil
 	}
-	const socket = "unix:///var/run/usbmuxd"
-	// macOS 上系统 usbmuxd 实际监听 /var/run/usbmuxd；
-	// Linux usbmuxd 同路径。缺失时提示安装 usbmuxd。
-	if _, err := dialMuxer(socket); err != nil {
+	conn, err := dialMuxer(defaultUnixMuxerAddr)
+	if err != nil {
 		return "", fmt.Errorf("usbmuxd socket not found at /var/run/usbmuxd; install usbmuxd (macOS: ships with macOS; Linux: sudo apt install usbmuxd) and keep the device connected")
 	}
-	return socket, nil
+	_ = conn.Close()
+	return defaultUnixMuxerAddr, nil
 }
 
 func dialMuxer(addr string) (net.Conn, error) {
@@ -157,19 +159,17 @@ func parseAddr(addr string) (network, address string) {
 	}
 }
 
-// wsEndpointURL 由 base URL 推出 wss/ws 隧道地址。
-func wsEndpointURL(base *url.URL, token string) string {
+func wsEndpointURL(base *url.URL) string {
 	scheme := "wss"
 	if base.Scheme == "http" {
 		scheme = "ws"
 	}
-	ws := url.URL{Scheme: scheme, Host: base.Host, Path: wsPath, RawQuery: "token=" + url.QueryEscape(token)}
+	ws := url.URL{Scheme: scheme, Host: base.Host, Path: wsPath}
 	return ws.String()
 }
 
-// runTunnel 连接 WS 并转发直到任一侧关闭。sessionID 用于 CLAIM 认领会话。
-func runTunnel(wsURL, muxerAddr, sessionID string, skipVerify bool) error {
-	conn, err := wsDial(wsURL, skipVerify)
+func runTunnel(wsURL, token, muxerAddr, sessionID string, skipVerify bool) error {
+	conn, err := wsDial(wsURL, token, skipVerify)
 	if err != nil {
 		return fmt.Errorf("tunnel connect: %w", err)
 	}
@@ -177,25 +177,36 @@ func runTunnel(wsURL, muxerAddr, sessionID string, skipVerify bool) error {
 
 	tunnel := newTunnelConn(conn)
 
-	// CLAIM：认领会话（NAS 校验 session_id 与 token 绑定一致）。
-	if err := tunnel.writeAppFrame(frameClaim, []byte(`{"session_id":`+mustJSON(sessionID)+`}`)); err != nil {
+	claimBody, err := json.Marshal(claimPayload{
+		SessionID:       sessionID,
+		ProtocolVersion: protocolVersion,
+	})
+	if err != nil {
+		return fmt.Errorf("encode claim: %w", err)
+	}
+	if err := tunnel.writeAppFrame(frameClaim, claimBody); err != nil {
 		return fmt.Errorf("send claim: %w", err)
 	}
 	deadline := time.Now().Add(claimTimeout)
+	_ = conn.SetReadDeadline(deadline)
 	for {
-		if time.Now().After(deadline) {
-			return fmt.Errorf("claim timeout")
-		}
-		t, _, err := tunnel.readAppFrame()
+		t, body, err := tunnel.readAppFrame()
 		if err != nil {
 			return fmt.Errorf("await claim ack: %w", err)
 		}
 		if t == framePong {
+			var ack claimAckPayload
+			if len(body) > 0 && json.Unmarshal(body, &ack) == nil && !ack.OK {
+				if ack.Error != "" {
+					return fmt.Errorf("server rejected claim: %s", ack.Error)
+				}
+				return fmt.Errorf("server rejected claim (protocol mismatch or invalid session)")
+			}
 			break
 		}
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 	fmt.Println("tunnel established; waiting for pairing requests ...")
 
-	// 转发循环。
 	return tunnel.pump(muxerAddr)
 }
