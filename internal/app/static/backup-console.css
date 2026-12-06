@@ -90,3 +90,15 @@
 .history-policy-fields{display:flex;align-items:stretch;flex-direction:column;gap:20px;margin-bottom:12px}.history-policy-fields .history-policy-toggle{justify-content:space-between;font-weight:600;width:100%;font-size:14px}.history-policy-fields .history-count-field{flex-wrap:wrap;gap:10px}.history-policy-fields input[type=number]{width:72px}.history-policy-fields input:disabled{background:#f4f7fa;color:#98a5b2}.history-policy-fields input[aria-invalid=true]{border-color:#b83a36}
 .history-policy-rules{border-top:1px solid #e5ebf0;margin-top:20px;padding-top:12px;color:#607181}.history-policy-rules summary{cursor:pointer;min-height:32px;font-size:12px;line-height:2}.history-policy-actions{justify-content:flex-end;border-top:1px solid #e5ebf0;margin-top:20px;padding-top:16px}.history-policy-actions .history-button{min-height:44px}
 @media(max-width:540px){.console-list-toolbar{gap:12px;padding-bottom:14px}.console-history-count{gap:5px}.console-summary-divider{margin:0 2px}.console-capacity{gap:6px}.console-free{margin-left:2px}.console-point-row .history-point-select{min-height:32px}.console-current-label{margin-bottom:5px}}
+
+/* 动效：抽屉与对话框改为淡入加轻微位移，遮罩同步淡入，避免浮层瞬间出现。 */
+@keyframes iosbklayerin{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
+@keyframes iosbkpopin{from{opacity:0;transform:translateY(8px) scale(.986)}to{opacity:1;transform:none}}
+@keyframes iosbkbackdropin{from{opacity:0}to{opacity:1}}
+.console-drawer{animation:iosbklayerin var(--iosbk-settle,.22s) var(--iosbk-ease,cubic-bezier(.32,.72,0,1))}
+.console-dialog{animation:iosbkpopin var(--iosbk-settle,.22s) var(--iosbk-ease,cubic-bezier(.32,.72,0,1))}
+.console-drawer::backdrop,.console-dialog::backdrop{animation:iosbkbackdropin var(--iosbk-settle,.22s) linear}
+/* 行与标签页的状态切换同样需要过渡，否则 hover/选中会硬跳。 */
+.console-task-row,.console-point-row,.console-navigation-row,.check-card-action{transition:background-color var(--iosbk-quick,.14s) linear,color var(--iosbk-quick,.14s) linear}
+.console-tabs .snav{transition:background-color var(--iosbk-quick,.14s) linear,color var(--iosbk-quick,.14s) linear,border-bottom-color var(--iosbk-quick,.14s) linear}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}}
