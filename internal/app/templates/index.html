@@ -687,6 +687,10 @@
           <button type="button" class="backup-control-link" style="font-size:12px" onclick="resetConnectorStep1()" data-i18n="connector.changePlatform">{{t $.Locale "connector.changePlatform"}}</button>
         </div>
         <div style="font-size:12px;color:#718090;margin-top:4px;line-height:1.5" data-i18n="connector.step2Hint">{{t $.Locale "connector.step2Hint"}}</div>
+        <div id="connectorPrereqBox" class="connector-session-box hidden">
+          <strong style="display:block;font-size:12px;color:#213041" data-i18n="connector.prereqTitle">{{t $.Locale "connector.prereqTitle"}}</strong>
+          <div id="connectorPrereqText" style="margin-top:4px;font-size:12px;color:#405162"></div>
+        </div>
         <div style="margin-top:12px;font-size:11.5px;font-weight:600;color:#607181;display:flex;align-items:center;justify-content:space-between;gap:8px">
           <span data-i18n="connector.commandLabel">{{t $.Locale "connector.commandLabel"}}</span>
           <span id="connectorSelectedPlatformBadge" style="padding:2px 8px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700"></span>
@@ -1000,6 +1004,12 @@ function connectorPlatformLabelKey(platform){
   if(platform==='linux') return 'connector.platformLinux';
   return '';
 }
+function connectorPrereqKey(platform){
+  if(platform==='windows') return 'connector.prereqWindows';
+  if(platform==='macos') return 'connector.prereqMac';
+  if(platform==='linux') return 'connector.prereqLinux';
+  return '';
+}
 function connectorErrorMessage(session){
   if(!session) return '';
   if(session.error_code) return IOSBKI18n.message({message_code:session.error_code},'connector.failedBody');
@@ -1095,6 +1105,13 @@ function renderConnectorModalState(){
   var badge=document.getElementById('connectorSelectedPlatformBadge');
   var labelKey=connectorPlatformLabelKey(connectorSelectedPlatform);
   if(badge) badge.textContent=labelKey?tr(labelKey):'';
+  var prereqBox=document.getElementById('connectorPrereqBox'), prereqText=document.getElementById('connectorPrereqText');
+  var prereqKey=connectorPrereqKey(connectorSelectedPlatform);
+  if(prereqBox) prereqBox.classList.toggle('hidden',!prereqKey);
+  if(prereqText){
+    if(prereqKey){ prereqText.setAttribute('data-i18n',prereqKey); prereqText.textContent=tr(prereqKey); }
+    else{ prereqText.removeAttribute('data-i18n'); prereqText.textContent=''; }
+  }
   renderConnectorCopyButton();
 
   var sessionBox=document.getElementById('connectorSessionBox');

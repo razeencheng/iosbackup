@@ -5,7 +5,7 @@
 Use this experimental feature when your NAS or container host has no usable USB port or cannot reach your iPhone or iPad directly. Plug the device into any Windows, macOS, or Linux computer on the same network and run `iosbk-connector` to bridge that computer's USB muxer to the NAS over a WebSocket tunnel. The NAS runs pairing (`idevicepair`) and can also perform the first full USB backup over the tunnel, then enable Wi-Fi sync so later backups run wirelessly after you unplug the cable.
 
 > [!NOTE]
-> The remote USB connector is experimental and disabled by default (`IOSBK_CONNECTOR_ENABLED=false`). Linux and macOS connectors have been verified on real devices; Windows has only been cross-compiled and is not yet device-tested.
+> The remote USB connector is experimental and disabled by default (`IOSBK_CONNECTOR_ENABLED=false`). Linux, macOS, and Windows connectors have been verified on real devices.
 
 ## How it works
 
@@ -57,9 +57,9 @@ When enabled, an **Add device** item appears in the top-bar menu and in the empt
 
 ## Requirements and limits
 
-- The computer running `iosbk-connector` must reach the NAS Web UI port (default `9000` in Compose).
-- Windows requires the Apple Mobile Device Service (AMDS) listening on `127.0.0.1:27015`. Install **Apple Devices** from the Microsoft Store (`winget install Apple.AppleDevices`); a full iTunes installation is not required.
-- macOS ships with `usbmuxd`. Linux requires `usbmuxd` (`sudo apt install usbmuxd`).
+- The computer running `iosbk-connector` must reach the NAS Web UI port (default `9000` in Compose). If you place a reverse proxy with forward-auth or SSO (such as Authelia, Authentik, or Cloudflare Access) in front of the Web UI, bypass forward-auth for `/static/connector/install.sh`, `/static/connector/install.ps1`, `/api/connector/exchange`, and `/connector/ws` (and forward WebSocket `Upgrade` and `Authorization` headers), or connect over the LAN address directly.
+- Windows requires the Apple Mobile Device Service (AMDS) listening on `127.0.0.1:27015`. Install **Apple Devices** from the Microsoft Store (`winget install 9NP83LWLPZ9K --source msstore` or `https://apps.microsoft.com/detail/9np83lwlpz9k`) or **iTunes for Windows** (`https://www.apple.com/itunes/download/win64`), and open it once so AMDS is running.
+- macOS ships with `usbmuxd`. Linux requires `usbmuxd` installed and running (for example `sudo apt install usbmuxd && sudo systemctl enable --now usbmuxd`).
 - For self-signed HTTPS servers, pass `--insecure` (`-Insecure` on Windows) only on a trusted LAN.
 - Only one active connector tunnel is allowed at a time. Up to 8 pending sessions can exist concurrently. Pairing codes expire after 10 minutes and cannot be reused.
 - On macOS, `/var/db/lockdown` is root-only. USB pairing works as a regular user, but transferring the pairing record for Wi-Fi sync requires administrator rights. When that happens, both the terminal and the Web UI show the exact `sudo iosbk-connector connect` command to run with a fresh pairing code.

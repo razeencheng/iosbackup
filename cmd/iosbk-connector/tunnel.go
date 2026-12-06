@@ -99,13 +99,26 @@ func wsDial(rawURL, bearerToken string, skipVerify bool) (*wsClient, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		_ = conn.Close()
-		return nil, fmt.Errorf("upgrade rejected: HTTP %d", resp.StatusCode)
+		return nil, wsUpgradeRejectedError(resp.StatusCode)
 	}
 	if resp.Header.Get("Sec-WebSocket-Accept") != wsClientAccept(key) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("websocket accept mismatch")
 	}
 	return &wsClient{conn: conn, br: br}, nil
+}
+
+func wsUpgradeRejectedError(status int) error {
+	switch status {
+	case http.StatusConflict:
+		return errors.New("upgrade rejected: HTTP 409 (another connector tunnel is already active on the server; close it and retry with a new pairing code)")
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return fmt.Errorf("upgrade rejected: HTTP %d (a reverse proxy or SSO portal redirected %s; bypass forward-auth for %s and ensure WebSocket Upgrade and Authorization headers are forwarded)", status, wsPath, wsPath)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("upgrade rejected: HTTP %d (session token rejected or blocked by proxy; ensure Authorization header pass-through and retry with a new pairing code)", status)
+	default:
+		return fmt.Errorf("upgrade rejected: HTTP %d", status)
+	}
 }
 
 func wsClientAccept(key string) string {

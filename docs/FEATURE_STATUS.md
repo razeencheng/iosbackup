@@ -32,7 +32,7 @@ Core capabilities still require validation on your device and network. After cha
 | Whole-device restore | Per-device `restore_enabled=false` | Destructive device operation. It also requires CSRF protection and explicit confirmations. It is not yet a tested routine recovery method. |
 | Local unpack | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | Only complete, unencrypted backups with a plain SQLite `Manifest.db` are supported. It creates a second copy and can consume substantial disk space. |
 | Delete local backup | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | Irreversibly removes that device's local backup after device-name confirmation. |
-| [Remote USB connector](manual/connector.md) | `IOSBK_CONNECTOR_ENABLED=false` | Exposes one-time-code exchange (`/api/connector/exchange`) and Bearer-authenticated WebSocket tunnel (`/connector/ws`) outside the login middleware. Verified on Linux and macOS; Windows is cross-compiled only and not yet device-tested. |
+| [Remote USB connector](manual/connector.md) | `IOSBK_CONNECTOR_ENABLED=false` | Exposes one-time-code exchange (`/api/connector/exchange`) and Bearer-authenticated WebSocket tunnel (`/connector/ws`) outside the login middleware. Verified on Linux, macOS, and Windows real devices. |
 
 The global experimental switch accepts only the strict value `true`. When false, the unpack/delete controls are hidden and their APIs return `403` before backup state or filesystem access. Enabling the switch does not remove CSRF, validation, concurrency, or confirmation checks.
 

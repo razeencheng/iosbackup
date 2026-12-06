@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -46,6 +47,7 @@ type ConnectOptions struct {
 type exchangeResponse struct {
 	SessionID string `json:"session_id"`
 	Token     string `json:"token"`
+	Error     string `json:"error,omitempty"`
 }
 
 type claimPayload struct {
@@ -111,17 +113,63 @@ func exchangeCode(base *url.URL, code string, insecure bool) (string, string, er
 		return "", "", err
 	}
 	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "", fmt.Errorf("HTTP %d: read response: %w", resp.StatusCode, err)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(contentType, "text/html") || bytes.HasPrefix(trimmed, []byte("<")) {
+		return "", "", fmt.Errorf(
+			"HTTP %d: server returned HTML instead of JSON; a reverse proxy or SSO portal (such as Authelia) may be intercepting %s. Bypass forward-auth for /static/connector/*, %s, and %s, or use the server's LAN address directly",
+			resp.StatusCode, exchangePath, exchangePath, wsPath,
+		)
+	}
 	var payload exchangeResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
-		return "", "", fmt.Errorf("HTTP %d: %w", resp.StatusCode, err)
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return "", "", fmt.Errorf("HTTP %d: unexpected non-JSON response from server: %w", resp.StatusCode, err)
 	}
 	if resp.StatusCode != http.StatusOK || payload.Token == "" || payload.SessionID == "" {
-		return "", "", fmt.Errorf("HTTP %d: pairing code rejected (expired, used, or invalid)", resp.StatusCode)
+		return "", "", exchangeRejectedError(resp.StatusCode, payload.Error)
 	}
 	return payload.SessionID, payload.Token, nil
 }
 
+func exchangeRejectedError(status int, detail string) error {
+	switch status {
+	case http.StatusForbidden:
+		return errors.New("HTTP 403: remote USB connector is disabled on the server; set IOSBK_CONNECTOR_ENABLED=true and restart the server")
+	case http.StatusConflict:
+		return errors.New("HTTP 409: pairing code was already used; generate a new pairing code on the server page")
+	case http.StatusGone:
+		return errors.New("HTTP 410: pairing code expired; generate a new pairing code on the server page")
+	case http.StatusNotFound:
+		return errors.New("HTTP 404: pairing code rejected (expired, used, or invalid); generate a new pairing code on the server page")
+	default:
+		if detail != "" {
+			return fmt.Errorf("HTTP %d: pairing code rejected (%s)", status, detail)
+		}
+		return fmt.Errorf("HTTP %d: pairing code rejected (expired, used, or invalid)", status)
+	}
+}
+
 var defaultUnixMuxerAddr = "unix:///var/run/usbmuxd"
+
+func muxerUnavailableError(goos string) error {
+	switch goos {
+	case "windows":
+		return errors.New("Apple Mobile Device Service (AMDS) is not reachable on 127.0.0.1:27015.\n" +
+			"  Install Apple Devices from the Microsoft Store (https://apps.microsoft.com/detail/9np83lwlpz9k or `winget install 9NP83LWLPZ9K --source msstore`)\n" +
+			"  or iTunes for Windows (https://www.apple.com/itunes/download/win64), open it once, and verify the Apple Mobile Device Service is running.")
+	case "darwin":
+		return errors.New("usbmuxd socket not found at /var/run/usbmuxd.\n" +
+			"  macOS includes usbmuxd by default; unlock the iPhone/iPad, reconnect a data-capable USB cable, and retry.")
+	default:
+		return errors.New("usbmuxd socket not found at /var/run/usbmuxd.\n" +
+			"  Install and start usbmuxd first (Debian/Ubuntu: `sudo apt install usbmuxd && sudo systemctl enable --now usbmuxd`; Fedora: `sudo dnf install usbmuxd`; Arch: `sudo pacman -S usbmuxd`),\n" +
+			"  then unlock and reconnect the iPhone/iPad with a data-capable USB cable.")
+	}
+}
 
 func resolveMuxer(explicit string) (string, error) {
 	if explicit != "" {
@@ -131,14 +179,14 @@ func resolveMuxer(explicit string) (string, error) {
 		const amds = "tcp://127.0.0.1:27015"
 		conn, err := net.DialTimeout("tcp", "127.0.0.1:27015", 2*time.Second)
 		if err != nil {
-			return "", fmt.Errorf("Apple Mobile Device Service (AMDS) not reachable on 127.0.0.1:27015; install \"Apple Devices\" from the Microsoft Store or run: winget install Apple.AppleDevices")
+			return "", muxerUnavailableError("windows")
 		}
 		_ = conn.Close()
 		return amds, nil
 	}
 	conn, err := dialMuxer(defaultUnixMuxerAddr)
 	if err != nil {
-		return "", fmt.Errorf("usbmuxd socket not found at /var/run/usbmuxd; install usbmuxd (macOS: ships with macOS; Linux: sudo apt install usbmuxd) and keep the device connected")
+		return "", muxerUnavailableError(runtime.GOOS)
 	}
 	_ = conn.Close()
 	return defaultUnixMuxerAddr, nil

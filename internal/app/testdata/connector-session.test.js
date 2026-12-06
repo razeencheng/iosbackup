@@ -76,3 +76,22 @@ test('connector session network failure switches modal to failed step',async()=>
   assert.equal(p.run('connectorSessionState.state'),'failed');
   assert.equal(p.run('connectorCurrentStep'),3);
 });
+
+test('connector modal renders platform-specific prerequisites for windows, linux, and macos',()=>{
+  const p=page();
+  p.run("connectorSelectedPlatform='windows';renderConnectorModalState();");
+  assert.equal(p.get('connectorPrereqBox').classList.contains('hidden'),false);
+  assert.match(p.get('connectorPrereqText').textContent,/Apple Devices/);
+  assert.match(p.get('connectorPrereqText').textContent,/iTunes/);
+
+  p.run("connectorSelectedPlatform='linux';renderConnectorModalState();");
+  assert.match(p.get('connectorPrereqText').textContent,/usbmuxd/);
+
+  p.run("connectorSelectedPlatform='macos';renderConnectorModalState();");
+  assert.match(p.get('connectorPrereqText').textContent,/sudo/);
+
+  p.app.api.setLocale('zh-CN');
+  p.run("connectorSelectedPlatform='windows';renderConnectorModalState();");
+  assert.match(p.get('connectorPrereqText').textContent,/iTunes/);
+  assert.match(p.get('connectorPrereqText').textContent,/Apple Devices/);
+});

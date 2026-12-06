@@ -55,6 +55,58 @@ func TestExchangeCodeRejectsBadCode(t *testing.T) {
 	}
 }
 
+func TestExchangeCodeHintsOnHTMLProxyAndStatusCodes(t *testing.T) {
+	t.Run("html_sso_intercept", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<!-- Authelia -->\n<!doctype html><html></html>"))
+		}))
+		defer srv.Close()
+		_, _, err := exchangeCode(mustParseURL(t, srv.URL), "ABCD2345", false)
+		if err == nil || !strings.Contains(err.Error(), "reverse proxy") || !strings.Contains(err.Error(), "/connector/ws") {
+			t.Fatalf("expected reverse proxy bypass guidance, got %v", err)
+		}
+	})
+
+	t.Run("disabled_403", func(t *testing.T) {
+		err := exchangeRejectedError(http.StatusForbidden, "")
+		if !strings.Contains(err.Error(), "IOSBK_CONNECTOR_ENABLED=true") {
+			t.Fatalf("expected enablement hint, got %v", err)
+		}
+	})
+
+	t.Run("consumed_409", func(t *testing.T) {
+		err := exchangeRejectedError(http.StatusConflict, "")
+		if !strings.Contains(err.Error(), "already used") {
+			t.Fatalf("expected already-used hint, got %v", err)
+		}
+	})
+
+	t.Run("ws_upgrade_hints", func(t *testing.T) {
+		if err := wsUpgradeRejectedError(http.StatusConflict); !strings.Contains(err.Error(), "already active") {
+			t.Fatalf("expected busy tunnel hint, got %v", err)
+		}
+		if err := wsUpgradeRejectedError(http.StatusFound); !strings.Contains(err.Error(), "reverse proxy") {
+			t.Fatalf("expected redirect proxy hint, got %v", err)
+		}
+	})
+}
+
+func TestMuxerUnavailableErrorPerPlatform(t *testing.T) {
+	winErr := muxerUnavailableError("windows").Error()
+	if !strings.Contains(winErr, "Apple Devices") || !strings.Contains(winErr, "iTunes") || !strings.Contains(winErr, "9NP83LWLPZ9K") {
+		t.Fatalf("windows muxer hint missing Apple Devices / iTunes guidance: %s", winErr)
+	}
+	linuxErr := muxerUnavailableError("linux").Error()
+	if !strings.Contains(linuxErr, "sudo apt install usbmuxd") || !strings.Contains(linuxErr, "systemctl") {
+		t.Fatalf("linux muxer hint missing usbmuxd guidance: %s", linuxErr)
+	}
+	macErr := muxerUnavailableError("darwin").Error()
+	if !strings.Contains(macErr, "macOS includes usbmuxd") || strings.Contains(macErr, "apt install") {
+		t.Fatalf("macOS muxer hint unexpected: %s", macErr)
+	}
+}
+
 func TestWSEndpointAndDefaultPorts(t *testing.T) {
 	for _, tc := range []struct{ base, wantURL, wantAddr string }{
 		{"https://nas.example.com", "wss://nas.example.com/connector/ws", "nas.example.com:443"},

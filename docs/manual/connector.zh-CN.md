@@ -5,7 +5,7 @@
 当 NAS 或容器主机没有可用的 USB 口，或不便把 iPhone/iPad 直接插到 NAS 旁边时，可以使用实验性的远程 USB 连接器。把设备插到同一网络内任意一台 Windows、macOS 或 Linux 电脑上，运行 `iosbk-connector` 将本机 USB muxer 经 WebSocket 隧道桥接到 NAS。NAS 在容器内执行配对（`idevicepair`），也可直接走这条远端 USB 隧道完成首次整机备份，并自动开启设备侧的 Wi-Fi 同步，拔线后即可转为无线备份。
 
 > [!NOTE]
-> 远程 USB 连接器目前属于实验性功能，默认关闭（`IOSBK_CONNECTOR_ENABLED=false`）。Linux 与 macOS 端已完成真机验证；Windows 端目前仅通过交叉编译，尚未完成真机实测。
+> 远程 USB 连接器目前属于实验性功能，默认关闭（`IOSBK_CONNECTOR_ENABLED=false`）。Linux、macOS 与 Windows 端均已完成真机验证。
 
 ## 工作原理
 
@@ -57,9 +57,9 @@ environment:
 
 ## 前置条件与限制
 
-- 运行 `iosbk-connector` 的电脑必须能访问 NAS 的 Web 服务端口（Compose 默认 `9000`）。
-- Windows 需要监听 `127.0.0.1:27015` 的 Apple Mobile Device Service（AMDS），从 Microsoft Store 安装 **Apple Devices**（或执行 `winget install Apple.AppleDevices`）即可，不要求安装完整 iTunes。
-- macOS 内置 `usbmuxd`；Linux 需要安装 `usbmuxd`（如 `sudo apt install usbmuxd`）。
+- 运行 `iosbk-connector` 的电脑必须能访问 NAS 的 Web 服务端口（Compose 默认 `9000`）。若在服务前置了带前置认证或 SSO 的反向代理（如 Authelia、Authentik、Cloudflare Access），请为 `/static/connector/install.sh`、`/static/connector/install.ps1`、`/api/connector/exchange` 和 `/connector/ws` 放行 `bypass`（并透传 WebSocket `Upgrade` 与 `Authorization` 头），或直接使用局域网地址连接。
+- Windows 需要监听 `127.0.0.1:27015` 的 Apple Mobile Device Service（AMDS）。从 Microsoft Store 安装 **Apple Devices**（`winget install 9NP83LWLPZ9K --source msstore` 或访问 `https://apps.microsoft.com/detail/9np83lwlpz9k`），或安装 **Windows 版 iTunes**（`https://www.apple.com/itunes/download/win64`），安装后打开一次确保 AMDS 服务已启动。
+- macOS 内置 `usbmuxd`；Linux 需要安装并启动 `usbmuxd`（如 `sudo apt install usbmuxd && sudo systemctl enable --now usbmuxd`）。
 - 自签名 HTTPS 部署可在可信局域网内附加 `--insecure`（Windows 为 `-Insecure`）。
 - 同一时刻仅允许一条活跃隧道；最多同时保留 8 个待配对会话；配对码 10 分钟过期且单次有效。
 - macOS 的 `/var/db/lockdown` 仅 root 可读。普通用户权限可完成 USB 配对，但同步配对记录用于 Wi-Fi 备份需要管理员权限；遇到该情况时，终端和 Web 页面都会显示带 `sudo iosbk-connector connect` 的提示，重新生成配对码后执行即可。
