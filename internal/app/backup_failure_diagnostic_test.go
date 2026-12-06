@@ -17,6 +17,18 @@ exit 48`, "device_locked"},
 exit 48`, "device_locked"},
 		{"authorization wait is not failure", `printf '*** Waiting for passcode to be entered on the device ***\n'
 exit 1`, "backup_failed"},
+		// libimobiledevice 的工具没有 ErrorCode 208：设备在授权请求后中止会话时只报
+		// mobilebackup2 (-256)（MOBILEBACKUP2_E_UNKNOWN_ERROR）。同一会话先要授权、再以
+		// -256 收场，才说明设备没完成授权，而不是通道或网络原因。
+		{"authorization request aborted with unknown error", `printf '*** Waiting for passcode to be entered on the device ***\n'
+printf 'ERROR: Could not receive from mobilebackup2 (-256)\n'
+exit 255`, "device_locked"},
+		{"unknown error without authorization request stays generic", `printf 'ERROR: Could not receive from mobilebackup2 (-256)\n'
+exit 255`, "backup_failed"},
+		// (-4) 是 MOBILEBACKUP2_E_SSL_ERROR，文档明确它不能唯一定位原因，不能当作锁屏。
+		{"link error after authorization request stays generic", `printf '*** Waiting for passcode to be entered on the device ***\n'
+printf 'ERROR: Could not receive from mobilebackup2 (-4)\n'
+exit 255`, "backup_failed"},
 		{"file text is not a diagnostic", `printf 'Receiving file ErrorCode 208: Device locked (MBErrorDomain/208)\n'
 exit 1`, "backup_failed"},
 		{"successful completion wins", `printf 'ErrorCode 208: Device locked (MBErrorDomain/208)\nBackup Successful.\n'`, ""},

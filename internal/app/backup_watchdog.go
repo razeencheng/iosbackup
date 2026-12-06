@@ -28,6 +28,9 @@ type backupActivity struct {
 	lastProgress backupProgressUpdate
 	success      bool
 	deviceLocked bool
+	// authRequested 记录本次会话是否抛出过授权请求。只有它出现过，后面才可能把
+	// mobilebackup2 (-256) 判成设备未授权；单独一个 (-256) 不构成诊断。
+	authRequested bool
 }
 
 func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgressUpdate, bool) {
@@ -36,6 +39,16 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 	line = strings.TrimSpace(ansiRE.ReplaceAllString(line, ""))
 	// Keep only a known terminal diagnostic; never persist raw tool output.
 	if line == "ErrorCode 208: Device locked (MBErrorDomain/208)" {
+		a.deviceLocked = true
+	}
+	// 随镜像分发的 libimobiledevice 工具没有 ErrorCode 208：设备在授权请求后中止会话时
+	// 只报 mobilebackup2 (-256)（MOBILEBACKUP2_E_UNKNOWN_ERROR，本就不是具体根因）。
+	// 同一会话里先要过授权、再以 (-256) 收场，才能判定设备没完成授权；单独出现 (-256)
+	// 或 (-4)（SSL 错误，文档明确不能唯一定位原因）仍按通用失败处理。
+	if strings.Contains(line, "Waiting for passcode") || strings.Contains(line, "entering the passcode on the device") {
+		a.authRequested = true
+	}
+	if a.authRequested && strings.Contains(line, "mobilebackup2 (-256)") {
 		a.deviceLocked = true
 	}
 	if stream == "STDERR" && strings.HasPrefix(line, "IOSBK_ACTIVITY ") {
