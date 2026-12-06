@@ -74,7 +74,7 @@ func newAuthManager(cfg runtimeConfig, paths appPaths) (*authManager, string, er
 		return nil, "", err
 	}
 	if hasDigest {
-		if err == nil && !compareDigests(sha256.Sum256([]byte(password)), digest) {
+		if err == nil && !constantDigestEqual(sha256.Sum256([]byte(password)), digest) {
 			return nil, "", errors.New("default administrator password file does not match the existing authentication digest; restore the original file or explicitly configure IOSBK_ADMIN_PASSWORD_FILE")
 		}
 		manager.passwordHash = digest
@@ -113,15 +113,15 @@ func newAuthManager(cfg runtimeConfig, paths appPaths) (*authManager, string, er
 	if err != nil {
 		return nil, "", err
 	}
-	if !compareDigests(digest, manager.passwordHash) {
+	if !constantDigestEqual(digest, manager.passwordHash) {
 		return nil, "", errors.New("default administrator password file does not match the existing authentication digest")
 	}
 	return manager, generated, nil
 }
 
-// compareDigests 以恒定时间比较两个 SHA-256 摘要。凭据校验不得使用数组/切片的直接比较：
-// 那种比较编译为 memequal，耗时可能随共同前缀长度变化，为持有凭据文件的攻击者提供旁路。
-func compareDigests(left, right [32]byte) bool {
+// constantDigestEqual 以恒定时间比较两个 SHA-256 摘要，与同包其他凭据校验路径保持一致，
+// 避免直接比较引入可被误复制到在线认证路径的例外。
+func constantDigestEqual(left, right [32]byte) bool {
 	return subtle.ConstantTimeCompare(left[:], right[:]) == 1
 }
 
@@ -176,7 +176,7 @@ func (a *authManager) AuthenticatePassword(password string) bool {
 		return true
 	}
 	passwordHash := sha256.Sum256([]byte(password))
-	return subtle.ConstantTimeCompare(passwordHash[:], a.passwordHash[:]) == 1
+	return constantDigestEqual(passwordHash, a.passwordHash)
 }
 
 func (a *authManager) createSession(now time.Time) (string, error) {
