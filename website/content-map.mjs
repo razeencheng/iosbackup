@@ -1,7 +1,7 @@
 // 只收录公开用户文档；新页面必须显式登记，不能递归导入 docs/。
 export const groups = [
   {en:'Get started', zh:'开始使用', ids:['getting-started','overview','synology','installation','quickstart']},
-  {en:'Back up devices', zh:'备份设备', ids:['usb-backup','wifi','scheduling','encryption','backup-browser','backup-history','notifications','states']},
+  {en:'Back up devices', zh:'备份设备', ids:['usb-backup','connector','wifi','scheduling','encryption','backup-browser','backup-history','notifications','states']},
   {en:'Restore data', zh:'恢复数据', ids:['restore','restore-finder','restore-apple-devices','experimental','inspection']},
   {en:'Maintain your deployment', zh:'维护部署', ids:['device-storage','upgrade','instance-recovery','troubleshooting','wifi-nat']},
   {en:'Reference', zh:'参考', ids:['configuration','feature-status','operations']},
@@ -10,6 +10,7 @@ const labels = {
   'getting-started':['Get started','开始使用'], overview:['Requirements','环境与支持范围'],
   synology:['Synology NAS','群晖安装'], installation:['Linux / Docker Compose','Linux 安装'],
   quickstart:['Quick start with screenshots','图解快速开始'], 'usb-backup':['Your first USB backup','首次 USB 备份'],
+  connector:['Remote USB connector','远程 USB 连接器'],
   wifi:['Wi-Fi backups','Wi-Fi 备份'], scheduling:['Automatic schedules','自动计划'],
   encryption:['Encryption and passwords','加密与密码'], 'backup-browser':['Browse local backups','查看本地备份'], notifications:['Notifications','通知'],
   'backup-history':['Historical restore points','历史恢复点'],

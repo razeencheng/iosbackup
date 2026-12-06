@@ -55,7 +55,7 @@ Open `http://<Linux-host>:9000/` and sign in with the administrator password sho
 
 Connect the iPhone or iPad to your Linux host over USB, unlock it, and tap **Trust** when prompted. Follow the setup wizard, confirm the device shows **USB**, and click **Back up now**. After a successful USB backup, follow the [Wi-Fi guide](docs/manual/wifi.md) to enable wireless backups, then configure [automatic schedules](docs/manual/scheduling.md).
 
-No USB port on the NAS? Use the [remote USB pairing assistant](docs/REMOTE_PAIRING.md): plug the device into any Windows, macOS, or Linux computer on your network and pair it with the NAS from the **Add device** dialog.
+No USB port on the NAS? Enable the experimental [remote USB connector](docs/manual/connector.md) (`IOSBK_CONNECTOR_ENABLED=true`): plug the device into any Windows, macOS, or Linux computer on your network and bridge it to the NAS from the **Add device** dialog.
 
 See the [illustrated quick start](docs/QUICKSTART.md) for the full sign-in, pairing, and backup walkthrough, or the [installation guide](docs/manual/installation.md) for advanced setup.
 
@@ -96,7 +96,7 @@ See [Operations](docs/OPERATIONS.md) for detailed troubleshooting.
 - [Operations manual](docs/OPERATIONS.md)
 - [Linux installation](docs/manual/installation.md) · [Synology DSM](docs/manual/synology.md)
 - [Configuration reference](docs/manual/configuration.md) · [Development guide](docs/DEVELOPMENT.md)
-- [Remote USB pairing assistant](docs/REMOTE_PAIRING.md)
+- [Remote USB connector](docs/manual/connector.md)
 - [Feature status](docs/FEATURE_STATUS.md)
 - [Notification guide](docs/manual/notifications.md)
 - [Webhook guide](docs/WEBHOOK_GUIDE.en.md)
