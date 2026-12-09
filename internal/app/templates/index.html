@@ -181,6 +181,20 @@
   .connector-platform-name{font-size:14px;font-weight:700;color:#213041;line-height:1.3}
   .connector-platform-desc{font-size:11.5px;color:#6F7E8C;line-height:1.5;margin-top:5px}
   .connector-session-box{margin-top:16px;padding:12px 13px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F3F7FA;font-size:12.5px;color:#405162;line-height:1.55}
+  .connector-active-box{margin-bottom:14px;padding:11px 13px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F8FAFC}
+  .connector-active-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .connector-active-count{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+  .connector-active-count.is-empty{background:#E8EEF3;color:#6F7E8C}
+  .connector-active-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+  .connector-active-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 11px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#fff}
+  .connector-active-main{display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1}
+  .connector-active-dot{width:8px;height:8px;border-radius:50%;background:#1E8E5A;flex:none;margin-top:5px}
+  .connector-active-title{font-size:13px;font-weight:700;color:#213041;line-height:1.35;word-break:break-word}
+  .connector-active-meta{font-size:11.5px;color:#526778;line-height:1.5;margin-top:3px;word-break:break-word}
+  .connector-active-pill{display:inline-block;padding:1px 6px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:600;margin-left:6px;vertical-align:middle}
+  .connector-disconnect-btn{height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #E2C2BE;border-radius:var(--iosbk-radius);background:#fff;color:#A63D33;font-family:inherit;font-size:12px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;flex:none}
+  .connector-disconnect-btn:hover:not(:disabled){background:#FDF2F1}
+  .connector-disconnect-btn:disabled{opacity:.6;cursor:wait}
   .connector-cmd-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F7FAFC}
   .connector-cmd-code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:12.5px/1.6 'IBM Plex Mono',ui-monospace,monospace;color:#213041}
   .connector-copy-btn{height:34px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#fff;color:#2C62C6;font-family:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
@@ -653,6 +667,16 @@
     </div>
     <div class="remove-dialog-body">
       <div id="connectorStep1">
+        <div id="connectorActiveSection" class="connector-active-box" aria-live="polite">
+          <div class="connector-active-head">
+            <strong style="font-size:12.5px;color:#213041" data-i18n="connector.activeTitle">{{t $.Locale "connector.activeTitle"}}</strong>
+            <span id="connectorActiveCount" class="connector-active-count is-empty">0</span>
+          </div>
+          <div id="connectorActiveEmpty" style="margin-top:6px;font-size:12px;color:#6F7E8C" data-i18n="connector.activeEmpty">{{t $.Locale "connector.activeEmpty"}}</div>
+          <div id="connectorActiveList" class="connector-active-list hidden"></div>
+          <div id="connectorActiveHint" class="hidden" style="margin-top:8px;font-size:11.5px;color:#607181;line-height:1.45" data-i18n="connector.activeLimitHint">{{t $.Locale "connector.activeLimitHint"}}</div>
+          <div id="connectorActiveError" class="hidden" style="margin-top:6px;font-size:11.5px;color:#A63D33"></div>
+        </div>
         <div style="font-size:13.5px;font-weight:700;color:#213041" data-i18n="connector.step1Title">{{t $.Locale "connector.step1Title"}}</div>
         <div style="font-size:12px;color:#718090;margin-top:4px;line-height:1.5" data-i18n="connector.step1Hint">{{t $.Locale "connector.step1Hint"}}</div>
         <div class="connector-platform-grid">
@@ -692,7 +716,7 @@
           <div id="connectorPrereqText" style="margin-top:4px;font-size:12px;color:#405162"></div>
         </div>
         <div style="margin-top:12px;font-size:11.5px;font-weight:600;color:#607181;display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span data-i18n="connector.commandLabel">{{t $.Locale "connector.commandLabel"}}</span>
+          <span id="connectorCommandLabel" data-i18n="connector.commandLabel">{{t $.Locale "connector.commandLabel"}}</span>
           <span id="connectorSelectedPlatformBadge" style="padding:2px 8px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700"></span>
         </div>
         <div class="connector-cmd-box">
@@ -965,8 +989,19 @@ function renderDeviceOperationButtons(){
   deleteDevices.forEach(renderDeleteBackupButton);
 }
 let removeDeviceUdid='', removeDeviceReturnFocus=null;
-let connectorReturnFocus=null, connectorCurrentStep=1, connectorSelectedPlatform='', connectorSessionState=null, connectorCopiedTimer=null, connectorIsCopied=false;
+let connectorReturnFocus=null, connectorCurrentStep=1, connectorSelectedPlatform='', connectorSessionState=null, connectorCopiedTimer=null, connectorIsCopied=false, connectorCreatingSession=false, connectorSessionRequestSeq=0, connectorActiveConnectors=[], connectorDisconnecting=false, connectorDisconnectErrorKey='';
 const CONNECTOR_RELEASE_VERSION_RE=/^v[0-9]+\.[0-9]+\.[0-9]+/;
+function shQuote(s){
+  return "'"+String(s).replace(/'/g,"'\"'\"'")+"'";
+}
+function psQuote(s){
+  return "'"+String(s).replace(/'/g,"''")+"'";
+}
+function isConnectorSessionExpired(s){
+  if(!s || !s.expires_at) return false;
+  var ts=Date.parse(s.expires_at);
+  return !isNaN(ts) && ts<=Date.now();
+}
 function connectorMetaValue(name){
   var el=document.querySelector('meta[name="'+name+'"]');
   return (el && el.content)?String(el.content).trim():'';
@@ -988,14 +1023,14 @@ function connectorCommandFor(platform, code, session){
   var srv=connectorServerAddress(), c=code||'<CODE>';
   var ver=connectorReleaseVersion(session), base=connectorDownloadBase(session);
   if(platform==='windows'){
-    var ps="& ([scriptblock]::Create((iwr '"+srv+"/static/connector/install.ps1' -UseBasicParsing))) -Server '"+srv+"' -Code '"+c+"'";
-    if(ver) ps+=" -Version '"+ver+"'";
-    if(base) ps+=" -DownloadBase '"+base+"'";
+    var ps="& ([scriptblock]::Create((iwr "+psQuote(srv+"/static/connector/install.ps1")+" -UseBasicParsing))) -Server "+psQuote(srv)+" -Code "+psQuote(c);
+    if(ver) ps+=" -Version "+psQuote(ver);
+    if(base) ps+=" -DownloadBase "+psQuote(base);
     return 'powershell -ExecutionPolicy Bypass -Command "'+ps+'"';
   }
-  var sh="curl -fsSL "+srv+"/static/connector/install.sh | sh -s -- --server "+srv+" --code "+c;
-  if(ver) sh+=" --version "+ver;
-  if(base) sh+=" --download-base "+base;
+  var sh="curl -fsSL "+shQuote(srv+"/static/connector/install.sh")+" | sh -s -- --server "+shQuote(srv)+" --code "+shQuote(c);
+  if(ver) sh+=" --version "+shQuote(ver);
+  if(base) sh+=" --download-base "+shQuote(base);
   return sh;
 }
 function connectorPlatformLabelKey(platform){
@@ -1009,6 +1044,12 @@ function connectorPrereqKey(platform){
   if(platform==='macos') return 'connector.prereqMac';
   if(platform==='linux') return 'connector.prereqLinux';
   return '';
+}
+function connectorCommandLabelKey(platform){
+  if(platform==='windows') return 'connector.commandLabelWindows';
+  if(platform==='macos') return 'connector.commandLabelMac';
+  if(platform==='linux') return 'connector.commandLabelLinux';
+  return 'connector.commandLabel';
 }
 function connectorErrorMessage(session){
   if(!session) return '';
@@ -1031,7 +1072,9 @@ function showConnectorStep(step){
 function resetConnectorStep1(){
   connectorSelectedPlatform='';
   connectorIsCopied=false;
-  if(connectorSessionState && connectorSessionState.state && connectorSessionState.state!=='waiting') connectorSessionState=null;
+  connectorCreatingSession=false;
+  connectorSessionRequestSeq++;
+  if(connectorSessionState && (connectorSessionState.state!=='waiting' || isConnectorSessionExpired(connectorSessionState))) connectorSessionState=null;
   if(connectorCopiedTimer){ clearTimeout(connectorCopiedTimer); connectorCopiedTimer=null; }
   showConnectorStep(1);
   renderConnectorModalState();
@@ -1040,14 +1083,30 @@ function selectConnectorPlatform(platform){
   connectorSelectedPlatform=platform||'windows';
   connectorIsCopied=false;
   if(connectorCopiedTimer){ clearTimeout(connectorCopiedTimer); connectorCopiedTimer=null; }
+  if(connectorSessionState && (connectorSessionState.state!=='waiting' || isConnectorSessionExpired(connectorSessionState))){
+    connectorSessionState=null;
+  }
   showConnectorStep(2);
   if(!connectorSessionState || !connectorSessionState.code){
+    if(connectorCreatingSession){ renderConnectorModalState(); return; }
+    connectorCreatingSession=true;
+    var reqSeq=++connectorSessionRequestSeq;
     csrfFetch('/api/connector/session',{method:'POST',headers:{'Content-Type':'application/json'}}).then(function(r){
       return r.json().catch(function(){ return null; }).then(function(data){ return {ok:!!(r && r.ok), data:data}; });
     }).then(function(res){
+      if(reqSeq!==connectorSessionRequestSeq) return;
+      connectorCreatingSession=false;
       var data=res.data;
       if(res.ok && data && !data.error && data.session_id && data.code){
-        connectorSessionState={state:'waiting',code:data.code,session_id:data.session_id,version:data.version||'',download_base_url:data.download_base_url||''};
+        connectorSessionState={
+          state:'waiting',
+          code:data.code,
+          session_id:data.session_id,
+          expires_at:data.expires_at||'',
+          version:data.version||'',
+          download_base_url:data.download_base_url||''
+        };
+        connectorCurrentStep=2;
       }else{
         connectorSessionState={
           state:'failed',
@@ -1058,6 +1117,8 @@ function selectConnectorPlatform(platform){
       }
       renderConnectorModalState();
     }).catch(function(){
+      if(reqSeq!==connectorSessionRequestSeq) return;
+      connectorCreatingSession=false;
       connectorSessionState={state:'failed',error_code:'common.operationFailed'};
       connectorCurrentStep=3;
       renderConnectorModalState();
@@ -1097,7 +1158,116 @@ function copyConnectorCommand(){
   }catch(_){}
   markConnectorCopied();
 }
+function connectorOSDisplay(osName, arch){
+  var os=String(osName||'').toLowerCase();
+  var label=os==='windows'?'Windows':(os==='darwin'?'macOS':(os==='linux'?'Linux':String(osName||'')));
+  if(label && arch) return label+' · '+arch;
+  return label||String(arch||'');
+}
+function disconnectActiveConnector(){
+  if(connectorDisconnecting) return;
+  connectorDisconnecting=true;
+  connectorDisconnectErrorKey='';
+  renderConnectorActiveList();
+  csrfFetch('/api/connector/disconnect',{method:'POST'}).then(function(r){
+    return r.json().catch(function(){ return null; }).then(function(data){ return {ok:!!(r && r.ok), data:data}; });
+  }).then(function(res){
+    connectorDisconnecting=false;
+    if(!res.ok){
+      connectorDisconnectErrorKey='connector.disconnectFailed';
+    }else if(res.data && res.data.disconnected===false){
+      connectorActiveConnectors=[];
+    }
+    renderConnectorActiveList();
+  }).catch(function(){
+    connectorDisconnecting=false;
+    connectorDisconnectErrorKey='connector.disconnectFailed';
+    renderConnectorActiveList();
+  });
+}
+function renderConnectorActiveList(){
+  var listEl=document.getElementById('connectorActiveList');
+  var emptyEl=document.getElementById('connectorActiveEmpty');
+  var countEl=document.getElementById('connectorActiveCount');
+  var hintEl=document.getElementById('connectorActiveHint');
+  var errEl=document.getElementById('connectorActiveError');
+  var items=Array.isArray(connectorActiveConnectors)?connectorActiveConnectors:[];
+  if(countEl){
+    countEl.textContent=String(items.length);
+    countEl.classList.toggle('is-empty',items.length===0);
+  }
+  if(emptyEl) emptyEl.classList.toggle('hidden',items.length>0);
+  if(hintEl) hintEl.classList.toggle('hidden',items.length===0);
+  if(errEl){
+    errEl.textContent=connectorDisconnectErrorKey?tr(connectorDisconnectErrorKey):'';
+    errEl.classList.toggle('hidden',!connectorDisconnectErrorKey);
+  }
+  if(!listEl) return;
+  listEl.classList.toggle('hidden',items.length===0);
+  listEl.replaceChildren();
+  items.forEach(function(item){
+    var row=document.createElement('div');
+    row.className='connector-active-item';
+    var main=document.createElement('div');
+    main.className='connector-active-main';
+    var dot=document.createElement('span');
+    dot.className='connector-active-dot';
+    dot.setAttribute('aria-hidden','true');
+    main.appendChild(dot);
+
+    var info=document.createElement('div');
+    info.style.minWidth='0';
+    info.style.flex='1';
+    var title=document.createElement('div');
+    title.className='connector-active-title';
+    title.textContent=(item && item.hostname)?String(item.hostname):tr('connector.activeUnknownHost');
+    var osLabel=connectorOSDisplay(item && item.os, item && item.arch);
+    if(osLabel){
+      var pill=document.createElement('span');
+      pill.className='connector-active-pill';
+      pill.textContent=osLabel;
+      title.appendChild(pill);
+    }
+    if(item && item.version){
+      var vpill=document.createElement('span');
+      vpill.className='connector-active-pill';
+      vpill.textContent=String(item.version);
+      title.appendChild(vpill);
+    }
+    info.appendChild(title);
+
+    var metaParts=[];
+    if(item && item.remote_addr) metaParts.push(String(item.remote_addr));
+    if(item && item.connected_at){
+      var formatted=IOSBKI18n.formatDate(item.connected_at)||String(item.connected_at);
+      metaParts.push(tr('connector.activeConnectedAt',{time:formatted}));
+    }
+    var devCount=(item && typeof item.device_count==='number')?item.device_count:(item && Array.isArray(item.devices)?item.devices.length:0);
+    if(devCount>0){
+      var names=Array.isArray(item.devices)&&item.devices.length?item.devices.join(', '):String(devCount);
+      metaParts.push(tr('connector.activeDevices',{n:devCount,names:names}));
+    }else{
+      metaParts.push(tr('connector.activeNoDevices'));
+    }
+    var meta=document.createElement('div');
+    meta.className='connector-active-meta';
+    meta.textContent=metaParts.join(' · ');
+    info.appendChild(meta);
+    main.appendChild(info);
+    row.appendChild(main);
+
+    var btn=document.createElement('button');
+    btn.type='button';
+    btn.className='connector-disconnect-btn';
+    btn.disabled=connectorDisconnecting;
+    btn.textContent=tr(connectorDisconnecting?'connector.disconnecting':'connector.disconnect');
+    btn.addEventListener('click',disconnectActiveConnector);
+    row.appendChild(btn);
+    listEl.appendChild(row);
+  });
+}
 function renderConnectorModalState(){
+  renderConnectorActiveList();
   var s=connectorSessionState;
   var code=(s && s.code)?String(s.code):'';
   var cmdEl=document.getElementById('connectorCommandText');
@@ -1105,6 +1275,12 @@ function renderConnectorModalState(){
   var badge=document.getElementById('connectorSelectedPlatformBadge');
   var labelKey=connectorPlatformLabelKey(connectorSelectedPlatform);
   if(badge) badge.textContent=labelKey?tr(labelKey):'';
+  var cmdLabelEl=document.getElementById('connectorCommandLabel');
+  if(cmdLabelEl){
+    var cmdLabelKey=connectorCommandLabelKey(connectorSelectedPlatform);
+    cmdLabelEl.setAttribute('data-i18n',cmdLabelKey);
+    cmdLabelEl.textContent=tr(cmdLabelKey);
+  }
   var prereqBox=document.getElementById('connectorPrereqBox'), prereqText=document.getElementById('connectorPrereqText');
   var prereqKey=connectorPrereqKey(connectorSelectedPlatform);
   if(prereqBox) prereqBox.classList.toggle('hidden',!prereqKey);
@@ -1196,20 +1372,37 @@ function closeConnectorModal(event){
   connectorReturnFocus=null; maybeReload();
 }
 window.IOSBKConnector={
+  onActiveConnectors:function(list){
+    connectorActiveConnectors=Array.isArray(list)?list:[];
+    if(connectorActiveConnectors.length===0){
+      connectorDisconnecting=false;
+      connectorDisconnectErrorKey='';
+    }
+    renderConnectorActiveList();
+  },
   onStatus:function(s){
-    if(!s || typeof s!=='object') return;
-    if(connectorSessionState && connectorSessionState.code && s.session_id===connectorSessionState.session_id){
+    if(!s || typeof s!=='object'){
+      if(connectorSessionState && connectorSessionState.state==='waiting' && isConnectorSessionExpired(connectorSessionState)){
+        connectorSessionState=null;
+        renderConnectorModalState();
+      }
+      return;
+    }
+    if(connectorCreatingSession) return;
+    if(connectorSessionState && connectorSessionState.session_id){
+      if(s.session_id!==connectorSessionState.session_id) return;
       connectorSessionState.state=s.state;
       connectorSessionState.udid=s.udid;
+      if(s.expires_at) connectorSessionState.expires_at=s.expires_at;
       connectorSessionState.error_code=s.error_code||'';
       connectorSessionState.error_detail=s.error_detail||'';
       connectorSessionState.warning_code=s.warning_code||'';
       connectorSessionState.warning_detail=s.warning_detail||'';
       connectorSessionState.error=s.error||'';
-    }else if(!connectorSessionState || !connectorSessionState.code || s.session_id===connectorSessionState.session_id){
-      connectorSessionState=s;
     }else{
-      return;
+      // Step 1 或刚点“重试”时，忽略服务端保留的旧终态（paired/failed）或无码 waiting 快照，避免误跳转回 Step 3。
+      if(s.state!=='connected') return;
+      connectorSessionState=s;
     }
     if(connectorSessionState.state==='paired' || connectorSessionState.state==='failed'){
       connectorCurrentStep=3;
@@ -1468,7 +1661,10 @@ function checkVersion(snap){
 }
 function applyStatus(snap){
   if(window.IOSBKJobs)window.IOSBKJobs.onStatus(snap);
-  if(snap && snap.connector_session && window.IOSBKConnector)window.IOSBKConnector.onStatus(snap.connector_session);
+  if(window.IOSBKConnector){
+    window.IOSBKConnector.onStatus(snap?snap.connector_session:null);
+    window.IOSBKConnector.onActiveConnectors(snap && Array.isArray(snap.active_connectors)?snap.active_connectors:[]);
+  }
   IOSBKI18n.setTimezone(snap.timezone);
   latestConnectionSnapshot=snap;
   renderConnectionHealth();

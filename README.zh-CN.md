@@ -64,7 +64,7 @@ NAS 没有 USB 口？可开启实验性的[远程 USB 连接器](docs/manual/con
 ## 功能状态
 
 - **核心（Core）：** USB 发现与配对、手动与定时备份、Wi-Fi 备份、备份加密开关和改密。
-- **实验（Experimental，默认关闭）：** 整机恢复、本地解包、本地备份删除。启用前请阅读[功能状态](docs/FEATURE_STATUS.zh-CN.md)。
+- **实验（Experimental，默认关闭）：** 整机恢复、本地解包、本地备份删除以及[远程 USB 连接器](docs/manual/connector.zh-CN.md)。启用前请阅读[功能状态](docs/FEATURE_STATUS.zh-CN.md)。
 
 本地 Web UI 没有遥测或远程前端资源。只有管理员主动配置 Telegram、SMTP、企业微信、Bark 或 Webhook 后，通知才会产生出站请求。内建认证只面向单管理员。
 

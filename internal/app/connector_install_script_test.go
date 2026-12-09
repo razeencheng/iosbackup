@@ -48,7 +48,8 @@ func TestConnectorInstallScriptDownloadsVerifiesAndReuses(t *testing.T) {
 			}
 			_, _ = w.Write(stubBinary)
 		case "/iosbk-connector-sha256sums.txt":
-			_, _ = fmt.Fprintf(w, "%s  %s\n", hex.EncodeToString(sum[:]), assetName)
+			// 刻意使用 CRLF 验证 awk 正确剥离 \r。
+			_, _ = fmt.Fprintf(w, "%s  %s\r\n", hex.EncodeToString(sum[:]), assetName)
 		default:
 			http.NotFound(w, r)
 		}
@@ -100,6 +101,17 @@ func TestConnectorInstallScriptDownloadsVerifiesAndReuses(t *testing.T) {
 			t.Fatal("tampered binary must not be installed")
 		}
 	})
+
+	t.Run("missing_flag_value_exits_cleanly", func(t *testing.T) {
+		cmd := exec.Command("sh", scriptPath, "--server")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("missing flag value must fail:\n%s", out)
+		}
+		if !strings.Contains(string(out), "missing value for --server") {
+			t.Fatalf("expected clean missing-value error, got:\n%s", out)
+		}
+	})
 }
 
 func TestConnectorInstallPowerShellScriptContracts(t *testing.T) {
@@ -115,6 +127,7 @@ func TestConnectorInstallPowerShellScriptContracts(t *testing.T) {
 		"releases/latest/download",
 		"$PSVersionTable.PSVersion.Major -ge 6",
 		"ServerCertificateValidationCallback",
+		"@($userPath -split ';'",
 		"'connect', '--server', $Server, '--code', $Code",
 	} {
 		if !strings.Contains(text, want) {

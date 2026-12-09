@@ -6,28 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-type BridgeEventKind uint8
+type BridgeMessageKind uint8
 
 const (
-	BridgeEventOpen BridgeEventKind = iota + 1
-	BridgeEventClose
+	BridgeMsgOpen BridgeMessageKind = iota + 1
+	BridgeMsgData
+	BridgeMsgClose
 )
 
-type BridgeEvent struct {
-	Type     BridgeEventKind
-	StreamID uint32
-}
-
-type BridgeChunk struct {
+type BridgeMessage struct {
+	Type     BridgeMessageKind
 	StreamID uint32
 	Data     []byte
 }
 
-// Bridge listens on a local unix socket posing as usbmuxd and maps each client
-// connection to a numbered tunnel stream.
+// Bridge 监听本地伪 usbmuxd unix socket，将每条客户端连接映射为有序隧道流。
+// 同一条流的 OPEN、DATA、CLOSE 经单一 outbound 通道顺序发出，避免乱序或丢失关闭。
 type Bridge struct {
 	socketPath string
 
@@ -37,15 +35,15 @@ type Bridge struct {
 	nextID   uint32
 	closed   bool
 
-	done    chan struct{}
-	events  chan BridgeEvent
-	dataOut chan BridgeChunk
+	done     chan struct{}
+	outbound chan BridgeMessage
 }
 
 type bridgeConn struct {
-	id     uint32
-	rw     net.Conn
-	bridge *Bridge
+	id           uint32
+	rw           net.Conn
+	bridge       *Bridge
+	remoteClosed atomic.Bool
 }
 
 func NewBridge(socketPath string) *Bridge {
@@ -54,14 +52,12 @@ func NewBridge(socketPath string) *Bridge {
 		conns:      make(map[uint32]*bridgeConn),
 		nextID:     1,
 		done:       make(chan struct{}),
-		events:     make(chan BridgeEvent, 32),
-		dataOut:    make(chan BridgeChunk, 64),
+		outbound:   make(chan BridgeMessage, 128),
 	}
 }
 
-func (b *Bridge) Events() <-chan BridgeEvent  { return b.events }
-func (b *Bridge) DataOut() <-chan BridgeChunk { return b.dataOut }
-func (b *Bridge) Done() <-chan struct{}       { return b.done }
+func (b *Bridge) Outbound() <-chan BridgeMessage { return b.outbound }
+func (b *Bridge) Done() <-chan struct{}          { return b.done }
 
 func (b *Bridge) Start() error {
 	b.mu.Lock()
@@ -116,10 +112,11 @@ func (b *Bridge) acceptLoop(listener net.Listener) {
 		b.conns[id] = bc
 		b.mu.Unlock()
 
+		// 先把 OPEN 排进单一有序队列再启动 pumpOut，确保对端先看到 OPEN 再看到 DATA/CLOSE。
 		select {
-		case b.events <- BridgeEvent{Type: BridgeEventOpen, StreamID: id}:
+		case b.outbound <- BridgeMessage{Type: BridgeMsgOpen, StreamID: id}:
 		case <-b.done:
-			b.CloseStream(id)
+			b.CloseRemoteStream(id)
 			return
 		}
 		go bc.pumpOut()
@@ -127,7 +124,16 @@ func (b *Bridge) acceptLoop(listener net.Listener) {
 }
 
 func (bc *bridgeConn) pumpOut() {
-	defer bc.bridge.CloseStream(bc.id)
+	defer func() {
+		bc.bridge.removeConn(bc.id, bc)
+		_ = bc.rw.Close()
+		if !bc.remoteClosed.Load() {
+			select {
+			case bc.bridge.outbound <- BridgeMessage{Type: BridgeMsgClose, StreamID: bc.id}:
+			case <-bc.bridge.done:
+			}
+		}
+	}()
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := bc.rw.Read(buf)
@@ -136,7 +142,7 @@ func (bc *bridgeConn) pumpOut() {
 			copy(data, buf[:n])
 			timer := time.NewTimer(30 * time.Second)
 			select {
-			case bc.bridge.dataOut <- BridgeChunk{StreamID: bc.id, Data: data}:
+			case bc.bridge.outbound <- BridgeMessage{Type: BridgeMsgData, StreamID: bc.id, Data: data}:
 				timer.Stop()
 			case <-bc.bridge.done:
 				timer.Stop()
@@ -149,6 +155,14 @@ func (bc *bridgeConn) pumpOut() {
 			return
 		}
 	}
+}
+
+func (b *Bridge) removeConn(streamID uint32, target *bridgeConn) {
+	b.mu.Lock()
+	if b.conns[streamID] == target {
+		delete(b.conns, streamID)
+	}
+	b.mu.Unlock()
 }
 
 func (b *Bridge) WriteData(streamID uint32, data []byte) bool {
@@ -164,6 +178,7 @@ func (b *Bridge) WriteData(streamID uint32, data []byte) bool {
 	return err == nil
 }
 
+// CloseStream 由本侧主动关闭流（例如写本地 socket 失败），唤醒 pumpOut 并在其数据后可靠发送 CLOSE。
 func (b *Bridge) CloseStream(streamID uint32) {
 	b.mu.Lock()
 	bc := b.conns[streamID]
@@ -173,11 +188,19 @@ func (b *Bridge) CloseStream(streamID uint32) {
 		return
 	}
 	_ = bc.rw.Close()
-	select {
-	case b.events <- BridgeEvent{Type: BridgeEventClose, StreamID: streamID}:
-	case <-b.done:
-	default:
+}
+
+// CloseRemoteStream 由对端发来 MUX_CLOSE 时调用：关闭本地连接，不再向对端回发多余的 CLOSE。
+func (b *Bridge) CloseRemoteStream(streamID uint32) {
+	b.mu.Lock()
+	bc := b.conns[streamID]
+	delete(b.conns, streamID)
+	b.mu.Unlock()
+	if bc == nil {
+		return
 	}
+	bc.remoteClosed.Store(true)
+	_ = bc.rw.Close()
 }
 
 func (b *Bridge) Close() error {

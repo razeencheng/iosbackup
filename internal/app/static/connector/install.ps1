@@ -100,7 +100,7 @@ if ($needDownload) {
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $entries = @()
 if (-not [string]::IsNullOrWhiteSpace($userPath)) {
-    $entries = $userPath -split ';' | Where-Object { $_ -ne '' }
+    $entries = @($userPath -split ';' | Where-Object { $_ -ne '' })
 }
 if ($entries -notcontains $installDir) {
     $newPath = if ($entries.Count -eq 0) { $installDir } else { ($entries + $installDir) -join ';' }

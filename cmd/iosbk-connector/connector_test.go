@@ -7,10 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"iosbackup/internal/connector"
 )
 
 func TestExchangeCodeReturnsSessionID(t *testing.T) {
@@ -132,7 +136,20 @@ func TestResolveMuxerClosesProbeConnection(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix socket probe test is non-Windows")
 	}
-	sock := filepath.Join(t.TempDir(), "usbmuxd")
+	dir, err := os.MkdirTemp("", "mx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "u")
+	if len(sock) > 96 {
+		_ = os.RemoveAll(dir)
+		dir, err = os.MkdirTemp("/tmp", "mx-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sock = filepath.Join(dir, "u")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +214,7 @@ func TestWSDialSendsBearerHeaderNotQueryToken(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + wsClientAccept(key) + "\r\n\r\n")
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + connector.ComputeWebSocketAccept(key) + "\r\n\r\n")
 		_ = rw.Flush()
 	}))
 	defer srv.Close()
@@ -213,6 +230,37 @@ func TestWSDialSendsBearerHeaderNotQueryToken(t *testing.T) {
 	}
 	if gotQuery != "" {
 		t.Fatalf("unexpected query string %q", gotQuery)
+	}
+}
+
+func TestWSDialRejectsMissingUpgradeHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("Sec-WebSocket-Key")
+		hj := w.(http.Hijacker)
+		conn, rw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: " + connector.ComputeWebSocketAccept(key) + "\r\n\r\n")
+		_ = rw.Flush()
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + wsPath
+	if _, err := wsDial(wsURL, "tok", false); err == nil {
+		t.Fatal("expected wsDial to reject 101 missing Upgrade/Connection headers")
+	}
+}
+
+func TestWSClientReadTimeoutFiresOnSilentServer(t *testing.T) {
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	c := &wsClient{conn: left, br: newBufReader(left)}
+	c.SetReadTimeout(40 * time.Millisecond)
+	if _, _, err := c.readMessage(); err == nil {
+		t.Fatal("expected read timeout on silent server")
 	}
 }
 

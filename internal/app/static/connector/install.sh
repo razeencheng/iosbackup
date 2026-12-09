@@ -7,12 +7,19 @@ VERSION=""
 DOWNLOAD_BASE=""
 INSECURE=""
 
+require_arg() {
+    if [ "$1" -lt 2 ]; then
+        echo "missing value for $2" >&2
+        exit 2
+    fi
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        --server) SERVER="$2"; shift 2 ;;
-        --code) CODE="$2"; shift 2 ;;
-        --version) VERSION="$2"; shift 2 ;;
-        --download-base) DOWNLOAD_BASE="$2"; shift 2 ;;
+        --server) require_arg $# "$1"; SERVER="$2"; shift 2 ;;
+        --code) require_arg $# "$1"; CODE="$2"; shift 2 ;;
+        --version) require_arg $# "$1"; VERSION="$2"; shift 2 ;;
+        --download-base) require_arg $# "$1"; DOWNLOAD_BASE="$2"; shift 2 ;;
         --insecure) INSECURE="--insecure"; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -90,7 +97,7 @@ if [ "${need_download}" -eq 1 ]; then
     fetch_file "${base}/${asset}" "${tmp_dir}/${asset}"
     fetch_file "${base}/iosbk-connector-sha256sums.txt" "${tmp_dir}/sha256sums.txt"
 
-    expected=$(awk -v f="${asset}" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "${tmp_dir}/sha256sums.txt")
+    expected=$(awk -v f="${asset}" '{ sub(/\r$/, ""); if ($2 == f || $2 == ("*" f)) { print tolower($1); exit } }' "${tmp_dir}/sha256sums.txt")
     if ! printf '%s' "${expected}" | grep -Eq '^[0-9a-f]{64}$'; then
         echo "error: missing or malformed SHA-256 entry for ${asset}" >&2
         exit 1

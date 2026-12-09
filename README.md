@@ -64,7 +64,7 @@ Keep all three persistent directories: `data/backups` (device backups), `data/co
 ## Feature status
 
 - **Core:** USB discovery and pairing, manual and scheduled backups, Wi-Fi backups, and backup encryption enable/disable/change-password workflows.
-- **Experimental, disabled by default:** whole-device restore, local unpack, and local backup deletion. See [Feature status](docs/FEATURE_STATUS.md) before enabling any of them.
+- **Experimental, disabled by default:** whole-device restore, local unpack, local backup deletion, and the [remote USB connector](docs/manual/connector.md). See [Feature status](docs/FEATURE_STATUS.md) before enabling any of them.
 
 The local Web UI has no telemetry or remote frontend assets. Optional Telegram, SMTP, WeCom, Bark, and webhook notifications make outbound requests only after an administrator configures them. Built-in authentication is intended for a single administrator.
 

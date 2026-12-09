@@ -21,18 +21,21 @@ const (
 	wsOpcodePing   byte = 0x9
 	wsOpcodePong   byte = 0xA
 
-	wsControlMaxLen uint64 = 125
-
 	wsCloseProtocolError uint16 = 1002
 	wsCloseMessageTooBig uint16 = 1009
+
+	DefaultWriteTimeout = 30 * time.Second
 )
 
 var ErrTunnelClosed = errors.New("connector tunnel closed by peer")
 
 type WSConn struct {
-	rw  net.Conn
-	br  io.Reader
-	wmu sync.Mutex
+	rw           net.Conn
+	br           io.Reader
+	wmu          sync.Mutex
+	rmu          sync.Mutex
+	readTimeout  time.Duration
+	writeTimeout time.Duration
 }
 
 func ComputeWebSocketAccept(key string) string {
@@ -41,7 +44,7 @@ func ComputeWebSocketAccept(key string) string {
 	return base64.StdEncoding.EncodeToString(h.Sum(nil))
 }
 
-func headerHasToken(values []string, target string) bool {
+func HeaderHasToken(values []string, target string) bool {
 	for _, value := range values {
 		for _, part := range strings.Split(value, ",") {
 			if strings.EqualFold(strings.TrimSpace(part), target) {
@@ -56,12 +59,21 @@ func ValidateUpgradeRequest(r *http.Request) (int, error) {
 	if r.Method != http.MethodGet {
 		return http.StatusMethodNotAllowed, errors.New("websocket upgrade requires GET")
 	}
-	if !headerHasToken(r.Header.Values("Upgrade"), "websocket") ||
-		!headerHasToken(r.Header.Values("Connection"), "upgrade") {
+	if !HeaderHasToken(r.Header.Values("Upgrade"), "websocket") ||
+		!HeaderHasToken(r.Header.Values("Connection"), "upgrade") {
 		return http.StatusBadRequest, errors.New("missing websocket upgrade headers")
 	}
-	if strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key")) == "" {
-		return http.StatusBadRequest, errors.New("missing Sec-WebSocket-Key")
+	ver := strings.TrimSpace(r.Header.Get("Sec-WebSocket-Version"))
+	if ver == "" {
+		return http.StatusBadRequest, errors.New("missing Sec-WebSocket-Version")
+	}
+	if ver != "13" {
+		return http.StatusUpgradeRequired, errors.New("unsupported Sec-WebSocket-Version")
+	}
+	key := strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key"))
+	decoded, err := base64.StdEncoding.DecodeString(key)
+	if key == "" || err != nil || len(decoded) != 16 {
+		return http.StatusBadRequest, errors.New("invalid Sec-WebSocket-Key")
 	}
 	return 0, nil
 }
@@ -70,6 +82,9 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (*WSConn, error) {
 	if status, err := ValidateUpgradeRequest(r); err != nil {
 		if status == http.StatusMethodNotAllowed {
 			w.Header().Set("Allow", http.MethodGet)
+		}
+		if status == http.StatusUpgradeRequired {
+			w.Header().Set("Sec-WebSocket-Version", "13")
 		}
 		http.Error(w, err.Error(), status)
 		return nil, err
@@ -83,6 +98,7 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (*WSConn, error) {
 	if err != nil {
 		return nil, err
 	}
+	_ = conn.SetWriteDeadline(time.Now().Add(DefaultWriteTimeout))
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
@@ -95,15 +111,44 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (*WSConn, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	return &WSConn{rw: conn, br: rw.Reader}, nil
+	_ = conn.SetWriteDeadline(time.Time{})
+	return &WSConn{rw: conn, br: rw.Reader, writeTimeout: DefaultWriteTimeout}, nil
 }
 
 func (c *WSConn) Close() error { return c.rw.Close() }
 
 func (c *WSConn) SetReadDeadline(t time.Time) error { return c.rw.SetReadDeadline(t) }
 
+// SetReadTimeout 为后续每帧读取启用滑动读超时（<=0 表示不自动刷新）。
+func (c *WSConn) SetReadTimeout(d time.Duration) {
+	c.rmu.Lock()
+	c.readTimeout = d
+	c.rmu.Unlock()
+	if d > 0 {
+		_ = c.rw.SetReadDeadline(time.Now().Add(d))
+	} else {
+		_ = c.rw.SetReadDeadline(time.Time{})
+	}
+}
+
+func (c *WSConn) SetWriteTimeout(d time.Duration) {
+	c.wmu.Lock()
+	c.writeTimeout = d
+	c.wmu.Unlock()
+}
+
+func (c *WSConn) refreshReadDeadline() {
+	c.rmu.Lock()
+	d := c.readTimeout
+	c.rmu.Unlock()
+	if d > 0 {
+		_ = c.rw.SetReadDeadline(time.Now().Add(d))
+	}
+}
+
 func (c *WSConn) ReadMessage() (byte, []byte, error) {
 	for {
+		c.refreshReadDeadline()
 		var head [2]byte
 		if _, err := io.ReadFull(c.br, head[:]); err != nil {
 			return 0, nil, err
@@ -139,7 +184,7 @@ func (c *WSConn) ReadMessage() (byte, []byte, error) {
 		}
 
 		isControl := opcode >= 0x8
-		if isControl && length > wsControlMaxLen {
+		if isControl && length > WSControlMaxLen {
 			_ = c.WriteClose(wsCloseProtocolError, "control frame payload too large")
 			return 0, nil, errors.New("websocket control frame too large")
 		}
@@ -180,21 +225,29 @@ func (c *WSConn) ReadMessage() (byte, []byte, error) {
 }
 
 func (c *WSConn) WriteClose(code uint16, reason string) error {
-	if len(reason) > int(wsControlMaxLen)-2 {
-		reason = reason[:int(wsControlMaxLen)-2]
+	if len(reason) > int(WSControlMaxLen)-2 {
+		reason = reason[:int(WSControlMaxLen)-2]
 	}
 	payload := make([]byte, 2+len(reason))
 	binary.BigEndian.PutUint16(payload[:2], code)
 	copy(payload[2:], reason)
-	_ = c.rw.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	err := c.WriteMessage(wsOpcodeClose, payload)
-	_ = c.rw.SetWriteDeadline(time.Time{})
-	return err
+	return c.writeMessageWithTimeout(wsOpcodeClose, payload, 2*time.Second)
 }
 
 func (c *WSConn) WriteMessage(opcode byte, payload []byte) error {
+	return c.writeMessageWithTimeout(opcode, payload, 0)
+}
+
+func (c *WSConn) writeMessageWithTimeout(opcode byte, payload []byte, override time.Duration) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	timeout := override
+	if timeout <= 0 {
+		timeout = c.writeTimeout
+	}
+	if timeout <= 0 {
+		timeout = DefaultWriteTimeout
+	}
 	var head [10]byte
 	head[0] = 0x80 | opcode
 	n := len(payload)
@@ -214,7 +267,9 @@ func (c *WSConn) WriteMessage(opcode byte, payload []byte) error {
 	frame := make([]byte, headLen+n)
 	copy(frame[:headLen], head[:headLen])
 	copy(frame[headLen:], payload)
+	_ = c.rw.SetWriteDeadline(time.Now().Add(timeout))
 	_, err := c.rw.Write(frame)
+	_ = c.rw.SetWriteDeadline(time.Time{})
 	return err
 }
 
@@ -232,7 +287,12 @@ func (c *WSConn) ReadAppFrame() (byte, []byte, error) {
 			return 0, nil, err
 		}
 		if frameType == FramePing {
-			_ = c.WriteAppFrame(FramePong, body)
+			if uint64(len(body)) > WSControlMaxLen {
+				body = body[:WSControlMaxLen]
+			}
+			if err := c.WriteAppFrame(FramePong, body); err != nil {
+				return 0, nil, err
+			}
 			continue
 		}
 		return frameType, body, nil

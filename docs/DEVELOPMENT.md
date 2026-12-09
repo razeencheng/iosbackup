@@ -25,7 +25,9 @@ go list -m all
 | Location | Responsibility |
 |---|---|
 | `cmd/iosbackup` | Executable entry point, process signals, application startup |
+| `cmd/iosbk-connector` | Standalone desktop CLI bridging local usbmuxd/AMDS to the NAS over WebSocket (stdlib-only) |
 | `internal/app` | Orchestration, HTTP/API, device state, backups, scheduling, templates, and static assets |
+| `internal/connector` | Remote USB connector session management, WebSocket/usbmux bridge, and framed wire protocol |
 | `internal/config` | Startup parameter and path parsing/validation |
 | `internal/i18n` | Shared language negotiation and API message resources |
 | `internal/notification` | Notification manager, message types, channel adapters |
@@ -33,6 +35,7 @@ go list -m all
 | `internal/persistence` | Atomic file writes and secret-storage support |
 | `internal/boundedio` | Bounded output and line-reading utilities |
 | `internal/buildinfo` | Build identity and version information |
+| `tools/idevice_wifi_sync.c` | Container helper binary toggling `EnableWifiConnections` on paired devices |
 | `release/manifest.env` | Central release version, date, and source metadata |
 | `scripts`, `.github/workflows` | Tests, public-tree/license checks, build and release workflows |
 

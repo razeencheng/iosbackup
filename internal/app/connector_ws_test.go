@@ -88,7 +88,7 @@ func TestConnectorTunnelEndToEndAndSingleUseToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := app.connector.ExchangeCode(code, time.Now(), app.signConnectorToken)
+	_, token, err := app.connector.ExchangeCode(code, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestConnectorTunnelRejectsProtocolVersionMismatch(t *testing.T) {
 	app.csrfManager = newEphemeralCSRFManager()
 	app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) { return nil, nil }
 	sid, code, _, _ := app.connector.CreateSession(time.Now())
-	_, token, _ := app.connector.ExchangeCode(code, time.Now(), app.signConnectorToken)
+	_, token, _ := app.connector.ExchangeCode(code, time.Now())
 
 	srv := httptest.NewServer(http.HandlerFunc(app.handleConnectorWS))
 	defer srv.Close()
@@ -185,7 +185,7 @@ func TestConnectorSingleStreamWriteFailureDoesNotKillTunnel(t *testing.T) {
 	app.connectorHeartbeatInterval = 50 * time.Millisecond
 
 	sid, code, _, _ := app.connector.CreateSession(time.Now())
-	_, token, _ := app.connector.ExchangeCode(code, time.Now(), app.signConnectorToken)
+	_, token, _ := app.connector.ExchangeCode(code, time.Now())
 
 	srv := httptest.NewServer(http.HandlerFunc(app.handleConnectorWS))
 	defer srv.Close()
@@ -247,6 +247,141 @@ func TestConnectorSingleStreamWriteFailureDoesNotKillTunnel(t *testing.T) {
 			return
 		}
 	}
+}
+
+func TestConnectorTunnelClosesOnSilentPeer(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) { return nil, nil }
+	app.connectorHeartbeatInterval = 30 * time.Millisecond
+
+	sid, code, _, _ := app.connector.CreateSession(time.Now())
+	_, token, _ := app.connector.ExchangeCode(code, time.Now())
+
+	srv := httptest.NewServer(http.HandlerFunc(app.handleConnectorWS))
+	defer srv.Close()
+	base := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	conn, _, err := wsTestDial(base+"/connector/ws", token)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.Close()
+	tunnel := &testTunnel{ws: conn}
+	claimBody, _ := json.Marshal(connector.ClaimPayload{SessionID: sid, ProtocolVersion: connector.ProtocolVersion})
+	if err := tunnel.writeAppFrame(connector.FrameClaim, claimBody); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := tunnel.readAppFrame(); err != nil {
+		t.Fatalf("claim ack: %v", err)
+	}
+
+	// 客户端保持静默不回 Pong，服务端应在约 3x heartbeat 后自动断开并释放槽位。
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !app.remoteDeviceConnected() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("silent peer tunnel was not closed by server read timeout")
+}
+
+func TestConnectorWSRejectsUnsupportedWebSocketVersion(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	srv := httptest.NewServer(http.HandlerFunc(app.handleConnectorWS))
+	defer srv.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/connector/ws", nil)
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Sec-WebSocket-Version", "8")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUpgradeRequired || resp.Header.Get("Sec-WebSocket-Version") != "13" {
+		t.Fatalf("got status=%d version=%q, want 426 + 13", resp.StatusCode, resp.Header.Get("Sec-WebSocket-Version"))
+	}
+}
+
+func TestConnectorClaimPopulatesActiveTunnelAndDisconnectEndpoint(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) { return nil, nil }
+
+	sid, code, _, err := app.connector.CreateSession(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := app.connector.ExchangeCode(code, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/connector/ws", app.handleConnectorWS)
+	mux.HandleFunc("/api/connector/disconnect", app.handleConnectorDisconnect)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	base := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	conn, _, err := wsTestDial(base+"/connector/ws", token)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.Close()
+
+	tunnel := &testTunnel{ws: conn}
+	claimBody, _ := json.Marshal(connector.ClaimPayload{
+		SessionID:       sid,
+		ProtocolVersion: connector.ProtocolVersion,
+		Hostname:        "WIN-BOX",
+		OS:              "windows",
+		Arch:            "amd64",
+		Version:         "v1.5.7",
+	})
+	if err := tunnel.writeAppFrame(connector.FrameClaim, claimBody); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, _, err := tunnel.readAppFrame(); err != nil {
+		t.Fatalf("claim ack: %v", err)
+	}
+
+	app.mu.Lock()
+	app.devices["REMOTE-DEV-1"] = &device{
+		UDID: "REMOTE-DEV-1", Name: "Test iPhone", Connection: connectTypeUSB, IsOnline: true, remoteConnection: true,
+	}
+	app.mu.Unlock()
+
+	snap := app.buildStatusSnapshot()
+	if len(snap.ActiveConnectors) != 1 {
+		t.Fatalf("expected 1 active connector, got %+v", snap.ActiveConnectors)
+	}
+	got := snap.ActiveConnectors[0]
+	if got.Hostname != "WIN-BOX" || got.OS != "windows" || got.Arch != "amd64" || got.Version != "v1.5.7" || got.DeviceCount != 1 || len(got.Devices) != 1 || got.Devices[0] != "Test iPhone" {
+		t.Fatalf("unexpected active connector view: %+v", got)
+	}
+
+	// 通过断开端点主动关闭在线隧道。
+	req := httptest.NewRequest(http.MethodPost, "/api/connector/disconnect", nil)
+	req.Header.Set("X-IOSBK-CSRF", app.csrfManager.Token())
+	rec := httptest.NewRecorder()
+	app.handleConnectorDisconnect(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disconnect status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(app.buildStatusSnapshot().ActiveConnectors) == 0 && !app.remoteDeviceConnected() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("active connector was not cleared after disconnect")
 }
 
 type testWSConn struct {

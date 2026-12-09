@@ -23,7 +23,7 @@ Use this experimental feature when your NAS or container host has no usable USB 
 
 1. `iosbk-connector` bridges your computer's local muxer (Windows AMDS `tcp://127.0.0.1:27015` or macOS/Linux `/var/run/usbmuxd`) to the NAS over a WebSocket tunnel.
 2. Inside the container, `remote-mux-bridge` listens on `/var/run/usbmuxd-remote`. Container commands (`idevice_id`, `idevicepair`, `ideviceinfo`, `idevicebackup2`, and `idevice_wifi_sync`) talk to that socket through `USBMUXD_SOCKET_ADDRESS`, just as if the device were plugged into the NAS.
-3. The authenticated Web UI generates a one-time 8-character pairing code (31-character alphabet, 10-minute lifetime, single-use). `iosbk-connector` exchanges the code for a single-use HMAC session token and authenticates the tunnel with an `Authorization: Bearer` header.
+3. The authenticated Web UI generates a one-time 8-character pairing code (31-character alphabet, 10-minute lifetime, single-use). `iosbk-connector` exchanges the code for a single-use 256-bit random session token and authenticates the tunnel with an `Authorization: Bearer` header.
 4. After pairing succeeds, the container runs `idevice_wifi_sync on` to enable `EnableWifiConnections` on the device and requests the device's pairing record (`<UDID>.plist`) from the computer if the NAS does not already have one.
 
 ## Enable the connector
@@ -41,19 +41,25 @@ When enabled, an **Add device** item appears in the top-bar menu and in the empt
 
 ## Pair and back up a device
 
+![Add device (Remote USB connector) dialog showing an active connector and platform selector](images/21-iosbk-connector-en.png)
+
 1. **In the Web UI**, open **Add device** and select the computer's operating system (Windows, macOS, or Linux). The page creates a session and displays a one-line install and connect command.
 2. **On the computer**, unlock the iPhone or iPad, plug it in with a data-capable USB cable, and run the command shown on the page:
-   - Windows (PowerShell 5.1 or newer):
+   - Windows — open **PowerShell** (5.1 or newer; do not run this in Command Prompt `cmd.exe`):
      ```powershell
      powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((iwr 'http://<NAS>:9000/static/connector/install.ps1' -UseBasicParsing))) -Server 'http://<NAS>:9000' -Code '<CODE>' -Version 'vX.Y.Z'"
      ```
-   - macOS or Linux:
+   - macOS or Linux — open **Terminal**:
      ```bash
-     curl -fsSL http://<NAS>:9000/static/connector/install.sh | sh -s -- --server http://<NAS>:9000 --code <CODE> --version vX.Y.Z
+     curl -fsSL 'http://<NAS>:9000/static/connector/install.sh' | sh -s -- --server 'http://<NAS>:9000' --code '<CODE>' --version 'vX.Y.Z'
      ```
    The installer downloads `iosbk-connector` and `iosbk-connector-sha256sums.txt` from the matching GitHub Release tag (falling back to `releases/latest/download` for non-release builds, or using `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL` when configured), verifies the SHA-256 checksum, reuses an already-installed matching version when present, and runs `iosbk-connector connect`.
 3. **On the iPhone or iPad**, tap **Trust** and enter the device passcode when prompted.
 4. **In the Web UI**, wait until the dialog reports **Pairing complete**. Keep the cable connected if you want to run the first full USB backup over the tunnel, or unplug the cable and continue with [Wi-Fi backups](wifi.md).
+
+## Manage the connected connector
+
+Open **Add device** at any time to check the **Connected connectors** panel at the top of the dialog. It lists the currently connected computer (hostname or platform, client IP, connection time, and bridged USB devices). Only one active connector tunnel is supported at a time; click **Disconnect** (or stop `iosbk-connector` in the terminal with `Ctrl+C`) before connecting a different computer.
 
 ## Requirements and limits
 
@@ -61,16 +67,16 @@ When enabled, an **Add device** item appears in the top-bar menu and in the empt
 - Windows requires the Apple Mobile Device Service (AMDS) listening on `127.0.0.1:27015`. Install **Apple Devices** from the Microsoft Store (`winget install 9NP83LWLPZ9K --source msstore` or `https://apps.microsoft.com/detail/9np83lwlpz9k`) or **iTunes for Windows** (`https://www.apple.com/itunes/download/win64`), and open it once so AMDS is running.
 - macOS ships with `usbmuxd`. Linux requires `usbmuxd` installed and running (for example `sudo apt install usbmuxd && sudo systemctl enable --now usbmuxd`).
 - For self-signed HTTPS servers, pass `--insecure` (`-Insecure` on Windows) only on a trusted LAN.
-- Only one active connector tunnel is allowed at a time. Up to 8 pending sessions can exist concurrently. Pairing codes expire after 10 minutes and cannot be reused.
-- On macOS, `/var/db/lockdown` is root-only. USB pairing works as a regular user, but transferring the pairing record for Wi-Fi sync requires administrator rights. When that happens, both the terminal and the Web UI show the exact `sudo iosbk-connector connect` command to run with a fresh pairing code.
+- Only one active connector tunnel is allowed at a time. Up to 8 pending sessions can exist concurrently. Pairing codes expire after 10 minutes and cannot be reused. Open **Add device** to view the currently connected connector (hostname, OS, IP, bridged devices) and disconnect it before switching to another computer.
+- Pairing record transfer queries the local `usbmuxd` / AMDS daemon via its `ReadPairRecord` RPC first, so regular user privileges are usually sufficient on macOS, Windows, and Linux without needing `sudo` or Full Disk Access. Only if the local muxer does not return the record does `iosbk-connector` fall back to reading the system lockdown directory (where macOS restricts `/var/db/lockdown` to root + Full Disk Access and prints the exact `sudo <path-to-iosbk-connector> connect` command when needed).
 - If the computer cannot reach GitHub directly, host the release binaries and `iosbk-connector-sha256sums.txt` on an internal HTTP(S) server and set `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL`, or download `iosbk-connector` manually from GitHub Releases and run `iosbk-connector connect --server <URL> --code <CODE>`.
 
 ## Security boundaries
 
 - Pairing codes are shown only in the authenticated Web UI, stored only as SHA-256 hashes, and consumed on first exchange.
-- Session tokens are HMAC-SHA256 signed using a key derived from the server's CSRF secret (failing closed if unavailable), transmitted only in the `Authorization: Bearer` header, single-use, and invalidated when the tunnel closes or reaches a terminal state.
-- The tunnel uses a framed binary protocol over WebSocket (`[magic 0xA7][type:1B][len:4B BE][payload]`, protocol version `1`) carrying only usbmux streams and control messages.
-- Pairing record installation on the NAS rejects `SystemConfiguration`, accepts only UDIDs explicitly requested during the current session, validates size and plist structure, writes atomically with `0600` permissions, and never overwrites an existing local pairing record.
+- Session tokens are cryptographically random 256-bit opaque secrets stored on the server only as SHA-256 hashes (compared in constant time), transmitted only in the `Authorization: Bearer` header, single-use, and invalidated when the tunnel is reserved, closes, or reaches a terminal state.
+- The tunnel uses a framed binary protocol over WebSocket (`[magic 0xA7][type:1B][len:4B BE][payload]`, protocol version `1`) carrying only usbmux streams and control messages, with sliding read/write deadlines and RFC 6455 handshake validation.
+- Pairing record installation on the NAS rejects `SystemConfiguration`, accepts only UDIDs explicitly requested during the current session, validates size and XML/binary `bplist00` plist structure, writes atomically with `0600` permissions, and never overwrites an existing local pairing record.
 
 ## Packaging and distribution
 

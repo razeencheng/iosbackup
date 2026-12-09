@@ -140,6 +140,7 @@ type statusSnapshot struct {
 	BackupInProgress   int                    `json:"backup_in_progress"`
 	RemovedDeviceCount int                    `json:"removed_device_count"`
 	ConnectorSession   *connector.SessionView `json:"connector_session,omitempty"`
+	ActiveConnectors   []connectorTunnelView  `json:"active_connectors,omitempty"`
 	Version            string                 `json:"version"` // 构建版本；前端比对以检测「已部署新版本」（SSE 重连即拿到新版本）
 }
 
@@ -181,6 +182,7 @@ func lastBackupStr(t time.Time) string {
 // buildStatusSnapshot 在读锁下生成当前快照（排序与 handleHome 一致）。
 func (app *application) buildStatusSnapshot() statusSnapshot {
 	connectorSession := app.connectorStatusSnapshot()
+	activeTunnel := app.activeConnectorTunnelSnapshot()
 	app.mu.RLock()
 	defer app.mu.RUnlock()
 	devs := make([]deviceStatusDTO, 0, len(app.devices))
@@ -298,6 +300,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 		BackupInProgress:   len(app.backupInProgress),
 		RemovedDeviceCount: removedDeviceCount,
 		ConnectorSession:   connectorSession,
+		ActiveConnectors:   app.decorateActiveConnectorsUnsafe(activeTunnel),
 		Version:            buildinfo.Version,
 	}
 }
@@ -455,10 +458,10 @@ func (app *application) applyPresenceSnapshot(online map[string]*device, now tim
 // 优先覆盖同 UDID 的 Wi-Fi 记录，但正在运行的 Wi-Fi 命令仍必须以 netmuxd 是否看见设备
 // 为准，不能因为用户中途插入 USB 就把健康的 Wi-Fi 任务误判为离线。
 func (app *application) applyPresenceSnapshotWithNetwork(online, networkOnline map[string]*device, now time.Time) (newOnline, configCreated bool) {
-	return app.applyPresenceSnapshotValid(online, networkOnline, now, [2]bool{true, true}, 0)
+	return app.applyPresenceSnapshotValid(online, networkOnline, now, [3]bool{true, true, true}, 0)
 }
 
-func (app *application) applyPresenceSnapshotValid(online, networkOnline map[string]*device, now time.Time, valid [2]bool, revision uint64) (newOnline, configCreated bool) {
+func (app *application) applyPresenceSnapshotValid(online, networkOnline map[string]*device, now time.Time, valid [3]bool, revision uint64) (newOnline, configCreated bool) {
 	grace := app.runtimeConfig.DeviceDisconnectGrace
 	if grace <= 0 {
 		grace = defaultRuntimeConfig().DeviceDisconnectGrace
@@ -527,6 +530,8 @@ func (app *application) applyPresenceSnapshotValid(online, networkOnline map[str
 		backend := connectionUSB
 		if isNetworkConnection(d.Connection) {
 			backend = connectionWiFi
+		} else if d.remoteConnection {
+			backend = connectionRemote
 		}
 		known := listed || valid[backend]
 		d.PresenceUnknown = !known

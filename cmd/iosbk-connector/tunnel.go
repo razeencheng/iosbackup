@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // RFC 6455 Sec-WebSocket-Accept requires SHA-1
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
@@ -15,15 +14,19 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"iosbackup/internal/connector"
 )
 
-const wsControlMaxLen uint64 = 125
-
 type wsClient struct {
-	conn net.Conn
-	br   *bufio.Reader
-	wmu  sync.Mutex
+	conn         net.Conn
+	br           *bufio.Reader
+	wmu          sync.Mutex
+	rmu          sync.Mutex
+	readTimeout  time.Duration
+	writeTimeout time.Duration
 }
 
 func wsDialAddress(u *url.URL) (string, error) {
@@ -70,6 +73,9 @@ func wsDial(rawURL, bearerToken string, skipVerify bool) (*wsClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 握手阶段统一受 dialTimeout 限制，避免半开或异常代理永久阻塞。
+	_ = conn.SetDeadline(time.Now().Add(dialTimeout))
+
 	keyRaw := make([]byte, 16)
 	if _, err := rand.Read(keyRaw); err != nil {
 		_ = conn.Close()
@@ -101,11 +107,17 @@ func wsDial(rawURL, bearerToken string, skipVerify bool) (*wsClient, error) {
 		_ = conn.Close()
 		return nil, wsUpgradeRejectedError(resp.StatusCode)
 	}
-	if resp.Header.Get("Sec-WebSocket-Accept") != wsClientAccept(key) {
+	if !connector.HeaderHasToken(resp.Header.Values("Upgrade"), "websocket") ||
+		!connector.HeaderHasToken(resp.Header.Values("Connection"), "upgrade") {
+		_ = conn.Close()
+		return nil, fmt.Errorf("websocket upgrade response missing Upgrade/Connection headers")
+	}
+	if resp.Header.Get("Sec-WebSocket-Accept") != connector.ComputeWebSocketAccept(key) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("websocket accept mismatch")
 	}
-	return &wsClient{conn: conn, br: br}, nil
+	_ = conn.SetDeadline(time.Time{})
+	return &wsClient{conn: conn, br: br, writeTimeout: connector.DefaultWriteTimeout}, nil
 }
 
 func wsUpgradeRejectedError(status int) error {
@@ -121,17 +133,32 @@ func wsUpgradeRejectedError(status int) error {
 	}
 }
 
-func wsClientAccept(key string) string {
-	h := sha1.New()
-	h.Write([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-	return base64.StdEncoding.EncodeToString(h.Sum(nil))
-}
-
 func (c *wsClient) Close() error                      { return c.conn.Close() }
 func (c *wsClient) SetReadDeadline(t time.Time) error { return c.conn.SetReadDeadline(t) }
 
+func (c *wsClient) SetReadTimeout(d time.Duration) {
+	c.rmu.Lock()
+	c.readTimeout = d
+	c.rmu.Unlock()
+	if d > 0 {
+		_ = c.conn.SetReadDeadline(time.Now().Add(d))
+	} else {
+		_ = c.conn.SetReadDeadline(time.Time{})
+	}
+}
+
+func (c *wsClient) refreshReadDeadline() {
+	c.rmu.Lock()
+	d := c.readTimeout
+	c.rmu.Unlock()
+	if d > 0 {
+		_ = c.conn.SetReadDeadline(time.Now().Add(d))
+	}
+}
+
 func (c *wsClient) readMessage() (byte, []byte, error) {
 	for {
+		c.refreshReadDeadline()
 		var head [2]byte
 		if _, err := io.ReadFull(c.br, head[:]); err != nil {
 			return 0, nil, err
@@ -163,10 +190,10 @@ func (c *wsClient) readMessage() (byte, []byte, error) {
 			length = binary.BigEndian.Uint64(ext[:])
 		}
 		isControl := opcode >= 0x8
-		if isControl && length > wsControlMaxLen {
+		if isControl && length > connector.WSControlMaxLen {
 			return 0, nil, errors.New("websocket control frame too large")
 		}
-		if length > frameMaxPayload {
+		if length > connector.FrameMaxPayload {
 			return 0, nil, errors.New("websocket message too large")
 		}
 
@@ -195,6 +222,10 @@ func (c *wsClient) readMessage() (byte, []byte, error) {
 func (c *wsClient) writeMessage(opcode byte, payload []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	timeout := c.writeTimeout
+	if timeout <= 0 {
+		timeout = connector.DefaultWriteTimeout
+	}
 	var mask [4]byte
 	if _, err := rand.Read(mask[:]); err != nil {
 		return err
@@ -222,23 +253,21 @@ func (c *wsClient) writeMessage(opcode byte, payload []byte) error {
 	for i := range payload {
 		frame[headLen+i] = payload[i] ^ mask[i%4]
 	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(timeout))
 	_, err := c.conn.Write(frame)
+	_ = c.conn.SetWriteDeadline(time.Time{})
 	return err
 }
 
 type tunnelConn struct {
-	ws *wsClient
+	ws        *wsClient
+	muxerAddr string
 }
 
 func newTunnelConn(ws *wsClient) *tunnelConn { return &tunnelConn{ws: ws} }
 
 func (t *tunnelConn) writeAppFrame(ft byte, body []byte) error {
-	out := make([]byte, 6+len(body))
-	out[0] = frameMagic
-	out[1] = ft
-	binary.BigEndian.PutUint32(out[2:6], uint32(len(body)))
-	copy(out[6:], body)
-	return t.ws.writeMessage(0x2, out)
+	return t.ws.writeMessage(0x2, connector.EncodeAppFrame(ft, body))
 }
 
 func (t *tunnelConn) readAppFrame() (byte, []byte, error) {
@@ -250,17 +279,17 @@ func (t *tunnelConn) readAppFrame() (byte, []byte, error) {
 		if opcode == 0x8 {
 			return 0, nil, fmt.Errorf("server closed tunnel")
 		}
-		if len(payload) < 6 || payload[0] != frameMagic {
-			return 0, nil, fmt.Errorf("invalid frame from server")
+		ft, body, err := connector.ParseAppFrame(payload)
+		if err != nil {
+			return 0, nil, fmt.Errorf("invalid frame from server: %w", err)
 		}
-		length := uint64(binary.BigEndian.Uint32(payload[2:6]))
-		if length > frameMaxPayload || length != uint64(len(payload)-6) {
-			return 0, nil, fmt.Errorf("invalid frame length")
-		}
-		ft := payload[1]
-		body := payload[6:]
-		if ft == framePing {
-			_ = t.writeAppFrame(framePong, body)
+		if ft == connector.FramePing {
+			if uint64(len(body)) > connector.WSControlMaxLen {
+				body = body[:connector.WSControlMaxLen]
+			}
+			if err := t.writeAppFrame(connector.FramePong, body); err != nil {
+				return 0, nil, err
+			}
 			continue
 		}
 		return ft, body, nil
@@ -268,13 +297,61 @@ func (t *tunnelConn) readAppFrame() (byte, []byte, error) {
 }
 
 type muxStream struct {
-	id    uint32
-	conn  net.Conn
-	t     *tunnelConn
-	table *streamTable
+	id              uint32
+	conn            net.Conn
+	t               *tunnelConn
+	table           *streamTable
+	writeCh         chan []byte
+	done            chan struct{}
+	closeOnce       sync.Once
+	remoteCloseOnce sync.Once
+	remoteClosed    atomic.Bool
+}
+
+func (m *muxStream) close(remote bool) {
+	if remote {
+		m.remoteClosed.Store(true)
+	}
+	m.closeOnce.Do(func() {
+		close(m.done)
+		_ = m.conn.Close()
+	})
+}
+
+// finishRemoteWrites 标记对端已关闭写方向，通知 pumpIn 在排空 writeCh 剩余数据后再关闭本地连接。
+func (m *muxStream) finishRemoteWrites() {
+	m.remoteClosed.Store(true)
+	m.remoteCloseOnce.Do(func() {
+		close(m.writeCh)
+	})
+}
+
+func (m *muxStream) enqueue(data []byte, cancel <-chan struct{}) bool {
+	select {
+	case m.writeCh <- data:
+		return true
+	case <-m.done:
+		return false
+	case <-cancel:
+		return false
+	default:
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case m.writeCh <- data:
+		return true
+	case <-m.done:
+		return false
+	case <-cancel:
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 
 func (t *tunnelConn) pump(muxerAddr string) error {
+	t.muxerAddr = muxerAddr
 	network, address := parseAddr(muxerAddr)
 	streams := newStreamTable()
 
@@ -284,13 +361,19 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 		err  error
 	}
 	frames := make(chan incoming, 32)
+	wsDone := make(chan struct{})
+	var wsDoneOnce sync.Once
+	closeWSDone := func() { wsDoneOnce.Do(func() { close(wsDone) }) }
 	go func() {
+		defer closeWSDone()
 		for {
 			ft, body, err := t.readAppFrame()
-			frames <- incoming{ft, body, err}
 			if err != nil {
+				closeWSDone()
+				frames <- incoming{err: err}
 				return
 			}
+			frames <- incoming{ft: ft, body: body}
 		}
 	}()
 
@@ -300,54 +383,40 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 			return item.err
 		}
 		switch item.ft {
-		case frameMuxData:
-			id, data, ok := splitStream(item.body)
+		case connector.FrameMuxOpen:
+			id, _, ok := connector.SplitStreamBody(item.body)
+			if !ok || id == connector.ControlStreamID {
+				continue
+			}
+			if _, err := streams.open(id, network, address, t); err != nil {
+				_ = t.writeAppFrame(connector.FrameMuxClose, connector.EncodeStreamBody(id, nil))
+			}
+		case connector.FrameMuxData:
+			id, data, ok := connector.SplitStreamBody(item.body)
 			if !ok {
 				continue
 			}
-			if id == controlStreamID {
+			if id == connector.ControlStreamID {
 				t.handleControlMessage(data)
 				continue
 			}
-			stream, err := streams.getOrCreate(id, network, address, t)
-			if err != nil {
-				_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
+			// 仅向已打开流写入；迟到或已关闭流的数据直接丢弃，不复活新连接。
+			stream := streams.get(id)
+			if stream == nil {
 				continue
 			}
-			if _, err := stream.conn.Write(data); err != nil {
-				streams.remove(id)
-				_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
+			if !stream.enqueue(data, wsDone) {
+				streams.closeLocal(id)
 			}
-		case frameMuxClose:
-			id, _, ok := splitStream(item.body)
-			if ok && id != controlStreamID {
-				streams.remove(id)
-			}
-		case frameMuxOpen:
-			id, _, ok := splitStream(item.body)
-			if !ok || id == controlStreamID {
-				continue
-			}
-			if _, err := streams.getOrCreate(id, network, address, t); err != nil {
-				_ = t.writeAppFrame(frameMuxClose, streamIDBody(id))
+		case connector.FrameMuxClose:
+			id, _, ok := connector.SplitStreamBody(item.body)
+			if ok && id != connector.ControlStreamID {
+				streams.closeRemote(id)
 			}
 		}
 	}
 	streams.closeAll()
 	return nil
-}
-
-func splitStream(body []byte) (uint32, []byte, bool) {
-	if len(body) < 4 {
-		return 0, nil, false
-	}
-	return binary.BigEndian.Uint32(body[:4]), body[4:], true
-}
-
-func streamIDBody(id uint32) []byte {
-	body := make([]byte, 4)
-	binary.BigEndian.PutUint32(body, id)
-	return body
 }
 
 type streamTable struct {
@@ -359,7 +428,14 @@ func newStreamTable() *streamTable {
 	return &streamTable{streams: make(map[uint32]*muxStream)}
 }
 
-func (s *streamTable) getOrCreate(id uint32, network, address string, t *tunnelConn) (*muxStream, error) {
+func (s *streamTable) get(id uint32) *muxStream {
+	s.mu.Lock()
+	stream := s.streams[id]
+	s.mu.Unlock()
+	return stream
+}
+
+func (s *streamTable) open(id uint32, network, address string, t *tunnelConn) (*muxStream, error) {
 	s.mu.Lock()
 	if stream, ok := s.streams[id]; ok {
 		s.mu.Unlock()
@@ -370,7 +446,14 @@ func (s *streamTable) getOrCreate(id uint32, network, address string, t *tunnelC
 	if err != nil {
 		return nil, err
 	}
-	stream := &muxStream{id: id, conn: conn, t: t, table: s}
+	stream := &muxStream{
+		id:      id,
+		conn:    conn,
+		t:       t,
+		table:   s,
+		writeCh: make(chan []byte, 64),
+		done:    make(chan struct{}),
+	}
 	s.mu.Lock()
 	if existing, ok := s.streams[id]; ok {
 		s.mu.Unlock()
@@ -379,17 +462,36 @@ func (s *streamTable) getOrCreate(id uint32, network, address string, t *tunnelC
 	}
 	s.streams[id] = stream
 	s.mu.Unlock()
+	go stream.pumpIn()
 	go stream.pumpOut()
 	return stream, nil
 }
 
-func (s *streamTable) remove(id uint32) {
+func (s *streamTable) remove(id uint32, target *muxStream) {
+	s.mu.Lock()
+	if s.streams[id] == target {
+		delete(s.streams, id)
+	}
+	s.mu.Unlock()
+}
+
+func (s *streamTable) closeLocal(id uint32) {
 	s.mu.Lock()
 	stream := s.streams[id]
 	delete(s.streams, id)
 	s.mu.Unlock()
 	if stream != nil {
-		_ = stream.conn.Close()
+		stream.close(false)
+	}
+}
+
+func (s *streamTable) closeRemote(id uint32) {
+	s.mu.Lock()
+	stream := s.streams[id]
+	delete(s.streams, id)
+	s.mu.Unlock()
+	if stream != nil {
+		stream.finishRemoteWrites()
 	}
 }
 
@@ -402,23 +504,45 @@ func (s *streamTable) closeAll() {
 	s.streams = make(map[uint32]*muxStream)
 	s.mu.Unlock()
 	for _, stream := range streams {
-		_ = stream.conn.Close()
+		stream.close(true)
+	}
+}
+
+func (m *muxStream) pumpIn() {
+	for {
+		select {
+		case <-m.done:
+			return
+		case data, ok := <-m.writeCh:
+			if !ok {
+				// 已排空 MUX_CLOSE 之前的所有待写数据，现在安全关闭本地 muxer 连接。
+				m.close(true)
+				return
+			}
+			_ = m.conn.SetWriteDeadline(time.Now().Add(connector.DefaultWriteTimeout))
+			_, err := m.conn.Write(data)
+			_ = m.conn.SetWriteDeadline(time.Time{})
+			if err != nil {
+				m.table.closeLocal(m.id)
+				return
+			}
+		}
 	}
 }
 
 func (m *muxStream) pumpOut() {
 	defer func() {
-		m.table.remove(m.id)
-		_ = m.t.writeAppFrame(frameMuxClose, streamIDBody(m.id))
+		m.table.remove(m.id, m)
+		m.close(false)
+		if !m.remoteClosed.Load() {
+			_ = m.t.writeAppFrame(connector.FrameMuxClose, connector.EncodeStreamBody(m.id, nil))
+		}
 	}()
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := m.conn.Read(buf)
 		if n > 0 {
-			body := make([]byte, 4+n)
-			binary.BigEndian.PutUint32(body[:4], m.id)
-			copy(body[4:], buf[:n])
-			if err := m.t.writeAppFrame(frameMuxData, body); err != nil {
+			if err := m.t.writeAppFrame(connector.FrameMuxData, connector.EncodeStreamBody(m.id, buf[:n])); err != nil {
 				return
 			}
 		}
@@ -427,8 +551,6 @@ func (m *muxStream) pumpOut() {
 		}
 	}
 }
-
-const controlStreamID uint32 = 0
 
 type controlRequest struct {
 	Op    string   `json:"op"`
@@ -442,28 +564,26 @@ func (t *tunnelConn) handleControlMessage(data []byte) {
 	}
 	switch req.Op {
 	case "need-pair-records":
-		records, err := readPairRecords(req.UDIDs)
-		if err != nil {
-			fmt.Fprintf(stderrWriter, "\nwarning: %v\n\n", err)
-			t.writeControl(map[string]any{
-				"op":    "pair-record-error",
-				"kind":  "permission",
-				"udids": req.UDIDs,
-				"error": err.Error(),
-			})
-			return
+		res := readPairRecordsWithMuxer(t.muxerAddr, req.UDIDs)
+		for _, rec := range res.Found {
+			t.writeControl(encodePairRecord(rec))
 		}
-		if len(records) == 0 {
+		if len(res.Missing) > 0 {
 			t.writeControl(map[string]any{
 				"op":    "pair-record-error",
 				"kind":  "missing",
-				"udids": req.UDIDs,
+				"udids": res.Missing,
 				"error": "no matching pairing record on this computer yet",
 			})
-			return
 		}
-		for _, rec := range records {
-			t.writeControl(encodePairRecord(rec))
+		if res.PermissionErr != nil {
+			fmt.Fprintf(stderrWriter, "\nwarning: %v\n\n", res.PermissionErr)
+			t.writeControl(map[string]any{
+				"op":    "pair-record-error",
+				"kind":  "permission",
+				"udids": res.PermissionDenied,
+				"error": res.PermissionErr.Error(),
+			})
 		}
 	}
 }
@@ -473,8 +593,5 @@ func (t *tunnelConn) writeControl(payload map[string]any) {
 	if err != nil {
 		return
 	}
-	body := make([]byte, 4+len(raw))
-	binary.BigEndian.PutUint32(body, controlStreamID)
-	copy(body[4:], raw)
-	_ = t.writeAppFrame(frameMuxData, body)
+	_ = t.writeAppFrame(connector.FrameMuxData, connector.EncodeStreamBody(connector.ControlStreamID, raw))
 }

@@ -1,16 +1,15 @@
 package app
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -51,66 +50,6 @@ func (app *application) connectorHeartbeat() time.Duration {
 		return app.connectorHeartbeatInterval
 	}
 	return connectorHeartbeatInterval
-}
-
-func (app *application) connectorTokenKey() ([]byte, error) {
-	csrf := app.csrfManager
-	if csrf == nil {
-		return nil, errors.New("connector token key unavailable: csrf manager not initialized")
-	}
-	secret := csrf.Token()
-	if secret == "" {
-		return nil, errors.New("connector token key unavailable: empty csrf secret")
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("iosbackup-connector-ws-v1"))
-	return mac.Sum(nil), nil
-}
-
-func (app *application) signConnectorToken(sessionID string, now time.Time) (string, error) {
-	key, err := app.connectorTokenKey()
-	if err != nil {
-		return "", err
-	}
-	claims := map[string]any{"sid": sessionID, "exp": now.Add(connector.SessionTTL).Unix()}
-	raw, err := json.Marshal(claims)
-	if err != nil {
-		return "", err
-	}
-	payload := base64.RawURLEncoding.EncodeToString(raw)
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(payload))
-	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
-}
-
-func (app *application) verifyConnectorToken(token string, now time.Time) (string, bool) {
-	key, err := app.connectorTokenKey()
-	if err != nil {
-		return "", false
-	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 {
-		return "", false
-	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(parts[0]))
-	expected := mac.Sum(nil)
-	given, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil || subtle.ConstantTimeCompare(expected, given) != 1 {
-		return "", false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		return "", false
-	}
-	var claims struct {
-		SID string `json:"sid"`
-		Exp int64  `json:"exp"`
-	}
-	if err := json.Unmarshal(raw, &claims); err != nil || claims.SID == "" || claims.Exp <= now.Unix() {
-		return "", false
-	}
-	return claims.SID, true
 }
 
 func extractBearerToken(r *http.Request) string {
@@ -195,7 +134,7 @@ func (app *application) handleConnectorExchange(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, i18n.InvalidJSON)
 		return
 	}
-	sid, token, err := app.connector.ExchangeCode(strings.TrimSpace(body.Code), app.nowTime(), app.signConnectorToken)
+	sid, token, err := app.connector.ExchangeCode(strings.TrimSpace(body.Code), app.nowTime())
 	if err != nil {
 		switch {
 		case errors.Is(err, connector.ErrSessionConsumed):
@@ -220,6 +159,92 @@ func (app *application) connectorStatusSnapshot() *connector.SessionView {
 	return app.connector.Snapshot(app.nowTime())
 }
 
+type connectorTunnelView struct {
+	SessionID   string   `json:"session_id"`
+	Hostname    string   `json:"hostname,omitempty"`
+	OS          string   `json:"os,omitempty"`
+	Arch        string   `json:"arch,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	RemoteAddr  string   `json:"remote_addr,omitempty"`
+	ConnectedAt string   `json:"connected_at,omitempty"`
+	DeviceCount int      `json:"device_count"`
+	Devices     []string `json:"devices,omitempty"`
+}
+
+func (app *application) activeConnectorTunnelSnapshot() *connector.TunnelInfo {
+	if !app.remoteBridgeEnabled() || app.connector == nil {
+		return nil
+	}
+	return app.connector.ActiveTunnel()
+}
+
+// decorateActiveConnectorsUnsafe 在持有 app.mu.RLock() 下为当前活跃连接器补充已桥接设备列表。
+func (app *application) decorateActiveConnectorsUnsafe(active *connector.TunnelInfo) []connectorTunnelView {
+	if active == nil {
+		return nil
+	}
+	var names []string
+	for udid, d := range app.devices {
+		if d == nil || !d.remoteConnection || !d.IsOnline || app.isDeviceRemovedUnsafe(udid) || app.deviceRemovalPending[udid] {
+			continue
+		}
+		label := strings.TrimSpace(d.Name)
+		if label == "" {
+			if cfg := app.configs[udid]; cfg != nil && strings.TrimSpace(cfg.Name) != "" {
+				label = strings.TrimSpace(cfg.Name)
+			} else if len(udid) > 8 {
+				label = udid[:8] + "..."
+			} else {
+				label = udid
+			}
+		}
+		names = append(names, label)
+	}
+	sort.Strings(names)
+	return []connectorTunnelView{{
+		SessionID:   active.SessionID,
+		Hostname:    active.Hostname,
+		OS:          active.OS,
+		Arch:        active.Arch,
+		Version:     active.Version,
+		RemoteAddr:  active.RemoteAddr,
+		ConnectedAt: active.ConnectedAt,
+		DeviceCount: len(names),
+		Devices:     names,
+	}}
+}
+
+func remoteHostIP(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
+	if err != nil {
+		return strings.TrimSpace(remoteAddr)
+	}
+	return host
+}
+
+func (app *application) handleConnectorDisconnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
+		return
+	}
+	if !csrfOK(r) {
+		writeError(w, http.StatusForbidden, i18n.CSRFRequired)
+		return
+	}
+	if !app.remoteBridgeEnabled() {
+		writeError(w, http.StatusForbidden, i18n.ConnectorDisabled)
+		return
+	}
+	tunnel, ok := app.connector.DisconnectActiveTunnel()
+	if ok && tunnel != nil {
+		app.addInfoLog("SYSTEM", "event=connector.disconnect_requested")
+		_ = tunnel.WriteClose(1000, "disconnected")
+		_ = tunnel.Close()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"disconnected": ok})
+}
+
 func (app *application) handleConnectorWS(w http.ResponseWriter, r *http.Request) {
 	if !app.remoteBridgeEnabled() {
 		writeError(w, http.StatusForbidden, i18n.ConnectorDisabled)
@@ -231,17 +256,16 @@ func (app *application) handleConnectorWS(w http.ResponseWriter, r *http.Request
 			writeError(w, status, i18n.MethodNotAllowed)
 			return
 		}
+		if status == http.StatusUpgradeRequired {
+			w.Header().Set("Sec-WebSocket-Version", "13")
+		}
 		writeError(w, status, i18n.InvalidRequest)
 		return
 	}
 	token := extractBearerToken(r)
 	now := app.nowTime()
-	sid, ok := app.verifyConnectorToken(token, now)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, i18n.Unauthenticated)
-		return
-	}
-	if err := app.connector.ReserveTunnel(sid, token, now); err != nil {
+	sid, err := app.connector.ReserveTunnel(token, now)
+	if err != nil {
 		if errors.Is(err, connector.ErrTunnelBusy) {
 			writeError(w, http.StatusConflict, i18n.Busy)
 			return
@@ -265,8 +289,10 @@ func (app *application) handleConnectorWS(w http.ResponseWriter, r *http.Request
 	}
 	app.addInfoLog("SYSTEM", "event=connector.tunnel_connected")
 	defer func() {
+		// 两阶段断连：先下线 bridge 并保持槽位锁定，待旧 socket 删除及状态清理完毕后再释放槽位。
+		detached := app.connector.BeginDetachTunnel(sid, i18n.ConnectorDisconnected, "")
+		defer app.connector.FinishDetachTunnel(sid)
 		_ = conn.Close()
-		detached := app.connector.DetachTunnel(sid, i18n.ConnectorDisconnected, "")
 		if detached != nil {
 			_ = detached.Close()
 		}
@@ -304,7 +330,16 @@ func (app *application) handleConnectorWS(w http.ResponseWriter, r *http.Request
 	if err := conn.WriteAppFrame(connector.FramePong, ack); err != nil {
 		return
 	}
-	_ = conn.SetReadDeadline(time.Time{})
+	app.connector.SetTunnelInfo(sid, connector.TunnelInfo{
+		SessionID:   sid,
+		Hostname:    claim.Hostname,
+		OS:          claim.OS,
+		Arch:        claim.Arch,
+		Version:     claim.Version,
+		RemoteAddr:  remoteHostIP(r.RemoteAddr),
+		ConnectedAt: app.inDeploymentTime(app.nowTime()).Format(time.RFC3339),
+	})
+	conn.SetReadTimeout(3 * app.connectorHeartbeat())
 	app.broadcastStatus()
 
 	if err := bridge.Start(); err != nil {
@@ -329,12 +364,14 @@ func (app *application) remoteBridgeConnected() {
 		app.scanConnection(app.rootCtx, connectionRemote, false)
 		app.broadcastStatus()
 		app.requestConnectorPairRecords()
-		app.pairRemoteDevices()
+		app.scheduleRemotePairing(true)
 		app.retryConnectorWiFiSync()
 	}()
 }
 
 func (app *application) remoteBridgeDisconnected() {
+	app.connectionPublishMu.Lock()
+	defer app.connectionPublishMu.Unlock()
 	app.mu.Lock()
 	s := &app.connectionServices[connectionRemote]
 	s.generation++
@@ -361,8 +398,8 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 
 	var wg sync.WaitGroup
 	var ready sync.WaitGroup
-	wg.Add(4)
-	ready.Add(2)
+	wg.Add(3)
+	ready.Add(1)
 
 	go func() {
 		defer wg.Done()
@@ -398,31 +435,17 @@ func (app *application) runConnectorTunnel(conn *connector.WSConn, bridge *conne
 			select {
 			case <-done:
 				return
-			case ev := <-bridge.Events():
-				switch ev.Type {
-				case connector.BridgeEventOpen:
-					if err := conn.WriteAppFrame(connector.FrameMuxOpen, connector.EncodeStreamBody(ev.StreamID, nil)); err != nil {
-						return
-					}
-				case connector.BridgeEventClose:
-					if err := conn.WriteAppFrame(connector.FrameMuxClose, connector.EncodeStreamBody(ev.StreamID, nil)); err != nil {
-						return
-					}
+			case msg := <-bridge.Outbound():
+				var err error
+				switch msg.Type {
+				case connector.BridgeMsgOpen:
+					err = conn.WriteAppFrame(connector.FrameMuxOpen, connector.EncodeStreamBody(msg.StreamID, nil))
+				case connector.BridgeMsgData:
+					err = conn.WriteAppFrame(connector.FrameMuxData, connector.EncodeStreamBody(msg.StreamID, msg.Data))
+				case connector.BridgeMsgClose:
+					err = conn.WriteAppFrame(connector.FrameMuxClose, connector.EncodeStreamBody(msg.StreamID, nil))
 				}
-			}
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		defer stop()
-		ready.Done()
-		for {
-			select {
-			case <-done:
-				return
-			case chunk := <-bridge.DataOut():
-				if err := conn.WriteAppFrame(connector.FrameMuxData, connector.EncodeStreamBody(chunk.StreamID, chunk.Data)); err != nil {
+				if err != nil {
 					return
 				}
 			}
@@ -452,13 +475,9 @@ loop:
 				continue
 			}
 			if !bridge.WriteData(streamID, data) {
-				// Short-lived idevice* tools close their unix socket first;
-				// tear down only that stream rather than the whole tunnel.
+				// 短生命周期的 idevice* 命令先关本地 socket 时仅拆该流，不中断整条隧道；
+				// CloseStream 会唤醒 pumpOut，按 FIFO 顺序在数据后补发 FrameMuxClose。
 				bridge.CloseStream(streamID)
-				if err := conn.WriteAppFrame(connector.FrameMuxClose, connector.EncodeStreamBody(streamID, nil)); err != nil {
-					stop()
-					break loop
-				}
 			}
 		case connector.FrameMuxClose:
 			streamID, _, ok := connector.SplitStreamBody(body)
@@ -467,7 +486,7 @@ loop:
 				break loop
 			}
 			if streamID != connector.ControlStreamID {
-				bridge.CloseStream(streamID)
+				bridge.CloseRemoteStream(streamID)
 			}
 		}
 	}

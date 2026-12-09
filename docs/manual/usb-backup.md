@@ -11,7 +11,7 @@ Read [the scope](overview.md) first. There is no “back up a few test files” 
 ## 1. Prepare the phone, storage, and device settings
 
 1. **On the phone** , confirm that you know its passcode and can respond to prompts. Use a data-capable USB cable; a charging-only cable cannot pair. Apple explains that trust permits access to device data and that later backups may prompt again; see [the Trust This Computer alert](https://support.apple.com/en-ie/109054).
-2. **At the Linux/NAS host** , confirm it runs the container and exposes its USB devices. Connect the phone to this host, not merely to the computer displaying the Web UI.
+2. **At the Linux/NAS host** , confirm it runs the container and exposes its USB devices. Connect the phone to this host, not merely to the computer displaying the Web UI. If the NAS has no usable USB port, see the optional [remote USB connector](connector.md).
 3. **In the host deployment directory** , check storage and inodes:
 
    ```bash

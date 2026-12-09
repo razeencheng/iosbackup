@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"iosbackup/internal/i18n"
 )
 
 type pairingFailure struct {
@@ -61,7 +63,7 @@ func (app *application) checkAutomaticBackupPairing(d *device) bool {
 	}
 	defer release()
 	epoch := app.connectionEpoch(d)
-	state := app.attemptPairingInTask(d, app.pairingPublisher(d, true), false)
+	state, _ := app.attemptPairingInTask(d, app.pairingPublisher(d, true), false)
 	app.mu.RLock()
 	defer app.mu.RUnlock()
 	current := app.devices[d.UDID]
@@ -117,13 +119,17 @@ func (app *application) pairDeviceInTask(device *device) {
 	}
 	setState := app.pairingStatePublisher(device)
 	setState(device.UDID, pairingStateChecking, "", "")
-	state := app.attemptPairingInTask(device, setState, true)
+	state, errCode := app.attemptPairingInTask(device, setState, true)
 	if state == pairingStateWaitingForTrust {
 		go app.retryPairAfterTrust(device.UDID)
 		return
 	}
-	if state == pairingStatePaired && device.remoteConnection {
-		app.completeConnectorPairing(device)
+	if device.remoteConnection {
+		if state == pairingStatePaired {
+			app.completeConnectorPairing(device)
+		} else if state == pairingStateFailed {
+			app.failConnectorPairing(device, errCode)
+		}
 	}
 }
 
@@ -131,27 +137,65 @@ func (app *application) completeConnectorPairing(device *device) {
 	if app.connector == nil {
 		return
 	}
-	if !app.connector.MarkPaired(device.UDID) {
-		return
+	if app.connector.MarkPaired(device.UDID) {
+		app.addInfoLog(device.UDID, "event=connector.pairing_completed")
 	}
-	app.addInfoLog(device.UDID, "event=connector.pairing_completed")
 	app.enableConnectorWiFiSync(device)
 	app.requestConnectorPairRecords()
 	app.requestConnectionRefresh()
 	app.broadcastStatus()
 }
 
+func (app *application) failConnectorPairing(device *device, code string) {
+	if app.connector == nil || device == nil || !device.remoteConnection {
+		return
+	}
+	i18nCode := pairingFailureToI18nCode(code)
+	if tunnel, ok := app.connector.FailActiveTunnel(i18nCode, ""); ok {
+		app.broadcastStatus()
+		if tunnel != nil {
+			_ = tunnel.WriteClose(1000, i18nCode)
+			_ = tunnel.Close()
+		}
+	}
+}
+
+func pairingFailureToI18nCode(code string) string {
+	switch code {
+	case "device_unavailable":
+		return i18n.DeviceUnavailable
+	case "connection_timeout":
+		return i18n.ConnectionTimeout
+	case "device_locked":
+		return i18n.DeviceLocked
+	case "trust_denied":
+		return i18n.TrustDenied
+	case "pairing_not_supported":
+		return i18n.PairingNotSupported
+	case "pairing_required":
+		return i18n.PairingRequired
+	case "connection_unavailable":
+		return i18n.ConnectionUnavailable
+	case "pair_validation_failed":
+		return i18n.PairValidationFailed
+	case "pair_timeout":
+		return i18n.PairTimeout
+	default:
+		return i18n.PairFailed
+	}
+}
+
 // 一次校验/配对流程，供手动操作和信任重试共用。网络连接始终只校验。
-func (app *application) attemptPairingInTask(device *device, setState func(string, string, string, string) bool, allowPair bool) string {
+func (app *application) attemptPairingInTask(device *device, setState func(string, string, string, string) bool, allowPair bool) (string, string) {
 	output, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdevicePair, "validate")
 	if err == nil {
 		if !setState(device.UDID, pairingStatePaired, "", "") {
-			return ""
+			return "", ""
 		}
-		return pairingStatePaired
+		return pairingStatePaired, ""
 	}
 	if errors.Is(err, context.Canceled) || app.rootCtx.Err() != nil {
-		return ""
+		return "", ""
 	}
 	failure := classifyPairingFailure(output, err, true)
 	if !allowPair || device.Connection != connectionTypeDesc(connectTypeUSB) || failure.code != "pairing_required" {
@@ -161,7 +205,7 @@ func (app *application) attemptPairingInTask(device *device, setState func(strin
 	app.addInfoLog(device.UDID, "event=pairing.started transport=usb")
 	output, err = app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdevicePair, "pair")
 	if errors.Is(err, context.Canceled) || app.rootCtx.Err() != nil {
-		return ""
+		return "", ""
 	}
 	if err != nil && !strings.Contains(strings.ToLower(string(output)), "already paired") {
 		return app.publishPairingFailure(device, setState, classifyPairingFailure(output, err, false), output, err)
@@ -171,18 +215,18 @@ func (app *application) attemptPairingInTask(device *device, setState func(strin
 	output, err = app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdevicePair, "validate")
 	if err != nil {
 		if errors.Is(err, context.Canceled) || app.rootCtx.Err() != nil {
-			return ""
+			return "", ""
 		}
 		return app.publishPairingFailure(device, setState, classifyPairingFailure(output, err, true), output, err)
 	}
 	app.addInfoLog(device.UDID, "event=pairing.validated")
 	if !setState(device.UDID, pairingStatePaired, "", "") {
-		return ""
+		return "", ""
 	}
-	return pairingStatePaired
+	return pairingStatePaired, ""
 }
 
-func (app *application) publishPairingFailure(device *device, setState func(string, string, string, string) bool, failure pairingFailure, output []byte, err error) string {
+func (app *application) publishPairingFailure(device *device, setState func(string, string, string, string) bool, failure pairingFailure, output []byte, err error) (string, string) {
 	detail := strings.TrimSpace(string(output))
 	if detail == "" && err != nil {
 		detail = err.Error()
@@ -193,9 +237,9 @@ func (app *application) publishPairingFailure(device *device, setState func(stri
 		state = pairingStateWaitingForTrust
 	}
 	if !setState(device.UDID, state, failure.code, failure.message) {
-		return ""
+		return "", ""
 	}
-	return state
+	return state, failure.code
 }
 
 func (app *application) retryPairAfterTrust(udid string) {
@@ -220,15 +264,22 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 		if !sleepOrDone(app.rootCtx, interval) || app.connectionEpoch(device) != epoch {
 			return
 		}
-		state := app.attemptPairingInTask(device, setState, true)
+		state, errCode := app.attemptPairingInTask(device, setState, true)
 		if state != pairingStateWaitingForTrust {
-			if state == pairingStatePaired && device.remoteConnection {
-				app.completeConnectorPairing(device)
+			if device.remoteConnection {
+				if state == pairingStatePaired {
+					app.completeConnectorPairing(device)
+				} else if state == pairingStateFailed {
+					app.failConnectorPairing(device, errCode)
+				}
 			}
 			return
 		}
 	}
 	setState(udid, pairingStateFailed, "pair_timeout", "等待设备确认信任超时，请确认后重试")
+	if device.remoteConnection {
+		app.failConnectorPairing(device, "pair_timeout")
+	}
 }
 
 func (app *application) enableConnectorWiFiSync(device *device) {
@@ -248,6 +299,9 @@ func (app *application) enableConnectorWiFiSync(device *device) {
 	out, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdeviceWiFiSync, "on")
 	output := strings.TrimSpace(string(out))
 	if err != nil {
+		app.mu.Lock()
+		delete(app.wifiSyncAttempted, device.UDID)
+		app.mu.Unlock()
 		app.addWarnLog(device.UDID, fmt.Sprintf("event=connector.wifi_sync_enable_failed error=%v output=%q", err, output))
 		return
 	}
@@ -278,7 +332,7 @@ func (app *application) resetConnectorWiFiSyncAttempts() {
 	app.mu.Unlock()
 }
 
-func (app *application) scheduleRemotePairing() {
+func (app *application) scheduleRemotePairing(force bool) {
 	if !app.remotePairingMu.TryLock() {
 		return
 	}
@@ -287,6 +341,10 @@ func (app *application) scheduleRemotePairing() {
 	for udid, d := range app.devices {
 		if d == nil || !d.remoteConnection || !d.IsOnline || d.PresenceUnknown {
 			continue
+		}
+		if force {
+			need = true
+			break
 		}
 		state := app.deviceOperationStates[udid].PairingState
 		if state == "" || state == pairingStateUnknown {

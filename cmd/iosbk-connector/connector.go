@@ -15,24 +15,16 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"iosbackup/internal/connector"
 )
 
 const (
-	frameMagic      = 0xA7
-	protocolVersion = 1
-	frameClaim      = 0x01
-	frameMuxData    = 0x02
-	frameMuxOpen    = 0x03
-	frameMuxClose   = 0x04
-	framePing       = 0x05
-	framePong       = 0x06
-
-	frameMaxPayload uint64 = 4 << 20
-
-	claimTimeout = 15 * time.Second
-	exchangePath = "/api/connector/exchange"
-	wsPath       = "/connector/ws"
-	dialTimeout  = 10 * time.Second
+	claimTimeout      = 15 * time.Second
+	clientReadTimeout = 90 * time.Second
+	exchangePath      = "/api/connector/exchange"
+	wsPath            = "/connector/ws"
+	dialTimeout       = 10 * time.Second
 )
 
 var stderrWriter io.Writer = os.Stderr
@@ -48,17 +40,6 @@ type exchangeResponse struct {
 	SessionID string `json:"session_id"`
 	Token     string `json:"token"`
 	Error     string `json:"error,omitempty"`
-}
-
-type claimPayload struct {
-	SessionID       string `json:"session_id"`
-	ProtocolVersion int    `json:"protocol_version"`
-}
-
-type claimAckPayload struct {
-	OK              bool   `json:"ok"`
-	ProtocolVersion int    `json:"protocol_version"`
-	Error           string `json:"error,omitempty"`
 }
 
 func runConnect(opts ConnectOptions) error {
@@ -227,14 +208,19 @@ func runTunnel(wsURL, token, muxerAddr, sessionID string, skipVerify bool) error
 
 	tunnel := newTunnelConn(conn)
 
-	claimBody, err := json.Marshal(claimPayload{
+	hostname, _ := os.Hostname()
+	claimBody, err := json.Marshal(connector.ClaimPayload{
 		SessionID:       sessionID,
-		ProtocolVersion: protocolVersion,
+		ProtocolVersion: connector.ProtocolVersion,
+		Hostname:        hostname,
+		OS:              runtime.GOOS,
+		Arch:            runtime.GOARCH,
+		Version:         version,
 	})
 	if err != nil {
 		return fmt.Errorf("encode claim: %w", err)
 	}
-	if err := tunnel.writeAppFrame(frameClaim, claimBody); err != nil {
+	if err := tunnel.writeAppFrame(connector.FrameClaim, claimBody); err != nil {
 		return fmt.Errorf("send claim: %w", err)
 	}
 	deadline := time.Now().Add(claimTimeout)
@@ -244,8 +230,8 @@ func runTunnel(wsURL, token, muxerAddr, sessionID string, skipVerify bool) error
 		if err != nil {
 			return fmt.Errorf("await claim ack: %w", err)
 		}
-		if t == framePong {
-			var ack claimAckPayload
+		if t == connector.FramePong {
+			var ack connector.ClaimAckPayload
 			if len(body) > 0 && json.Unmarshal(body, &ack) == nil && !ack.OK {
 				if ack.Error != "" {
 					return fmt.Errorf("server rejected claim: %s", ack.Error)
@@ -255,7 +241,7 @@ func runTunnel(wsURL, token, muxerAddr, sessionID string, skipVerify bool) error
 			break
 		}
 	}
-	_ = conn.SetReadDeadline(time.Time{})
+	conn.SetReadTimeout(clientReadTimeout)
 	fmt.Println("tunnel established; waiting for pairing requests ...")
 
 	return tunnel.pump(muxerAddr)

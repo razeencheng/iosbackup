@@ -25,7 +25,22 @@ func newConnectorTestApplication(t *testing.T) *application {
 	cfg := defaultRuntimeConfig()
 	cfg.ConnectorEnabled = true
 	app := newApplicationWithRuntime(t.Context(), cfg)
-	app.remoteSocketPath = filepath.Join(t.TempDir(), "usbmuxd-remote")
+	// macOS 的 unix socket 路径上限 104 字节，长测试名下用短临时路径避免 bind invalid argument。
+	sockDir, err := os.MkdirTemp("", "iosbk-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	sockPath := filepath.Join(sockDir, "r")
+	if len(sockPath) > 96 {
+		_ = os.RemoveAll(sockDir)
+		sockDir, err = os.MkdirTemp("/tmp", "iosbk-")
+		if err != nil {
+			t.Fatalf("MkdirTemp(/tmp): %v", err)
+		}
+		sockPath = filepath.Join(sockDir, "r")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	app.remoteSocketPath = sockPath
 	return app
 }
 
@@ -80,42 +95,22 @@ func TestConnectorDisabledHidesAddDeviceMenuItem(t *testing.T) {
 	}
 }
 
-func TestConnectorTokenKeyFailsClosedWithoutCSRF(t *testing.T) {
+func TestConnectorTokenIndependentOfCSRFSecret(t *testing.T) {
 	app := newConnectorTestApplication(t)
 	app.csrfManager = nil
-	if _, err := app.connectorTokenKey(); err == nil {
-		t.Fatal("nil csrfManager must fail closed instead of returning zero key")
-	}
-	if _, err := app.signConnectorToken("s1", time.Now()); err == nil {
-		t.Fatal("signConnectorToken must fail when token key is unavailable")
-	}
-	if _, ok := app.verifyConnectorToken("a.b", time.Now()); ok {
-		t.Fatal("verifyConnectorToken must fail when token key is unavailable")
-	}
-}
-
-func TestConnectorTokenKeyDerivedAndStable(t *testing.T) {
-	app := newConnectorTestApplication(t)
-	app.csrfManager = newEphemeralCSRFManager()
-	key1, err := app.connectorTokenKey()
+	now := time.Now()
+	sid, code, _, err := app.connector.CreateSession(now)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("CreateSession: %v", err)
 	}
-	key2, err := app.connectorTokenKey()
-	if err != nil {
-		t.Fatal(err)
+	gotSID, tok1, err := app.connector.ExchangeCode(code, now)
+	if err != nil || gotSID != sid || len(tok1) < 32 {
+		t.Fatalf("ExchangeCode without csrfManager failed: sid=%q len=%d err=%v", gotSID, len(tok1), err)
 	}
-	if string(key1) != string(key2) {
-		t.Fatal("derived token key must be deterministic for same CSRF secret")
-	}
-	other := newConnectorTestApplication(t)
-	other.csrfManager = newEphemeralCSRFManager()
-	key3, err := other.connectorTokenKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(key1) == string(key3) {
-		t.Fatal("distinct CSRF secrets must derive distinct token keys")
+	_, code2, _, _ := app.connector.CreateSession(now)
+	_, tok2, err := app.connector.ExchangeCode(code2, now)
+	if err != nil || tok1 == tok2 {
+		t.Fatalf("expected distinct random opaque tokens, err=%v", err)
 	}
 }
 
@@ -126,11 +121,11 @@ func attachTestConnectorTunnel(t *testing.T, app *application) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, tok, err := app.connector.ExchangeCode(code, now, app.signConnectorToken)
+	_, tok, err := app.connector.ExchangeCode(code, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.connector.ReserveTunnel(sid, tok, now); err != nil {
+	if _, err := app.connector.ReserveTunnel(tok, now); err != nil {
 		t.Fatal(err)
 	}
 	upgraded := make(chan *connector.WSConn, 1)
@@ -216,7 +211,7 @@ func TestRemoteBackendScanRequiresTunnelAndMergesIntoUSB(t *testing.T) {
 	if _, ok := usb["remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde"]; !ok {
 		t.Fatalf("remote device missing from USB list: %v", usb)
 	}
-	app.applyPresenceSnapshotValid(usb, nil, time.Now(), [2]bool{true, true}, 0)
+	app.applyPresenceSnapshotValid(usb, nil, time.Now(), [3]bool{true, true, true}, 0)
 	app.mu.RLock()
 	pub := app.devices["remote1deadbeefdeaddeaddeaddeaddeaddeaddeadde"]
 	remoteFlag := pub != nil && pub.remoteConnection
@@ -359,8 +354,8 @@ func TestPairingOnlyMarksConnectorPairedOnActualSuccess(t *testing.T) {
 		app := newConnectorTestApplication(t)
 		now := time.Now()
 		sid, code, _, _ := app.connector.CreateSession(now)
-		_, tok, _ := app.connector.ExchangeCode(code, now, app.signConnectorToken)
-		if err := app.connector.ReserveTunnel(sid, tok, now); err != nil {
+		_, tok, _ := app.connector.ExchangeCode(code, now)
+		if _, err := app.connector.ReserveTunnel(tok, now); err != nil {
 			t.Fatal(err)
 		}
 		if err := app.connector.AttachTunnel(sid, nil, connector.NewBridge(app.remoteBridgeSocketPath())); err != nil {
@@ -429,7 +424,7 @@ func TestScheduleRemotePairingRetriesUnknownStateOffline(t *testing.T) {
 
 	done := make(chan struct{}, 1)
 	go func() {
-		app.scheduleRemotePairing()
+		app.scheduleRemotePairing(false)
 		app.remotePairingMu.Lock()
 		app.remotePairingMu.Unlock()
 		done <- struct{}{}
@@ -468,4 +463,259 @@ func TestBuildStatusSnapshotAndSessionStatusConcurrentRaceFree(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestRemotePresenceDecoupledFromLocalUSB(t *testing.T) {
+	t.Run("no_usb_host_marks_remote_device_offline_on_unplug_and_disconnect", func(t *testing.T) {
+		app := newConnectorTestApplication(t)
+		app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) { return nil, nil }
+		sid := attachTestConnectorTunnel(t, app)
+		t.Cleanup(func() {
+			app.remotePairingMu.Lock()
+			app.remotePairingMu.Unlock()
+		})
+
+		const udid = "REMOTE-NOUSB-0001"
+		// 本地 USB 后端不可用（无 USB 口 / usbmuxd 报错），valid[0] == false。
+		app.publishConnectionScan(connectionUSB, connectionScan{
+			err:        errors.New("usbmuxd unavailable"),
+			code:       "connection_unavailable",
+			sequence:   1,
+			generation: 0,
+			completed:  time.Now(),
+		})
+		app.publishConnectionScan(connectionRemote, connectionScan{
+			devices: map[string]*device{
+				udid: {UDID: udid, Connection: connectTypeUSB, remoteConnection: true},
+			},
+			sequence:   1,
+			generation: 0,
+			completed:  time.Now(),
+		})
+		app.mu.RLock()
+		d := app.devices[udid]
+		online1 := d != nil && d.IsOnline
+		app.mu.RUnlock()
+		if !online1 {
+			t.Fatalf("expected remote device online on no-USB host, got %+v", d)
+		}
+
+		// 设备从远程电脑拔线：远程扫描成功且为空，即使本地 valid[0]==false 也必须立刻下线。
+		app.publishConnectionScan(connectionRemote, connectionScan{
+			devices:    map[string]*device{},
+			sequence:   2,
+			generation: 0,
+			completed:  time.Now(),
+		})
+		app.mu.RLock()
+		onlineAfterUnplug := app.devices[udid].IsOnline
+		unknownAfterUnplug := app.devices[udid].PresenceUnknown
+		app.mu.RUnlock()
+		if onlineAfterUnplug || unknownAfterUnplug {
+			t.Fatalf("remote device stayed online/unknown after unplug on no-USB host: online=%v unknown=%v", onlineAfterUnplug, unknownAfterUnplug)
+		}
+
+		// 重新插回后再断开隧道：同样必须立刻下线。
+		app.publishConnectionScan(connectionRemote, connectionScan{
+			devices: map[string]*device{
+				udid: {UDID: udid, Connection: connectTypeUSB, remoteConnection: true},
+			},
+			sequence:   3,
+			generation: 0,
+			completed:  time.Now(),
+		})
+		app.connector.DetachTunnel(sid, i18n.ConnectorDisconnected, "")
+		app.remoteBridgeDisconnected()
+		app.mu.RLock()
+		onlineAfterDisconnect := app.devices[udid].IsOnline
+		unknownAfterDisconnect := app.devices[udid].PresenceUnknown
+		app.mu.RUnlock()
+		if onlineAfterDisconnect || unknownAfterDisconnect {
+			t.Fatalf("remote device stayed online/unknown after tunnel disconnect on no-USB host: online=%v unknown=%v", onlineAfterDisconnect, unknownAfterDisconnect)
+		}
+	})
+
+	t.Run("usb_healthy_host_does_not_drop_remote_device_on_remote_timeout", func(t *testing.T) {
+		app := newConnectorTestApplication(t)
+		app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) { return nil, nil }
+		_ = attachTestConnectorTunnel(t, app)
+		t.Cleanup(func() {
+			app.remotePairingMu.Lock()
+			app.remotePairingMu.Unlock()
+		})
+
+		const udid = "REMOTE-TIMEOUT-0001"
+		app.publishConnectionScan(connectionUSB, connectionScan{
+			devices:    map[string]*device{},
+			sequence:   1,
+			generation: 0,
+			completed:  time.Now(),
+		})
+		app.publishConnectionScan(connectionRemote, connectionScan{
+			devices: map[string]*device{
+				udid: {UDID: udid, Connection: connectTypeUSB, remoteConnection: true},
+			},
+			sequence:   1,
+			generation: 0,
+			completed:  time.Now(),
+		})
+		// 远程扫描偶发超时：本地 USB 虽健康（valid[0]==true），远程设备应标记 PresenceUnknown 而非误判离线。
+		app.publishConnectionScan(connectionRemote, connectionScan{
+			err:        context.DeadlineExceeded,
+			code:       "connection_timeout",
+			sequence:   2,
+			generation: 0,
+			completed:  time.Now(),
+		})
+		app.mu.RLock()
+		d := app.devices[udid]
+		online := d != nil && d.IsOnline
+		unknown := d != nil && d.PresenceUnknown
+		app.mu.RUnlock()
+		if !online || !unknown {
+			t.Fatalf("remote device should remain online+unknown on remote scan timeout, got online=%v unknown=%v", online, unknown)
+		}
+	})
+}
+
+func TestRemotePairingFailureClosesTunnelAndPreservesError(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	sid := attachTestConnectorTunnel(t, app)
+	const udid = "REMOTE-FAIL-CLOSE-1"
+	dev := &device{UDID: udid, Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	app.mu.Lock()
+	app.devices[udid] = dev
+	app.mu.Unlock()
+
+	app.cmdRunner = func(_ context.Context, name string, _ []string, _ []string) ([]byte, error) {
+		if name == cmdIdevicePair {
+			return []byte("ERROR: User denied the trust dialog"), errors.New("exit 1")
+		}
+		return nil, nil
+	}
+
+	app.pairDeviceInTask(dev)
+	// 断连收尾后应保留精确的 api.trust_denied，并释放槽位以供用户点击“重试”建立新隧道。
+	app.connector.DetachTunnel(sid, i18n.ConnectorDisconnected, "")
+	view, ok := app.connector.GetSession(sid, time.Now())
+	if !ok || view.State != connector.StateFailed || view.ErrorCode != i18n.TrustDenied {
+		t.Fatalf("expected preserved api.trust_denied, got %+v", view)
+	}
+	_, code2, _, err := app.connector.CreateSession(time.Now())
+	if err != nil {
+		t.Fatalf("CreateSession retry: %v", err)
+	}
+	_, tok2, err := app.connector.ExchangeCode(code2, time.Now())
+	if err != nil {
+		t.Fatalf("ExchangeCode retry: %v", err)
+	}
+	if _, err := app.connector.ReserveTunnel(tok2, time.Now()); err != nil {
+		t.Fatalf("retry tunnel should not hit 409 busy: %v", err)
+	}
+}
+
+func TestRemoteTrustTimeoutSurfacesToSession(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	sid := attachTestConnectorTunnel(t, app)
+	const udid = "REMOTE-TRUST-TIMEOUT-1"
+	dev := &device{UDID: udid, Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	app.mu.Lock()
+	app.devices[udid] = dev
+	app.mu.Unlock()
+
+	app.cmdRunner = func(_ context.Context, name string, _ []string, _ []string) ([]byte, error) {
+		if name == cmdIdevicePair {
+			return []byte("ERROR: Please accept the trust dialog on the screen of device"), errors.New("exit 1")
+		}
+		return nil, nil
+	}
+	app.retryPairAfterTrustWithSchedule(udid, 1*time.Millisecond, 2)
+	view, ok := app.connector.GetSession(sid, time.Now())
+	if !ok || view.State != connector.StateFailed || view.ErrorCode != i18n.PairTimeout {
+		t.Fatalf("expected pair_timeout on connector session, got %+v", view)
+	}
+}
+
+func TestSecondRemoteDeviceAndFailedWiFiSyncRetry(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	_ = attachTestConnectorTunnel(t, app)
+	d1 := &device{UDID: "REMOTE-MULTI-1", Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	d2 := &device{UDID: "REMOTE-MULTI-2", Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	app.mu.Lock()
+	app.devices[d1.UDID] = d1
+	app.devices[d2.UDID] = d2
+	app.mu.Unlock()
+
+	var d2FailOnce atomic.Bool
+	d2FailOnce.Store(true)
+	var mu sync.Mutex
+	wifiSyncSuccess := map[string]int{}
+	app.cmdRunner = func(_ context.Context, name string, args []string, _ []string) ([]byte, error) {
+		if name == cmdIdevicePair {
+			return []byte("SUCCESS: Validated pairing"), nil
+		}
+		if name == cmdIdeviceWiFiSync {
+			udid := ""
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-u" {
+					udid = args[i+1]
+				}
+			}
+			if udid == d2.UDID && d2FailOnce.Swap(false) {
+				return []byte("ERROR: device locked"), errors.New("exit 1")
+			}
+			mu.Lock()
+			wifiSyncSuccess[udid]++
+			mu.Unlock()
+			return []byte("EnableWifiConnections=true\n"), nil
+		}
+		return nil, nil
+	}
+
+	app.pairDeviceInTask(d1)
+	app.pairDeviceInTask(d2) // 第二台设备：首次 wifi_sync 模拟临时失败，应允许重试。
+	app.retryConnectorWiFiSync()
+
+	mu.Lock()
+	c1, c2 := wifiSyncSuccess[d1.UDID], wifiSyncSuccess[d2.UDID]
+	mu.Unlock()
+	if c1 != 1 || c2 != 1 {
+		t.Fatalf("wifi_sync successes got d1=%d d2=%d, want 1 and 1", c1, c2)
+	}
+}
+
+func TestScheduleRemotePairingForceRepairsPreviouslyFailedOrPairedDevice(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	sid := attachTestConnectorTunnel(t, app)
+	const udid = "REMOTE-RECONNECT-0001"
+	app.mu.Lock()
+	app.devices[udid] = &device{
+		UDID: udid, Connection: connectTypeUSB,
+		IsOnline: true, remoteConnection: true,
+	}
+	// 模拟该设备此前断连留下了 failed 状态；新隧道重连后 force=true 必须重新校验并推动会话进入 paired。
+	app.deviceOperationStates[udid] = deviceOperationState{PairingState: pairingStateFailed, PairingErrorCode: "device_unavailable"}
+	app.mu.Unlock()
+
+	app.cmdRunner = func(_ context.Context, name string, _ []string, _ []string) ([]byte, error) {
+		if name == cmdIdevicePair {
+			return []byte("SUCCESS: Validated pairing"), nil
+		}
+		if name == cmdIdeviceWiFiSync {
+			return []byte("EnableWifiConnections=true\n"), nil
+		}
+		return nil, nil
+	}
+
+	app.scheduleRemotePairing(true)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		view, ok := app.connector.GetSession(sid, time.Now())
+		if ok && view.State == connector.StatePaired && view.UDID == udid {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	view, _ := app.connector.GetSession(sid, time.Now())
+	t.Fatalf("reconnected device did not transition connector session to paired: %+v", view)
 }

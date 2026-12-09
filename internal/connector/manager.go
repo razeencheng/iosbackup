@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ const (
 	CodeLength        = 8
 	CodeAlphabet      = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 	MaxActiveSessions = 8
+	TokenByteLength   = 32
 )
 
 type SessionState string
@@ -55,10 +57,22 @@ type SessionView struct {
 	SessionID     string       `json:"session_id"`
 	State         SessionState `json:"state"`
 	UDID          string       `json:"udid"`
+	ExpiresAt     string       `json:"expires_at,omitempty"`
 	ErrorCode     string       `json:"error_code,omitempty"`
 	ErrorDetail   string       `json:"error_detail,omitempty"`
 	WarningCode   string       `json:"warning_code,omitempty"`
 	WarningDetail string       `json:"warning_detail,omitempty"`
+}
+
+// TunnelInfo 记录当前已连接隧道的客户端标识信息，供控制台展示与手动断开。
+type TunnelInfo struct {
+	SessionID   string `json:"session_id"`
+	Hostname    string `json:"hostname,omitempty"`
+	OS          string `json:"os,omitempty"`
+	Arch        string `json:"arch,omitempty"`
+	Version     string `json:"version,omitempty"`
+	RemoteAddr  string `json:"remote_addr,omitempty"`
+	ConnectedAt string `json:"connected_at,omitempty"`
 }
 
 type sessionRecord struct {
@@ -78,10 +92,15 @@ type sessionRecord struct {
 }
 
 func (s *sessionRecord) view() SessionView {
+	var expiresAt string
+	if !s.expiresAt.IsZero() {
+		expiresAt = s.expiresAt.UTC().Format(time.RFC3339)
+	}
 	return SessionView{
 		SessionID:     s.id,
 		State:         s.state,
 		UDID:          s.udid,
+		ExpiresAt:     expiresAt,
 		ErrorCode:     s.errorCode,
 		ErrorDetail:   s.errorDetail,
 		WarningCode:   s.warningCode,
@@ -104,7 +123,9 @@ type Manager struct {
 	mu             sync.Mutex
 	sessions       map[string]*sessionRecord
 	tunnelReserved bool
+	tunnelClosing  bool
 	tunnelSID      string
+	tunnelInfo     *TunnelInfo
 	bridge         *Bridge
 	tunnel         *WSConn
 	pairRecords    map[pairRecordKey]pairRecordEntry
@@ -137,6 +158,15 @@ func GeneratePairingCode() (string, error) {
 		}
 	}
 	return string(code), nil
+}
+
+// GenerateSessionToken 生成 256-bit 密码学随机不透明令牌（单次有效，服务端仅存哈希）。
+func GenerateSessionToken() (string, error) {
+	raw := make([]byte, TokenByteLength)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func (m *Manager) pruneExpiredLocked(now time.Time) {
@@ -177,54 +207,74 @@ func (m *Manager) CreateSession(now time.Time) (string, string, time.Time, error
 	return session.id, code, expiresAt, nil
 }
 
-func (m *Manager) ExchangeCode(code string, now time.Time, signToken func(sessionID string, now time.Time) (string, error)) (string, string, error) {
+// ExchangeCode 校验一次性配对码并签发 256-bit 随机单次令牌。
+// 先判断 codeUsed 再判过期，避免活跃长隧道在超过 10 分钟后被误删。
+func (m *Manager) ExchangeCode(code string, now time.Time) (string, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.pruneExpiredLocked(now)
 	codeHash := sha256.Sum256([]byte(code))
+	var matchedID string
+	var matched *sessionRecord
 	for id, session := range m.sessions {
-		if subtle.ConstantTimeCompare(session.codeHash[:], codeHash[:]) != 1 {
-			continue
+		if subtle.ConstantTimeCompare(session.codeHash[:], codeHash[:]) == 1 {
+			matchedID = id
+			matched = session
+			break
 		}
-		if now.After(session.expiresAt) {
-			delete(m.sessions, id)
-			return "", "", ErrSessionExpired
-		}
-		if session.codeUsed {
-			return "", "", ErrSessionConsumed
-		}
-		token, err := signToken(id, now)
-		if err != nil {
-			return "", "", err
-		}
-		session.codeUsed = true
-		session.tokenHash = sha256.Sum256([]byte(token))
-		session.tokenActive = true
-		return id, token, nil
 	}
-	return "", "", ErrSessionNotFound
+	if matched == nil {
+		m.pruneExpiredLocked(now)
+		return "", "", ErrSessionNotFound
+	}
+	if matched.codeUsed {
+		return "", "", ErrSessionConsumed
+	}
+	if now.After(matched.expiresAt) {
+		if matchedID != m.tunnelSID {
+			delete(m.sessions, matchedID)
+		}
+		m.pruneExpiredLocked(now)
+		return "", "", ErrSessionExpired
+	}
+	token, err := GenerateSessionToken()
+	if err != nil {
+		return "", "", err
+	}
+	matched.codeUsed = true
+	matched.tokenHash = sha256.Sum256([]byte(token))
+	matched.tokenActive = true
+	m.pruneExpiredLocked(now)
+	return matchedID, token, nil
 }
 
-// ReserveTunnel validates the one-time token and claims the single tunnel slot
-// without holding any lock across the blocking WebSocket upgrade I/O.
-func (m *Manager) ReserveTunnel(sessionID, token string, now time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	session := m.sessions[sessionID]
-	if session == nil || !session.codeUsed || !session.tokenActive || now.After(session.expiresAt) || session.state.Terminal() {
-		return ErrTokenInvalid
+// ReserveTunnel 按恒定时间哈希校验单次令牌并占用唯一隧道槽位，不持锁执行 WS 升级 I/O。
+func (m *Manager) ReserveTunnel(token string, now time.Time) (string, error) {
+	if token == "" {
+		return "", ErrTokenInvalid
 	}
 	tokenHash := sha256.Sum256([]byte(token))
-	if subtle.ConstantTimeCompare(session.tokenHash[:], tokenHash[:]) != 1 {
-		return ErrTokenInvalid
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var matched *sessionRecord
+	for _, session := range m.sessions {
+		if !session.codeUsed || !session.tokenActive {
+			continue
+		}
+		if subtle.ConstantTimeCompare(session.tokenHash[:], tokenHash[:]) == 1 {
+			matched = session
+			break
+		}
 	}
-	if m.tunnelReserved || m.bridge != nil {
-		return ErrTunnelBusy
+	if matched == nil || now.After(matched.expiresAt) || matched.state.Terminal() {
+		return "", ErrTokenInvalid
 	}
-	session.tokenActive = false
+	if m.tunnelReserved || m.tunnelClosing || m.bridge != nil {
+		return "", ErrTunnelBusy
+	}
+	matched.tokenActive = false
 	m.tunnelReserved = true
-	m.tunnelSID = sessionID
-	return nil
+	m.tunnelSID = matched.id
+	return matched.id, nil
 }
 
 func (m *Manager) AbortReservation(sessionID, errCode, errDetail string) {
@@ -232,7 +282,9 @@ func (m *Manager) AbortReservation(sessionID, errCode, errDetail string) {
 	defer m.mu.Unlock()
 	if m.tunnelSID == sessionID {
 		m.tunnelReserved = false
+		m.tunnelClosing = false
 		m.tunnelSID = ""
+		m.tunnelInfo = nil
 	}
 	if session := m.sessions[sessionID]; session != nil && !session.state.Terminal() {
 		session.state = StateFailed
@@ -244,7 +296,7 @@ func (m *Manager) AbortReservation(sessionID, errCode, errDetail string) {
 func (m *Manager) AttachTunnel(sessionID string, conn *WSConn, bridge *Bridge) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.tunnelReserved || m.tunnelSID != sessionID {
+	if !m.tunnelReserved || m.tunnelClosing || m.tunnelSID != sessionID {
 		return fmt.Errorf("tunnel slot not reserved for session %s", sessionID)
 	}
 	session := m.sessions[sessionID]
@@ -268,7 +320,26 @@ func (m *Manager) SetSessionFailed(sessionID, errCode, errDetail string) {
 	}
 }
 
-func (m *Manager) DetachTunnel(sessionID, fallbackErrCode, fallbackErrDetail string) *Bridge {
+// FailActiveTunnel 在隧道尚未配对成功但设备配对失败/信任超时时，将当前会话标记为失败并返回
+// 需主动关闭的隧道连接，使连接器客户端立即退出并释放唯一槽位，用户点击“重试”生成新配对码时不会遇 409。
+func (m *Manager) FailActiveTunnel(errCode, errDetail string) (*WSConn, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tunnelSID == "" || m.bridge == nil {
+		return nil, false
+	}
+	session := m.sessions[m.tunnelSID]
+	if session == nil || session.state.Terminal() {
+		return nil, false
+	}
+	session.state = StateFailed
+	session.errorCode = errCode
+	session.errorDetail = errDetail
+	return m.tunnel, true
+}
+
+// BeginDetachTunnel 第一阶段断连：立即下线 bridge/tunnel 与会话终态，但保留槽位占用直到旧资源完全清理完毕。
+func (m *Manager) BeginDetachTunnel(sessionID, fallbackErrCode, fallbackErrDetail string) *Bridge {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var bridge *Bridge
@@ -276,8 +347,8 @@ func (m *Manager) DetachTunnel(sessionID, fallbackErrCode, fallbackErrDetail str
 		bridge = m.bridge
 		m.bridge = nil
 		m.tunnel = nil
-		m.tunnelReserved = false
-		m.tunnelSID = ""
+		m.tunnelInfo = nil
+		m.tunnelClosing = true
 		m.pairRecords = make(map[pairRecordKey]pairRecordEntry)
 	}
 	if session := m.sessions[sessionID]; session != nil && !session.state.Terminal() {
@@ -285,6 +356,81 @@ func (m *Manager) DetachTunnel(sessionID, fallbackErrCode, fallbackErrDetail str
 		session.errorCode = fallbackErrCode
 		session.errorDetail = fallbackErrDetail
 	}
+	return bridge
+}
+
+func sanitizeMetaField(s string, maxLen int) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(s) {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+		if b.Len() >= maxLen {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// SetTunnelInfo 记录握手成功后的连接器客户端信息（主机名/平台/版本/来源 IP）。
+func (m *Manager) SetTunnelInfo(sessionID string, info TunnelInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tunnelSID != sessionID || m.bridge == nil {
+		return
+	}
+	clean := TunnelInfo{
+		SessionID:   sessionID,
+		Hostname:    sanitizeMetaField(info.Hostname, 64),
+		OS:          sanitizeMetaField(info.OS, 24),
+		Arch:        sanitizeMetaField(info.Arch, 24),
+		Version:     sanitizeMetaField(info.Version, 32),
+		RemoteAddr:  sanitizeMetaField(info.RemoteAddr, 64),
+		ConnectedAt: sanitizeMetaField(info.ConnectedAt, 40),
+	}
+	m.tunnelInfo = &clean
+}
+
+// ActiveTunnel 返回当前在线隧道的客户端元信息副本；无活跃隧道时返回 nil。
+func (m *Manager) ActiveTunnel() *TunnelInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.bridge == nil || m.tunnelSID == "" {
+		return nil
+	}
+	if m.tunnelInfo != nil {
+		cp := *m.tunnelInfo
+		return &cp
+	}
+	return &TunnelInfo{SessionID: m.tunnelSID}
+}
+
+// DisconnectActiveTunnel 返回当前在线隧道连接供调用方主动关闭，不覆盖已配对会话的 paired 终态。
+func (m *Manager) DisconnectActiveTunnel() (*WSConn, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.bridge == nil || m.tunnel == nil {
+		return nil, false
+	}
+	return m.tunnel, true
+}
+
+// FinishDetachTunnel 第二阶段断连：在旧 Bridge 关闭（删除伪 socket）与应用侧状态清理完毕后释放隧道槽位。
+func (m *Manager) FinishDetachTunnel(sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tunnelSID == sessionID {
+		m.tunnelReserved = false
+		m.tunnelClosing = false
+		m.tunnelSID = ""
+	}
+}
+
+// DetachTunnel 一次性断开并释放槽位（无外部资源收尾时使用）。
+func (m *Manager) DetachTunnel(sessionID, fallbackErrCode, fallbackErrDetail string) *Bridge {
+	bridge := m.BeginDetachTunnel(sessionID, fallbackErrCode, fallbackErrDetail)
+	m.FinishDetachTunnel(sessionID)
 	return bridge
 }
 
@@ -311,6 +457,8 @@ func (m *Manager) MarkPaired(udid string) bool {
 	}
 	target.state = StatePaired
 	target.udid = udid
+	target.errorCode = ""
+	target.errorDetail = ""
 	return true
 }
 

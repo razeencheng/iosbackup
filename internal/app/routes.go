@@ -124,6 +124,7 @@ func (app *application) setupRoutes() http.Handler {
 
 	mux.HandleFunc("/api/connector/session", app.handleConnectorSessionCreate)
 	mux.HandleFunc("/api/connector/session/", app.handleConnectorSessionStatus)
+	mux.HandleFunc("/api/connector/disconnect", app.handleConnectorDisconnect)
 
 	protected := bodyLimitMiddleware(mux)
 	protected = app.csrfManager.Middleware(protected)
@@ -612,7 +613,7 @@ func (app *application) handleStatus(w http.ResponseWriter, r *http.Request) {
 	encAvailable := app.secretStore != nil && app.secretStore.Available()
 
 	snapshot := app.buildStatusSnapshot()
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	payload := map[string]interface{}{
 		"connection_services":       connectionServices,
 		"timezone":                  app.deploymentLocation().String(),
 		"devices":                   snapshot.Devices,
@@ -623,7 +624,15 @@ func (app *application) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"can_refresh":               backupCount == 0 && canRefresh,
 		"encryption_available":      encAvailable,
 		"encryption_key_configured": encAvailable,
-	})
+	}
+	if app.remoteBridgeEnabled() {
+		active := snapshot.ActiveConnectors
+		if active == nil {
+			active = []connectorTunnelView{}
+		}
+		payload["active_connectors"] = active
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (app *application) handleRefresh(w http.ResponseWriter, r *http.Request) {
