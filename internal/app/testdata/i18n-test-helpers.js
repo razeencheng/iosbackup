@@ -25,7 +25,7 @@ function dom(app) {
   const result={id,value:'',type:'password',textContent:'',innerHTML:'',hidden:false,style:{},dataset:{},attributes,children,handlers,
    classList:{toggle(k,v){if(v===undefined)v=!classes.has(k);v?classes.add(k):classes.delete(k);},add(k){classes.add(k);},remove(k){classes.delete(k);},contains(k){return classes.has(k);}},
    setAttribute(k,v){attributes[k]=String(v);},getAttribute(k){return attributes[k]??null;},removeAttribute(k){delete attributes[k];},
-   querySelector(k){return children[k]||(children[k]=node());},querySelectorAll(){return [];},insertAdjacentHTML(){},appendChild(child){(children.list||=[]).push(child);},addEventListener(type,fn){handlers[type]=fn;},focus(){},getClientRects(){return [1];},replaceChildren(){children.list=[];}};
+   querySelector(k){if(!children[k]){children[k]=node();(children.list||=[]).push(children[k]);}return children[k];},querySelectorAll(selector){const match=/^\[([^\]]+)\]$/.exec(selector);return match?(children.list||[]).filter(child=>child.getAttribute(match[1])!==null):[];},insertAdjacentHTML(){},appendChild(child){(children.list||=[]).push(child);},addEventListener(type,fn){handlers[type]=fn;},focus(){},getClientRects(){return [1];},replaceChildren(){children.list=[];}};
   return result;
  }
  app.document.getElementById=id=>nodes.get(id)||(nodes.set(id,node(id)),nodes.get(id));

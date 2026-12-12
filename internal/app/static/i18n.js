@@ -138,7 +138,11 @@
     if (abs < 3600) { unit = 'minute'; amount = Math.trunc(seconds / 60); }
     else if (abs < 86400) { unit = 'hour'; amount = Math.trunc(seconds / 3600); }
     else if (abs < 2592000) { unit = 'day'; amount = Math.round(seconds / 86400); }
-    else if (abs < 31536000) { unit = 'month'; amount = Math.round(seconds / 2592000); }
+    else if (abs < 31536000) {
+      // 345–364 天用 round 会算出「12 个月前」；向下取整并夹在 11 以内，避免和「1 年前」重叠。
+      unit = 'month'; amount = Math.trunc(seconds / 2592000);
+      if (amount <= -12) amount = -11; else if (amount >= 12) amount = 11;
+    }
     else { unit = 'year'; amount = Math.round(seconds / 31536000); }
     return relativeText(amount, unit);
   }
@@ -146,6 +150,9 @@
     try {
       if (Intl && Intl.RelativeTimeFormat) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(amount, unit);
     } catch (_) {}
+    // 回退文案只有「N 分钟前」这类过去式；本机时钟偏快（amount > 0）时宁可不显示旁注，
+    // 也不能把未来时间说成过去。
+    if (amount > 0) return '';
     return t('time.' + unit + 'Ago', { n: Math.abs(amount) });
   }
   function localeFetch(url, options) {

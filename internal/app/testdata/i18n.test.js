@@ -46,6 +46,8 @@ assert.equal(relApp.api.formatRelative('2026-11-30T11:55:00Z',relAt),ago('en','m
 assert.equal(relApp.api.formatRelative('2026-11-30T08:40:00Z',relAt),ago('en','hour',-3));
 assert.equal(relApp.api.formatRelative('2026-11-28T12:00:00Z',relAt),ago('en','day',-2));
 assert.equal(relApp.api.formatRelative('2026-08-30T12:00:00Z',relAt),ago('en','month',-3));
+// 345–364 天不能读成「12 个月前」，否则和「1 年前」重叠。
+assert.equal(relApp.api.formatRelative(new Date(relAt-350*86400000).toISOString(),relAt),ago('en','month',-11),'350 days must stay under a year');
 assert.equal(relApp.api.formatRelative('2024-11-30T12:00:00Z',relAt),ago('en','year',-2));
 assert.equal(relApp.api.formatRelative('2026-11-30T12:05:00Z',relAt),ago('en','minute',5),'clock skew reads as a future time, not a negative past');
 assert.equal(relApp.api.formatRelative('',relAt),'');

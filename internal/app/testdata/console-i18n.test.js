@@ -369,3 +369,25 @@ for(const [from,to] of [['en','zh-CN'],['zh-CN','en']])test('delete buttons relo
   assert.equal(app.get('delBtn-PHONE').disabled,true);
   assert.equal(app.run('Object.keys(deviceOperations).length'),0);
 });
+
+// 无备份设备会把 device.never 写到 #lastbackup-<udid> 这个外层容器上。首次备份到达后
+// 若不清掉这个标记，切语言时 apply() 会命中容器、用「从未备份」覆盖整块内容，把 <time>
+// 和「多久之前」一起拍平。
+for(const [from,to] of [['en','zh-CN'],['zh-CN','en']])test('last-backup note survives a locale switch '+from,()=>{
+  const app=page(from),value='2026-11-30T10:00:00Z',lb=app.get('lastbackup-PHONE');
+  lb.setAttribute('data-i18n','device.never');
+  lb.textContent=catalogs[from]['device.never'];
+  app.run("patchDevice({udid:'PHONE',conn:'usb',operations_available:true,backing_up:false,last_backup_at:'"+value+"'})");
+  assert.equal(lb.getAttribute('data-i18n'),null,'a stale device.never marker would be re-applied on the next locale switch');
+  const time=lb.querySelector('time'),ago=lb.querySelector('.last-ago');
+  assert.equal(time.getAttribute('data-time'),value);
+  assert.equal(ago.getAttribute('data-ago'),value);
+  assert.notEqual(time.textContent,'','the absolute time is rendered');
+  assert.notEqual(ago.textContent,'','the relative note is rendered next to it');
+  app.api.setLocale(to);
+  assert.equal(lb.getAttribute('data-i18n'),null,'switching language must not re-mark the container');
+  assert.equal(lb.querySelector('time'),time,'<time> must survive the locale switch');
+  assert.equal(lb.querySelector('.last-ago'),ago,'the relative note must survive the locale switch');
+  assert.equal(time.getAttribute('data-time'),value);
+  assert.notEqual(ago.textContent,'');
+});

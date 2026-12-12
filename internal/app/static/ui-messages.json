@@ -34,7 +34,7 @@
     "device.backupNow": "Back up now",
     "device.backingUp": "Backing up",
     "time.justNow": "just now",
-    "time.agoSuffix": "({ago})",
+    "time.agoSuffix": " ({ago})",
     "time.minuteAgo": "{n} min ago",
     "time.hourAgo": "{n} h ago",
     "time.dayAgo": "{n} d ago",
