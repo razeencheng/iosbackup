@@ -19,8 +19,8 @@
 设备写在路径里（`/hooks/backup/<udid>`），所以**不需要再传 `device` 参数**，快捷指令里就是一条固定链接：
 
 ```
-http://<主机>:9000/hooks/backup/00008140-000424382680801C?token=<令牌>
-http://<主机>:9000/hooks/status/00008140-000424382680801C?token=<令牌>
+http://<主机>:9000/hooks/backup/<udid>?token=<令牌>
+http://<主机>:9000/hooks/status/<udid>?token=<令牌>
 ```
 
 - 页面上每台手机一个区块，左边是链接、右边是二维码，扫码即触发一次备份（用相机扫，Safari 会打开这条链接）。

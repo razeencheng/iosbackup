@@ -19,8 +19,8 @@ The token is stored in the encrypted secret store (`secrets.enc`), so it survive
 The device lives in the path (`/hooks/backup/<udid>`), so **no `device` parameter is needed** — the shortcut holds one fixed URL:
 
 ```
-http://<host>:9000/hooks/backup/00008140-000424382680801C?token=<token>
-http://<host>:9000/hooks/status/00008140-000424382680801C?token=<token>
+http://<host>:9000/hooks/backup/<udid>?token=<token>
+http://<host>:9000/hooks/status/<udid>?token=<token>
 ```
 
 - The page renders one block per phone: URL on the left, QR code on the right. Scanning it with the camera triggers a backup (Safari opens the URL).
