@@ -31,8 +31,8 @@ func TestGoToolchainSecurityBaselineIsCentralized(t *testing.T) {
 		t.Fatal("go.mod must declare an exact Go toolchain patch version")
 	}
 	version := strings.Join(toolchainMatch[1:], ".")
-	if versionBefore(t, toolchainMatch[1:], []int{1, 27, 2}) {
-		t.Fatalf("Go %s is below the security baseline 1.27.2", version)
+	if versionBefore(t, toolchainMatch[1:], []int{1, 27, 5}) {
+		t.Fatalf("Go %s is below the security baseline 1.27.5", version)
 	}
 
 	setupGoUsesRE := regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*uses:[ \t]+actions/setup-go@`)
