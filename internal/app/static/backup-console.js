@@ -181,10 +181,12 @@
     recentJob(u);
     var source=data.current_source||{},storage=data.storage||{},available=storage.state==='available'&&typeof storage.available_bytes==='number';
     text('consoleCount-'+u,tr('console.historyCount',{count:data.total}));
-    text('consoleSize-'+u,bytes(data.logical_bytes));
+    // 历史未开启时没有恢复点，合计 0 会被误读成“备份没了”；改为显示当前备份集大小或未知。
+    text('consoleSize-'+u,data.total?bytes(data.logical_bytes):(data.current_bytes_known?bytes(data.current_bytes):tr('history.sizeUnknown')));
     var free=text('consoleFree-'+u,tr('console.freeSpace',{size:available?bytes(storage.available_bytes):tr('history.unknown')}));
     if(free){free.setAttribute('data-hint',tr('console.checkedAt',{time:formatDate(storage.checked_at)})+(available?'':' · '+tr('console.storageUnavailable')));}
-    var notice=text('consoleStorageNotice-'+u,data.bytes_known?'':tr('history.sizePartial'));if(notice)notice.classList.toggle('hidden',!!data.bytes_known);
+    var noticeText=data.total?(data.bytes_known?'':tr('history.sizePartial')):tr(data.current_bytes_known?'history.sizeCurrentOnly':'history.sizeMeasuring');
+    var notice=text('consoleStorageNotice-'+u,noticeText);if(notice)notice.classList.toggle('hidden',!noticeText);
     text('historyPolicySummary-'+u,tr(data.policy.enabled?'history.policySummary':'history.policySummaryOff',{limit:data.policy.count})+(global.IOSBKHistory&&global.IOSBKHistory.policyNotice?' '+global.IOSBKHistory.policyNotice(data):''));
     var currentCard = get('currentBackup-' + u);
     if (currentCard) {

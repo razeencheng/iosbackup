@@ -2,7 +2,7 @@
 
 [简体中文](backup-history.zh-CN.md) · [Restore overview](restore.md)
 
-Each device card has three tabs: **Backup list / Task records / Device settings**. All cards start collapsed on your first visit. This browser remembers the expanded device and each device's selected tab, including an all-collapsed state, and restores them after a refresh. Without valid saved state, cards remain collapsed; new devices default to Backup list. History retention is edited separately under Device settings and is disabled by default for each device.
+Each device card has three tabs: **Backup list / Task records / Device settings**. All cards start collapsed on your first visit. This browser remembers the expanded device and each device's selected tab, including an all-collapsed state, and restores them after a refresh. Without valid saved state, cards remain collapsed; new devices default to Backup list. History retention is edited separately under Device settings; a newly added device keeps history on with two versions, and any device can be switched off there.
 
 The card's **Back up now** button uses automatic mode and becomes **Stop backup** while a task is running. To request a complete backup again, open **Device settings → Advanced actions → Force full backup** and confirm after reading the explanation. This affects only that manual backup, not the automatic schedule or retention policy. After a task stops or fails, any measured progress remains static and identifies its scope; a stop without progress data is summarized in the pause notice.
 
@@ -10,7 +10,7 @@ The stop confirmation describes the selected task's storage mode. In history mod
 
 ## Enable and retain versions
 
-Enable history under **Device settings → Backup retention → Edit**, choose **1–365 backups**, then save. History is off by default and the count is prefilled with **2**. Retain the latest N normal backups by completion time, including the latest version; backups on the same day each count. Pinned backups are retained separately. Without a new successful backup, the retained normal backups do not expire. Enabling, disabling or making points eligible for cleanup requires confirmation. Changes with no cleanup impact save directly after a server preview. Saving an active policy also cleans up eligible points; a stale preview must be refreshed.
+Enable history under **Device settings → Backup retention → Edit**, choose **1–365 backups**, then save. History is on by default for new devices and the count is prefilled with **2**. Retain the latest N normal backups by completion time, including the latest version; backups on the same day each count. Pinned backups are retained separately. Without a new successful backup, the retained normal backups do not expire. Enabling, disabling or making points eligible for cleanup requires confirmation. Changes with no cleanup impact save directly after a server preview. Saving an active policy also cleans up eligible points; a stale preview must be refreshed.
 
 If a v1.5.5 import failed while preparing storage for a backup with a large plist, upgrade to a version containing the fix and choose **Retry storage preparation** in the device’s retention settings. The app resumes the saved policy and preserves the original backup.
 
