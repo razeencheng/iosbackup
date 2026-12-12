@@ -25,3 +25,5 @@
 .fa-hand-pointer::before{content:"☝"}.fa-handshake::before{content:"◇"}
 .fa-play::before{content:"▶"}.fa-spinner::before,.fa-circle-notch::before{content:"◌"}
 .fa-spin{animation:iosbkspin 1s linear infinite}
+/* 减弱动效时保留旋转作为加载提示，但放慢到不再构成持续快速运动。 */
+@media(prefers-reduced-motion:reduce){.fa-spin{animation-duration:3s}}
