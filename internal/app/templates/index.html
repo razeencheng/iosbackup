@@ -1836,6 +1836,8 @@ function backupProgressMode(progress){
   if(progress.state==='failed') return 'failed';
   if(progress.state==='stopping') return 'stopping';
   if(progress.state==='stopped') return 'stopped';
+  // 请求受理后已探测到设备锁定：本地准备再久也要持续提示解锁。
+  if(progress.unlock_pending) return 'waiting-authorization';
   if(progress.local && ['waiting','scanning','copying','verifying','completed'].indexOf(progress.local.phase)>=0) return 'local-'+progress.local.phase;
   if(progress.state==='preparing') return 'preparing';
   if(progress.state==='running'){
@@ -1910,7 +1912,9 @@ function renderBackupProgress(d){
   if(mode==='stopped'&&d.auto_backup_hold&&overall===null)panel.classList.add('hidden');
   var indeterminate=!terminal&&mode!=='stopping'&&mode!=='waiting-authorization'&&mode!=='reconnecting'&&overall===null;
   var subtitleKey=terminal&&mode!=='completed'?(local?'progress.endedLocalSubtitle':'progress.endedOverallSubtitle'):(local?'progress.localSubtitle':copy.subtitle);
-  setLiveText(title,tr(copy.title)); setLiveText(subtitle,tr(subtitleKey)); setLiveText(value,overall===null?'':formatBackupPercent(overall));
+  // 等待解锁时本地准备仍在继续，用副标题交代进度，避免看起来卡住。
+  var waitingUnlock=mode==='waiting-authorization'&&progress.local?localPreparationSummary(progress.local):'';
+  setLiveText(title,tr(copy.title)); setLiveText(subtitle,waitingUnlock||tr(subtitleKey)); setLiveText(value,overall===null?'':formatBackupPercent(overall));
   subtitle.classList.toggle('hidden',terminal&&overall===null);
   setLiveAttribute(track,'aria-label',tr(local?'progress.localAria':'progress.overallAria'));
   var hideTrack=terminal&&overall===null;
