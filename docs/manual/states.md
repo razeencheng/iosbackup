@@ -81,7 +81,7 @@ These limit consecutive inactivity, not the total duration of an active transfer
 | `device_locked` | Tool reported a device lock/passcode condition | Enter the device passcode when prompted, or unlock the device and confirm Trust |
 | `backup_failed` | Other backup failure | Inspect logs around the same job, keeping the first error |
 | `mobilebackup2 (-4)` | Receiving from the backup channel failed; this alone does not identify the cause | Check connection/device state and compare USB |
-| `mobilebackup2 (-256)` | Unmapped device-side error; reported as `device_locked` only when the same session requested authorization first | Check whether the device is waiting at a passcode/trust prompt, then unlock and retry |
+| `mobilebackup2 (-256)` | Unmapped device-side error; reported as `device_locked` only when the session aborts while still waiting for authorization | Check whether the device is waiting at a passcode/trust prompt, then unlock and retry |
 | `MBErrorDomain/207` | File-list access can fail because of encryption credentials or access conditions | Review [encryption](encryption.md); do not delete the manifest as a “repair” |
 | HTTP `401` / `403` | Login, CSRF or a capability gate may reject the request | Log in/reload and check prerequisites; do not disable authentication to bypass it |
 
