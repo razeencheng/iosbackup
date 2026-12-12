@@ -55,6 +55,8 @@ Open `http://<Linux-host>:9000/` and sign in with the administrator password sho
 
 Connect the iPhone or iPad to your Linux host over USB, unlock it, and tap **Trust** when prompted. Follow the setup wizard, confirm the device shows **USB**, and click **Back up now**. After a successful USB backup, follow the [Wi-Fi guide](docs/manual/wifi.md) to enable wireless backups, then configure [automatic schedules](docs/manual/scheduling.md).
 
+No USB port on the NAS? Enable the experimental [remote USB connector](docs/manual/connector.md) (`IOSBK_CONNECTOR_ENABLED=true`): plug the device into any Windows, macOS, or Linux computer on your network and bridge it to the NAS from the **Add device** dialog.
+
 See the [illustrated quick start](docs/QUICKSTART.md) for the full sign-in, pairing, and backup walkthrough, or the [installation guide](docs/manual/installation.md) for advanced setup.
 
 Keep all three persistent directories: `data/backups` (device backups), `data/configs` (settings, passwords, default `secret_key`, and encrypted secrets), and `data/lockdown` (pairing records, `/var/lib/lockdown` in the container). Back up these before upgrades, plus Compose configuration and external credentials in use. Protect the administrator password and keep the master key used for stored secrets unchanged.
@@ -62,7 +64,7 @@ Keep all three persistent directories: `data/backups` (device backups), `data/co
 ## Feature status
 
 - **Core:** USB discovery and pairing, manual and scheduled backups, Wi-Fi backups, and backup encryption enable/disable/change-password workflows.
-- **Experimental, disabled by default:** whole-device restore, local unpack, and local backup deletion. See [Feature status](docs/FEATURE_STATUS.md) before enabling any of them.
+- **Experimental, disabled by default:** whole-device restore, local unpack, local backup deletion, and the [remote USB connector](docs/manual/connector.md). See [Feature status](docs/FEATURE_STATUS.md) before enabling any of them.
 
 The local Web UI has no telemetry or remote frontend assets. Optional Telegram, SMTP, WeCom, Bark, and webhook notifications make outbound requests only after an administrator configures them. Built-in authentication is intended for a single administrator.
 
@@ -94,6 +96,7 @@ See [Operations](docs/OPERATIONS.md) for detailed troubleshooting.
 - [Operations manual](docs/OPERATIONS.md)
 - [Linux installation](docs/manual/installation.md) · [Synology DSM](docs/manual/synology.md)
 - [Configuration reference](docs/manual/configuration.md) · [Development guide](docs/DEVELOPMENT.md)
+- [Remote USB connector](docs/manual/connector.md)
 - [Feature status](docs/FEATURE_STATUS.md)
 - [Notification guide](docs/manual/notifications.md)
 - [Webhook guide](docs/WEBHOOK_GUIDE.en.md)

@@ -111,6 +111,39 @@ func TestPackageDependencyDirectionRejectsCmdToLeaf(t *testing.T) {
 	}
 }
 
+func TestPackageDependencyDirectionAllowsConnectorToConnectorLeaf(t *testing.T) {
+	packages := append(validPackageGraph("iosbackup"),
+		listedPackage{
+			ImportPath: "iosbackup/cmd/iosbk-connector",
+			Imports:    []string{"iosbackup/internal/connector"},
+			Module:     &listedModule{Path: "iosbackup"},
+		},
+		listedPackage{
+			ImportPath: "iosbackup/internal/connector",
+			Module:     &listedModule{Path: "iosbackup"},
+		},
+	)
+	if err := validatePackageDependencyDirection(packages, "iosbackup"); err != nil {
+		t.Fatalf("cmd/iosbk-connector -> internal/connector should be allowed: %v", err)
+	}
+}
+
+func TestPackageDependencyDirectionRejectsConnectorToAppOrOtherLeaf(t *testing.T) {
+	for _, forbidden := range []string{"iosbackup/internal/app", "iosbackup/internal/config"} {
+		packages := append(validPackageGraph("iosbackup"),
+			listedPackage{
+				ImportPath: "iosbackup/cmd/iosbk-connector",
+				Imports:    []string{forbidden},
+				Module:     &listedModule{Path: "iosbackup"},
+			},
+		)
+		err := validatePackageDependencyDirection(packages, "iosbackup")
+		if err == nil || !strings.Contains(err.Error(), "must depend locally only") {
+			t.Fatalf("cmd/iosbk-connector -> %s should be rejected", forbidden)
+		}
+	}
+}
+
 func TestPackageDependencyDirectionRejectsLeafToApp(t *testing.T) {
 	packages := append(validPackageGraph("iosbackup"), listedPackage{
 		ImportPath: "iosbackup/internal/config",
@@ -229,7 +262,9 @@ func validatePackageDependencyDirection(packages []listedPackage, module string)
 	cmdPrefix := module + "/cmd/"
 	internalPrefix := module + "/internal/"
 	cmdPath := module + "/cmd/iosbackup"
+	connectorCmdPath := module + "/cmd/iosbk-connector"
 	appPath := module + "/internal/app"
+	connectorLeafPath := module + "/internal/connector"
 	foundCmd := false
 	foundApp := false
 	seen := make(map[string]struct{}, len(packages))
@@ -267,6 +302,10 @@ func validatePackageDependencyDirection(packages []listedPackage, module string)
 				continue
 			}
 			switch {
+			case pkg.ImportPath == connectorCmdPath:
+				if dependency != connectorLeafPath {
+					return fmt.Errorf("%s must depend locally only on %s, found %s", pkg.ImportPath, connectorLeafPath, dependency)
+				}
 			case strings.HasPrefix(pkg.ImportPath, cmdPrefix):
 				if dependency != appPath {
 					return fmt.Errorf("%s must depend locally only on %s, found %s", pkg.ImportPath, appPath, dependency)

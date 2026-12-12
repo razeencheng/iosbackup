@@ -25,7 +25,9 @@ go list -m all
 | 位置 | 职责 |
 |---|---|
 | `cmd/iosbackup` | 可执行入口、进程信号及应用启动 |
+| `cmd/iosbk-connector` | 独立桌面端 CLI，经 WebSocket 将本机 usbmuxd/AMDS 桥接到 NAS（仅标准库） |
 | `internal/app` | 应用编排、HTTP/API、设备状态、备份、调度、模板与静态资源 |
+| `internal/connector` | 远程 USB 连接器会话管理、WebSocket/usbmux 桥接与二进制帧协议 |
 | `internal/config` | 启动参数和路径解析、校验 |
 | `internal/i18n` | 共用语言解析与 API 消息资源 |
 | `internal/notification` | 通知管理器、消息类型与渠道适配器 |
@@ -33,6 +35,7 @@ go list -m all
 | `internal/persistence` | 原子文件写入与秘密存储支持 |
 | `internal/boundedio` | 有界输出、行读取等工具 |
 | `internal/buildinfo` | 构建身份与版本信息 |
+| `tools/idevice_wifi_sync.c` | 容器内辅助工具，用于在已配对设备上开关 `EnableWifiConnections` |
 | `release/manifest.env` | 发布版本、日期和源码入口的集中元数据 |
 | `scripts`、`.github/workflows` | 测试、公开目录与许可检查、构建发布流程 |
 

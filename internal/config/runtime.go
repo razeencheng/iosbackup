@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,6 +60,8 @@ type Runtime struct {
 	WiFiPowerAssertion           bool
 	MinFreeBytes                 uint64
 	WebhookAllowCIDRs            []netip.Prefix
+	ConnectorEnabled             bool
+	ConnectorDownloadBaseURL     string
 }
 
 // Default 返回一份独立的默认运行配置。
@@ -84,6 +87,7 @@ func Default() Runtime {
 		NetmuxdLogLevel:              defaultNetmuxdLogLevel,
 		WiFiBackend:                  WiFiBackendNetmuxd,
 		WiFiPowerAssertion:           true,
+		ConnectorEnabled:             false,
 	}
 }
 
@@ -247,6 +251,18 @@ func Load(getenv func(string) string) (Runtime, error) {
 			return Runtime{}, fmt.Errorf("IOSBK_MIN_FREE_BYTES: %w", err)
 		}
 	}
+	if value := strings.TrimSpace(getenv("IOSBK_CONNECTOR_ENABLED")); value != "" {
+		cfg.ConnectorEnabled, err = parseStrictBool("IOSBK_CONNECTOR_ENABLED", value)
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
+	if value := strings.TrimSpace(getenv("IOSBK_CONNECTOR_DOWNLOAD_BASE_URL")); value != "" {
+		cfg.ConnectorDownloadBaseURL, err = parseConnectorDownloadBaseURL("IOSBK_CONNECTOR_DOWNLOAD_BASE_URL", value)
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
 	if value := strings.TrimSpace(getenv("IOSBK_WEBHOOK_ALLOW_CIDRS")); value != "" {
 		for _, item := range strings.Split(value, ",") {
 			prefix, parseErr := netip.ParsePrefix(strings.TrimSpace(item))
@@ -300,6 +316,23 @@ func parseDurationRange(name, value string, min, max time.Duration) (time.Durati
 		return 0, fmt.Errorf("%s must be between %s and %s", name, min, max)
 	}
 	return parsed, nil
+}
+
+func parseConnectorDownloadBaseURL(name, raw string) (string, error) {
+	if strings.ContainsAny(raw, " \t\r\n'\"`$;|&<>(){}\\") {
+		return "", fmt.Errorf("%s contains unsupported whitespace or shell characters", name)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("%s must use http or https", name)
+	}
+	if parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("%s must be a clean http(s) base URL without credentials, query, or fragment", name)
+	}
+	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
 func cleanAbsolutePath(name, value string, allowFile bool) (string, error) {

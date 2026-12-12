@@ -15,6 +15,7 @@
 | 升级后仍是旧版本 | `/api/version`、容器镜像引用 | 查 Compose 的 image、覆盖配置与项目名；见[升级](upgrade.zh-CN.md) |
 | 连接服务异常、设备状态未知 | USB/Wi-Fi 服务提示、`connection_services`、最近日志 | 等任务结束后，由程序在限定次数内尝试恢复；不要先反复解锁或重新配对 |
 | USB 找不到设备或配对失败 | 线缆、手机密码/信任提示、USB/udev 挂载 | 完成[USB 流程](usb-backup.zh-CN.md)，保留 lockdown |
+| 远程 USB 连接器无法连接或返回 `409` | `IOSBK_CONNECTOR_ENABLED=true`、本机 AMDS/`usbmuxd`、“添加设备”中是否已有连接、反代放行 | 先断开已有连接器，确认本机 muxer 正常，并按[远程 USB 连接器](connector.zh-CN.md)排查 |
 | 手动备份不能开始 | UI 提示的离线、忙、电量/充电条件 | 先满足提示；不要绕过并发限制 |
 | 自动备份没有触发 | 开关、保存状态、北京时间窗口、间隔、电量/充电 | 按[自动备份](scheduling.zh-CN.md)逐项核对，不靠频繁重启触发 |
 | 等待授权或进度长期不变 | 手机锁屏/授权提示、当前阶段、最后活动 | 完成授权，区分正常准备和 `backup_stalled` |

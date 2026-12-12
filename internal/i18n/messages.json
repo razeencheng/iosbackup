@@ -180,7 +180,18 @@
     "api.history_check_unknown": "Backup encryption is unknown, so a file-manifest check is unavailable. This does not establish whether the backup is restorable.",
     "api.history_capacity": "There is not enough space for an independent backup. Existing history has been preserved.",
     "api.history_session_expired": "This session expired or the server restarted. Start the operation again.",
-    "api.notification_channel_context": "Notification channel “{name}” ({channel}): {reason}"
+    "api.notification_channel_context": "Notification channel “{name}” ({channel}): {reason}",
+    "api.connector_disabled": "Remote USB connector is disabled. Set IOSBK_CONNECTOR_ENABLED=true to enable it.",
+    "api.connector_code_consumed": "This pairing code was already used. Create a new session and retry.",
+    "api.connector_code_expired": "This pairing code has expired. Create a new session and retry.",
+    "api.connector_code_invalid": "The pairing code is invalid. Check the code shown on the server page and retry.",
+    "api.connector_session_conflict": "The operation could not be completed. Retry or check the server logs.",
+    "api.connector_disconnected": "The connector disconnected before pairing completed. Create a new pairing code and retry.",
+    "api.connector_protocol_mismatch": "The connector protocol version is incompatible with this server. Update iosbk-connector and retry.",
+    "api.connector_claim_failed": "The connector handshake failed. Create a new pairing code and retry.",
+    "api.connector_pair_record_permission": "USB pairing succeeded, but the connector could not read local lockdown records for Wi-Fi sync. Re-run with administrator privileges and a new pairing code.",
+    "api.connector_pair_record_save_failed": "USB pairing succeeded, but the server could not save the pairing record to /var/lib/lockdown for Wi-Fi sync. Check disk space and directory permissions.",
+    "api.invalid_request": "The request is invalid. Check the client and retry."
   },
   "zh-CN": {
     "api.operation_failed": "操作未能完成，请重试或查看服务日志。",
@@ -363,6 +374,17 @@
     "api.history_check_unknown": "无法确认备份的加密状态，暂不能检查文件清单；这并不表示备份无法恢复。",
     "api.history_capacity": "空间不足，无法建立独立备份；已有历史已保留。",
     "api.history_session_expired": "会话已过期或服务已重启，请重新发起操作。",
-    "api.notification_channel_context": "通知渠道“{name}”（{channel}）：{reason}"
+    "api.notification_channel_context": "通知渠道“{name}”（{channel}）：{reason}",
+    "api.connector_disabled": "远程 USB 连接器未启用。请设置 IOSBK_CONNECTOR_ENABLED=true 后重试。",
+    "api.connector_code_consumed": "该配对码已被使用。请新建会话后重试。",
+    "api.connector_code_expired": "该配对码已过期。请新建会话后重试。",
+    "api.connector_code_invalid": "配对码无效。请核对页面显示的配对码后重试。",
+    "api.connector_session_conflict": "操作未能完成。请重试或查看服务器日志。",
+    "api.connector_disconnected": "连接器在配对完成前已断开。请重新生成配对码后重试。",
+    "api.connector_protocol_mismatch": "连接器协议版本与服务端不兼容，请更新 iosbk-connector 后重试。",
+    "api.connector_claim_failed": "连接器会话握手失败，请重新生成配对码后重试。",
+    "api.connector_pair_record_permission": "USB 配对已完成，但连接器无权读取本机配对记录，暂时无法自动同步 Wi-Fi 配对。请使用管理员权限并重新生成配对码后再次运行连接器。",
+    "api.connector_pair_record_save_failed": "USB 配对已完成，但服务端无法将配对记录写入 /var/lib/lockdown，暂时无法用于 Wi-Fi 同步。请检查磁盘空间与目录权限。",
+    "api.invalid_request": "请求无效。请检查客户端后重试。"
   }
 }

@@ -290,7 +290,7 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 		}
 		err = app.startHistoryCurrentWrite(job, history)
 		if err == nil {
-			err = app.runBackupCommand(job.ctx, job.cancel, udid, job.id, backupDir, network, effectiveRequest)
+			err = app.runBackupCommand(job.ctx, job.cancel, device, job.id, backupDir, effectiveRequest)
 		}
 	}
 	if (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) && context.Cause(job.ctx) != nil {

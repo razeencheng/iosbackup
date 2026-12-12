@@ -15,6 +15,7 @@ Record version, connection type, job phase, last activity, phone prompts, and lo
 | Old version after upgrade | `/api/version`, running image reference | Check the Compose image, configuration overrides, and project name; see [upgrade](upgrade.md) |
 | Connection service unavailable, device presence unknown | USB/Wi-Fi service messages, `connection_services`, recent logs | Wait for active operations and bounded recovery; do not repeatedly unlock or pair first |
 | USB device missing or pairing fails | Cable, phone passcode/trust prompts, USB/udev mounts | Follow [USB workflow](usb-backup.md) and preserve lockdown |
+| Remote USB connector fails to connect or returns `409` | `IOSBK_CONNECTOR_ENABLED=true`, AMDS/`usbmuxd`, active connector in **Add device**, proxy bypass | Disconnect any existing connector, verify local muxer, and follow [remote USB connector](connector.md) |
 | Manual backup cannot start | UI reason: offline, busy, battery/charging | Meet the stated condition; do not bypass concurrency guards |
 | Automatic backup never starts | Enabled/saved state, Beijing-time window, interval, battery/charging | Check [scheduling](scheduling.md) field by field, without repeatedly restarting |
 | Authorization wait or unchanged progress | Phone prompts, phase, last activity | Authorize; distinguish preparation from `backup_stalled` |
