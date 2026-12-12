@@ -28,6 +28,24 @@ type backupActivity struct {
 	lastProgress backupProgressUpdate
 	success      bool
 	deviceLocked bool
+	// awaitingAuth 表示本次会话「仍在等设备授权」。它只在授权提示出现后成立，
+	// 一旦观察到真正的传输活动就失效：这样传输中途掉线报出的 (-256) 不会被误判成锁屏。
+	awaitingAuth bool
+}
+
+// mobilebackup2UnknownErrorLine 是设备在未发送 DLMessageProcessMessage 的情况下中止会话时
+// 工具打印的整行。上游 idevicebackup2.c 本身会打印 ErrorCode %d（含 208），只有设备直接
+// 关闭通道时才落到 MOBILEBACKUP2_E_UNKNOWN_ERROR(-256)，所以这一行不携带根因，必须结合
+// 会话是否停在授权等待来判断。整行匹配，避免备份内容伪造诊断。
+const mobilebackup2UnknownErrorLine = "ERROR: Could not receive from mobilebackup2 (-256)"
+
+// isAuthorizationPromptLine 只认工具打印的授权提示。文件传输行里出现同样的文字属于备份
+// 内容，不是诊断（见 backup_failure_diagnostic_test.go 的 file text is not a diagnostic）。
+func isAuthorizationPromptLine(line string) bool {
+	if backupDirectionRE.MatchString(line) {
+		return false
+	}
+	return strings.Contains(line, "Waiting for passcode") || strings.Contains(line, "entering the passcode on the device")
 }
 
 func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgressUpdate, bool) {
@@ -36,6 +54,16 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 	line = strings.TrimSpace(ansiRE.ReplaceAllString(line, ""))
 	// Keep only a known terminal diagnostic; never persist raw tool output.
 	if line == "ErrorCode 208: Device locked (MBErrorDomain/208)" {
+		a.deviceLocked = true
+	}
+	// 随镜像分发的 libimobiledevice 工具没有 ErrorCode 208：设备在授权请求后中止会话时
+	// 只报 mobilebackup2 (-256)（MOBILEBACKUP2_E_UNKNOWN_ERROR，本就不是具体根因）。
+	// 只有会话仍停在授权等待时出现这一行，才说明设备没完成授权；一旦传输已经真正开始，
+	// 后续的 (-256) 属于通道/传输失败，仍按通用失败处理。
+	if isAuthorizationPromptLine(line) {
+		a.awaitingAuth = true
+	}
+	if a.awaitingAuth && line == mobilebackup2UnknownErrorLine {
 		a.deviceLocked = true
 	}
 	if stream == "STDERR" && strings.HasPrefix(line, "IOSBK_ACTIVITY ") {
@@ -56,6 +84,9 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			return backupProgressUpdate{}, true
 		}
 		a.native = true
+		// 协议阶段是权威信号：停在 waiting_authorization 才可能在授权上失败，
+		// 一旦进入 waiting_device / sending / receiving，授权就已经完成。
+		a.awaitingAuth = parts[2] == "waiting_authorization"
 		if a.phase != parts[2] {
 			a.phaseStarted = at
 		}
@@ -79,9 +110,12 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		update.Phase = "" // stderr 的协议阶段优先；延迟的显示刷新不能覆盖它。
 		return update, false
 	}
-	if strings.Contains(line, "Waiting for passcode") || strings.Contains(line, "entering the passcode on the device") {
+	if isAuthorizationPromptLine(line) {
 		update.Phase = "waiting_authorization"
 		ok = true
+	} else if update.Phase == "sending" || update.Phase == "receiving" || update.OverallPercent != nil || update.CurrentBytes != nil {
+		// 非原生模式下，方向行或进度行出现即代表授权已经完成。
+		a.awaitingAuth = false
 	}
 	if !ok {
 		return update, false
