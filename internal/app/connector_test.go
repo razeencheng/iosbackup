@@ -719,3 +719,119 @@ func TestScheduleRemotePairingForceRepairsPreviouslyFailedOrPairedDevice(t *test
 	view, _ := app.connector.GetSession(sid, time.Now())
 	t.Fatalf("reconnected device did not transition connector session to paired: %+v", view)
 }
+
+func TestCompleteConnectorPairingDoesNotLoopRefresh(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	_ = attachTestConnectorTunnel(t, app)
+	const udid = "REMOTE-LOOP-0001"
+	app.lockdownDir = t.TempDir()
+	// 预先放一份配对记录，避免 pair-record 安装触发额外刷新。
+	if err := os.WriteFile(filepath.Join(app.lockdownDir, udid+".plist"), []byte("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>HostID</key><string>H</string></dict></plist>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.cmdRunner = func(_ context.Context, name string, args []string, _ []string) ([]byte, error) {
+		switch name {
+		case cmdIdeviceID:
+			return []byte(udid + " (USB)\n"), nil
+		case cmdIdevicePair:
+			return []byte("SUCCESS: Validated pairing"), nil
+		case cmdIdeviceWiFiSync:
+			return []byte("EnableWifiConnections=true\n"), nil
+		case cmdIdeviceInfo:
+			return []byte("DeviceName: TestPhone\n"), nil
+		}
+		return nil, nil
+	}
+
+	app.requestConnectionRefresh()
+	// 首次刷新完成配对与 Wi-Fi 同步，会请求一次后续刷新。
+	app.refreshRecoveredConnections()
+	// 第二次刷新时会话已 paired 且 Wi-Fi 同步已开启，不得再递增 connectionRefreshRevision，刷新标志必须归零。
+	app.refreshRecoveredConnections()
+	app.mu.RLock()
+	pending := app.connectionRefreshPending
+	revAfter2 := app.connectionRefreshRevision
+	app.mu.RUnlock()
+	if pending {
+		t.Fatalf("connectionRefreshPending stayed true after second recovery refresh (revision=%d)", revAfter2)
+	}
+	app.refreshRecoveredConnections()
+	app.mu.RLock()
+	pending3 := app.connectionRefreshPending
+	revAfter3 := app.connectionRefreshRevision
+	app.mu.RUnlock()
+	if pending3 || revAfter3 != revAfter2 {
+		t.Fatalf("subsequent refresh re-armed pending flag: pending=%v rev=%d->%d", pending3, revAfter2, revAfter3)
+	}
+}
+
+func TestRequestConnectorPairRecordsRequiresPairedDevice(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	app.lockdownDir = t.TempDir()
+	_ = attachTestConnectorTunnel(t, app)
+
+	const unpairedUDID = "REMOTE-UNPAIRED-0001"
+	const pairedUDID = "REMOTE-PAIRED-0002"
+	app.mu.Lock()
+	app.devices[unpairedUDID] = &device{UDID: unpairedUDID, Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	app.devices[pairedUDID] = &device{UDID: pairedUDID, Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	app.deviceOperationStates[unpairedUDID] = deviceOperationState{PairingState: pairingStateWaitingForTrust}
+	app.deviceOperationStates[pairedUDID] = deviceOperationState{PairingState: pairingStatePaired}
+	app.mu.Unlock()
+
+	app.requestConnectorPairRecords()
+
+	if _, ok := app.connector.MatchRequestedPairRecord(unpairedUDID); ok {
+		t.Fatal("unpaired remote device must not trigger pair-record request before pairing succeeds")
+	}
+	if canonical, ok := app.connector.MatchRequestedPairRecord(pairedUDID); !ok || canonical != pairedUDID {
+		t.Fatalf("expected paired remote device to be requested, got canonical=%q ok=%v", canonical, ok)
+	}
+}
+
+func TestHandleConnectorPairRecordWriteFailureAllowsRetryAndWarns(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	sid := attachTestConnectorTunnel(t, app)
+	const udid = "REMOTE-SAVEFAIL-0001"
+	// 将 lockdownDir 指向普通文件而非目录，制造可复现的 CreatePrivateFile 写入失败。
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.lockdownDir = blocker
+
+	toReq, _ := app.connector.BeginPairRecordRequest([]string{udid})
+	if len(toReq) != 1 {
+		t.Fatalf("expected 1 requested udid, got %v", toReq)
+	}
+	validPlist := []byte("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>HostID</key><string>ABC</string></dict></plist>")
+	msg, _ := json.Marshal(map[string]any{
+		"op":    "pair-record",
+		"udid":  udid,
+		"plist": base64.StdEncoding.EncodeToString(validPlist),
+	})
+	app.handleConnectorControlMessage(msg)
+
+	view, ok := app.connector.GetSession(sid, time.Now())
+	if !ok || view.WarningCode != i18n.ConnectorPairRecordSaveFailed || view.WarningDetail == "" {
+		t.Fatalf("expected save failure warning on session, got %+v", view)
+	}
+	// 必须已恢复可重试状态，不能永久卡在 PairRecordPending。
+	retryList, _ := app.connector.BeginPairRecordRequest([]string{udid})
+	if len(retryList) != 1 || retryList[0] != udid {
+		t.Fatalf("expected udid retryable after write failure, got %v", retryList)
+	}
+
+	// 修复目录后重试落盘成功，并自动清除保存失败告警。
+	goodDir := t.TempDir()
+	app.lockdownDir = goodDir
+	app.handleConnectorControlMessage(msg)
+
+	if _, err := os.Stat(filepath.Join(goodDir, udid+".plist")); err != nil {
+		t.Fatalf("expected pair record installed on retry: %v", err)
+	}
+	view, _ = app.connector.GetSession(sid, time.Now())
+	if view.WarningCode != "" {
+		t.Fatalf("expected save failure warning cleared after retry success, got %+v", view)
+	}
+}

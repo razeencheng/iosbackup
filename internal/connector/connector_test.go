@@ -518,3 +518,81 @@ func TestBridgeStreamsOrderAndCleanShutdown(t *testing.T) {
 		t.Fatal("bridge.Done not closed")
 	}
 }
+
+func TestCreateSessionExcludesTerminalSessionsFromLimit(t *testing.T) {
+	m := NewManager()
+	base := time.Now()
+	// 连续创建并结束 20 个终态会话，不得触发 MaxActiveSessions(8) 的 409 上限。
+	for i := 0; i < 20; i++ {
+		now := base.Add(time.Duration(i) * time.Second)
+		sid, _, _, err := m.CreateSession(now)
+		if err != nil {
+			t.Fatalf("CreateSession #%d unexpectedly failed after terminal sessions: %v", i+1, err)
+		}
+		m.SetSessionFailed(sid, "api.connector_disconnected", "")
+	}
+	// 但同时存在 8 个未结束（waiting）会话时，第 9 个仍须被限制。
+	for i := 0; i < MaxActiveSessions; i++ {
+		if _, _, _, err := m.CreateSession(base.Add(time.Duration(30+i) * time.Second)); err != nil {
+			t.Fatalf("pending session #%d failed: %v", i+1, err)
+		}
+	}
+	if _, _, _, err := m.CreateSession(base.Add(60 * time.Second)); !errors.Is(err, ErrTooManySessions) {
+		t.Fatalf("expected ErrTooManySessions on 9th pending session, got %v", err)
+	}
+}
+
+func TestSessionViewCodeUsedAndSnapshotPrefersActiveTunnel(t *testing.T) {
+	m := NewManager()
+	t0 := time.Now()
+	sidA, codeA, _, err := m.CreateSession(t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewA, ok := m.GetSession(sidA, t0)
+	if !ok || viewA.CodeUsed {
+		t.Fatalf("new waiting session must have code_used=false: %+v", viewA)
+	}
+	_, tokenA, err := m.ExchangeCode(codeA, t0.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewA, ok = m.GetSession(sidA, t0.Add(time.Second))
+	if !ok || !viewA.CodeUsed {
+		t.Fatalf("exchanged waiting session must report code_used=true: %+v", viewA)
+	}
+
+	// 另一标签页随后新建更晚的 waiting 会话 B；A 建立隧道后 Snapshot 必须优先返回活跃隧道会话 A。
+	sidB, _, _, err := m.CreateSession(t0.Add(2 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := m.Snapshot(t0.Add(2 * time.Second)); snap == nil || snap.SessionID != sidB {
+		t.Fatalf("without active tunnel expected newest session B, got %+v", snap)
+	}
+	if _, err := m.ReserveTunnel(tokenA, t0.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	if err := m.AttachTunnel(sidA, newTestWSConn(c1, c1), NewBridge(filepath.Join(t.TempDir(), "s"))); err != nil {
+		t.Fatal(err)
+	}
+	if snap := m.Snapshot(t0.Add(3 * time.Second)); snap == nil || snap.SessionID != sidA || snap.State != StateConnected {
+		t.Fatalf("active tunnel session A must not be shadowed by waiting session B, got %+v", snap)
+	}
+
+	// ClearSessionWarning 仅清除匹配 code 的告警。
+	m.SetSessionWarning("api.connector_pair_record_save_failed", "disk full")
+	if m.ClearSessionWarning("api.other_warning") {
+		t.Fatal("mismatched warning code must not clear active warning")
+	}
+	if !m.ClearSessionWarning("api.connector_pair_record_save_failed") {
+		t.Fatal("matching warning code should clear active warning")
+	}
+	viewA, _ = m.GetSession(sidA, t0.Add(4*time.Second))
+	if viewA.WarningCode != "" || viewA.WarningDetail != "" {
+		t.Fatalf("warning not cleared: %+v", viewA)
+	}
+}

@@ -190,6 +190,7 @@
     "api.connector_protocol_mismatch": "The connector protocol version is incompatible with this server. Update iosbk-connector and retry.",
     "api.connector_claim_failed": "The connector handshake failed. Create a new pairing code and retry.",
     "api.connector_pair_record_permission": "USB pairing succeeded, but the connector could not read local lockdown records for Wi-Fi sync. Re-run with administrator privileges and a new pairing code.",
+    "api.connector_pair_record_save_failed": "USB pairing succeeded, but the server could not save the pairing record to /var/lib/lockdown for Wi-Fi sync. Check disk space and directory permissions.",
     "api.invalid_request": "The request is invalid. Check the client and retry."
   },
   "zh-CN": {
@@ -383,6 +384,7 @@
     "api.connector_protocol_mismatch": "连接器协议版本与服务端不兼容，请更新 iosbk-connector 后重试。",
     "api.connector_claim_failed": "连接器会话握手失败，请重新生成配对码后重试。",
     "api.connector_pair_record_permission": "USB 配对已完成，但连接器无权读取本机配对记录，暂时无法自动同步 Wi-Fi 配对。请使用管理员权限并重新生成配对码后再次运行连接器。",
+    "api.connector_pair_record_save_failed": "USB 配对已完成，但服务端无法将配对记录写入 /var/lib/lockdown，暂时无法用于 Wi-Fi 同步。请检查磁盘空间与目录权限。",
     "api.invalid_request": "请求无效。请检查客户端后重试。"
   }
 }

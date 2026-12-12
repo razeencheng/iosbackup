@@ -27,6 +27,9 @@ func TestConnectorInstallScriptDownloadsVerifiesAndReuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(scriptBytes), "--connect-timeout 15") || !strings.Contains(string(scriptBytes), "--speed-time 30") {
+		t.Fatal("install.sh must configure curl connect and stall timeouts")
+	}
 	scriptPath := filepath.Join(t.TempDir(), "install.sh")
 	if err := os.WriteFile(scriptPath, scriptBytes, 0o755); err != nil {
 		t.Fatal(err)
@@ -128,6 +131,7 @@ func TestConnectorInstallPowerShellScriptContracts(t *testing.T) {
 		"$PSVersionTable.PSVersion.Major -ge 6",
 		"ServerCertificateValidationCallback",
 		"@($userPath -split ';'",
+		"TimeoutSec = 60",
 		"'connect', '--server', $Server, '--code', $Code",
 	} {
 		if !strings.Contains(text, want) {

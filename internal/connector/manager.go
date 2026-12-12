@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	SessionTTL        = 10 * time.Minute
-	CodeLength        = 8
-	CodeAlphabet      = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
-	MaxActiveSessions = 8
-	TokenByteLength   = 32
+	SessionTTL                  = 10 * time.Minute
+	CodeLength                  = 8
+	CodeAlphabet                = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+	MaxActiveSessions           = 8
+	maxRetainedTerminalSessions = 16
+	TokenByteLength             = 32
 )
 
 type SessionState string
@@ -56,6 +57,7 @@ var (
 type SessionView struct {
 	SessionID     string       `json:"session_id"`
 	State         SessionState `json:"state"`
+	CodeUsed      bool         `json:"code_used,omitempty"`
 	UDID          string       `json:"udid"`
 	ExpiresAt     string       `json:"expires_at,omitempty"`
 	ErrorCode     string       `json:"error_code,omitempty"`
@@ -99,6 +101,7 @@ func (s *sessionRecord) view() SessionView {
 	return SessionView{
 		SessionID:     s.id,
 		State:         s.state,
+		CodeUsed:      s.codeUsed,
 		UDID:          s.udid,
 		ExpiresAt:     expiresAt,
 		ErrorCode:     s.errorCode,
@@ -180,11 +183,40 @@ func (m *Manager) pruneExpiredLocked(now time.Time) {
 	}
 }
 
+func (m *Manager) pruneTerminalLocked() {
+	for {
+		terminalCount := 0
+		var oldestID string
+		var oldestTime time.Time
+		for id, session := range m.sessions {
+			if id == m.tunnelSID || !session.state.Terminal() {
+				continue
+			}
+			terminalCount++
+			if oldestID == "" || session.createdAt.Before(oldestTime) {
+				oldestID = id
+				oldestTime = session.createdAt
+			}
+		}
+		if terminalCount <= maxRetainedTerminalSessions || oldestID == "" {
+			return
+		}
+		delete(m.sessions, oldestID)
+	}
+}
+
 func (m *Manager) CreateSession(now time.Time) (string, string, time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pruneExpiredLocked(now)
-	if len(m.sessions) >= MaxActiveSessions {
+	m.pruneTerminalLocked()
+	activePending := 0
+	for _, session := range m.sessions {
+		if !session.state.Terminal() {
+			activePending++
+		}
+	}
+	if activePending >= MaxActiveSessions {
 		return "", "", time.Time{}, ErrTooManySessions
 	}
 	idRaw := make([]byte, 16)
@@ -484,6 +516,24 @@ func (m *Manager) SetSessionWarning(code, detail string) bool {
 	return true
 }
 
+func (m *Manager) ClearSessionWarning(code string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var target *sessionRecord
+	if m.tunnelSID != "" {
+		target = m.sessions[m.tunnelSID]
+	}
+	if target == nil || target.warningCode == "" {
+		return false
+	}
+	if code != "" && target.warningCode != code {
+		return false
+	}
+	target.warningCode = ""
+	target.warningDetail = ""
+	return true
+}
+
 func (m *Manager) GetSession(sessionID string, now time.Time) (SessionView, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -500,6 +550,12 @@ func (m *Manager) GetSession(sessionID string, now time.Time) (SessionView, bool
 func (m *Manager) Snapshot(now time.Time) *SessionView {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.tunnelSID != "" {
+		if active := m.sessions[m.tunnelSID]; active != nil {
+			view := active.view()
+			return &view
+		}
+	}
 	var active *sessionRecord
 	for id, session := range m.sessions {
 		if id != m.tunnelSID && now.After(session.expiresAt) {

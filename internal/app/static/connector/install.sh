@@ -82,9 +82,9 @@ sha256_file() {
 
 fetch_file() {
     if [ -n "$INSECURE" ] && [ -n "$DOWNLOAD_BASE" ]; then
-        curl -fsSL --insecure "$1" -o "$2"
+        curl -fsSL --connect-timeout 15 --speed-time 30 --speed-limit 1024 --retry 2 --retry-delay 2 --insecure "$1" -o "$2"
     else
-        curl -fsSL "$1" -o "$2"
+        curl -fsSL --connect-timeout 15 --speed-time 30 --speed-limit 1024 --retry 2 --retry-delay 2 "$1" -o "$2"
     fi
 }
 

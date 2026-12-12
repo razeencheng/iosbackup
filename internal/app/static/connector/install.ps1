@@ -46,7 +46,7 @@ if ((Test-Path $exePath) -and $isReleaseVersion) {
 
 function Invoke-ConnectorDownload {
     param([string]$Uri, [string]$OutFile, [bool]$SkipTLS)
-    $dl = @{ Uri = $Uri; OutFile = $OutFile; UseBasicParsing = $true }
+    $dl = @{ Uri = $Uri; OutFile = $OutFile; UseBasicParsing = $true; TimeoutSec = 60 }
     if ($SkipTLS -and $Uri -like 'https://*') {
         if ($PSVersionTable.PSVersion.Major -ge 6) {
             $dl.SkipCertificateCheck = $true

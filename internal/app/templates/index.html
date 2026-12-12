@@ -708,7 +708,10 @@
       <div id="connectorStep2" class="hidden">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
           <div style="font-size:13.5px;font-weight:700;color:#213041" data-i18n="connector.step2Title">{{t $.Locale "connector.step2Title"}}</div>
-          <button type="button" class="backup-control-link" style="font-size:12px" onclick="resetConnectorStep1()" data-i18n="connector.changePlatform">{{t $.Locale "connector.changePlatform"}}</button>
+          <div style="display:flex;align-items:center;gap:12px">
+            <button id="connectorRegenerateBtn" type="button" class="backup-control-link" style="font-size:12px" onclick="regenerateConnectorCode()" data-i18n="connector.regenerateCode">{{t $.Locale "connector.regenerateCode"}}</button>
+            <button type="button" class="backup-control-link" style="font-size:12px" onclick="resetConnectorStep1()" data-i18n="connector.changePlatform">{{t $.Locale "connector.changePlatform"}}</button>
+          </div>
         </div>
         <div style="font-size:12px;color:#718090;margin-top:4px;line-height:1.5" data-i18n="connector.step2Hint">{{t $.Locale "connector.step2Hint"}}</div>
         <div id="connectorPrereqBox" class="connector-session-box hidden">
@@ -989,7 +992,7 @@ function renderDeviceOperationButtons(){
   deleteDevices.forEach(renderDeleteBackupButton);
 }
 let removeDeviceUdid='', removeDeviceReturnFocus=null;
-let connectorReturnFocus=null, connectorCurrentStep=1, connectorSelectedPlatform='', connectorSessionState=null, connectorCopiedTimer=null, connectorIsCopied=false, connectorCreatingSession=false, connectorSessionRequestSeq=0, connectorActiveConnectors=[], connectorDisconnecting=false, connectorDisconnectErrorKey='';
+let connectorReturnFocus=null, connectorModalOpen=false, connectorCurrentStep=1, connectorSelectedPlatform='', connectorSessionState=null, connectorCopiedTimer=null, connectorIsCopied=false, connectorCreatingSession=false, connectorSessionRequestSeq=0, connectorActiveConnectors=[], connectorDisconnecting=false, connectorDisconnectErrorKey='', connectorSessionPollTimer=null, connectorSessionPollInFlight=false;
 const CONNECTOR_RELEASE_VERSION_RE=/^v[0-9]+\.[0-9]+\.[0-9]+/;
 function shQuote(s){
   return "'"+String(s).replace(/'/g,"'\"'\"'")+"'";
@@ -1001,6 +1004,58 @@ function isConnectorSessionExpired(s){
   if(!s || !s.expires_at) return false;
   var ts=Date.parse(s.expires_at);
   return !isNaN(ts) && ts<=Date.now();
+}
+function isConnectorSessionReusable(s){
+  return !!(s && s.state==='waiting' && !s.code_used && !isConnectorSessionExpired(s));
+}
+function stopConnectorSessionPoll(){
+  if(connectorSessionPollTimer){ clearTimeout(connectorSessionPollTimer); connectorSessionPollTimer=null; }
+  connectorSessionPollInFlight=false;
+}
+function isConnectorModalVisible(){
+  var modal=document.getElementById('connectorModal');
+  return !!(connectorModalOpen && modal && !modal.classList.contains('hidden'));
+}
+function pollConnectorSessionOnce(){
+  connectorSessionPollTimer=null;
+  if(connectorSessionPollInFlight || connectorCreatingSession || !isConnectorModalVisible()) return;
+  var s=connectorSessionState;
+  if(!s || !s.session_id || (s.state!=='waiting' && s.state!=='connected')){ stopConnectorSessionPoll(); return; }
+  if(typeof window.fetch!=='function') return;
+  var sid=s.session_id;
+  connectorSessionPollInFlight=true;
+  window.fetch('/api/connector/session/'+encodeURIComponent(sid)).then(function(r){
+    if(r && r.status===404) return {notFound:true};
+    if(!r || !r.ok) return null;
+    return r.json().catch(function(){ return null; }).then(function(data){ return {data:data}; });
+  }).then(function(res){
+    connectorSessionPollInFlight=false;
+    if(!res || !connectorSessionState || connectorSessionState.session_id!==sid){ syncConnectorSessionPoll(); return; }
+    if(res.notFound){
+      if(connectorSessionState.state==='waiting'){
+        connectorSessionState=null;
+        stopConnectorSessionPoll();
+        renderConnectorModalState();
+      }
+      return;
+    }
+    if(res.data && res.data.session_id===sid){
+      window.IOSBKConnector.onStatus(res.data);
+    }else{
+      syncConnectorSessionPoll();
+    }
+  }).catch(function(){
+    connectorSessionPollInFlight=false;
+    syncConnectorSessionPoll();
+  });
+}
+function syncConnectorSessionPoll(){
+  var s=connectorSessionState;
+  var active=!!(isConnectorModalVisible() && !connectorCreatingSession && s && s.session_id && (s.state==='waiting' || s.state==='connected'));
+  if(!active){ stopConnectorSessionPoll(); return; }
+  if(!connectorSessionPollTimer && !connectorSessionPollInFlight){
+    connectorSessionPollTimer=setTimeout(pollConnectorSessionOnce,2000);
+  }
 }
 function connectorMetaValue(name){
   var el=document.querySelector('meta[name="'+name+'"]');
@@ -1074,22 +1129,33 @@ function resetConnectorStep1(){
   connectorIsCopied=false;
   connectorCreatingSession=false;
   connectorSessionRequestSeq++;
-  if(connectorSessionState && (connectorSessionState.state!=='waiting' || isConnectorSessionExpired(connectorSessionState))) connectorSessionState=null;
+  if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState)) connectorSessionState=null;
   if(connectorCopiedTimer){ clearTimeout(connectorCopiedTimer); connectorCopiedTimer=null; }
   showConnectorStep(1);
   renderConnectorModalState();
+  syncConnectorSessionPoll();
+}
+function regenerateConnectorCode(){
+  if(connectorCreatingSession) return;
+  if(connectorSessionState && connectorSessionState.state==='connected') return;
+  connectorSessionState=null;
+  connectorIsCopied=false;
+  if(connectorCopiedTimer){ clearTimeout(connectorCopiedTimer); connectorCopiedTimer=null; }
+  stopConnectorSessionPoll();
+  selectConnectorPlatform(connectorSelectedPlatform||'windows');
 }
 function selectConnectorPlatform(platform){
   connectorSelectedPlatform=platform||'windows';
   connectorIsCopied=false;
   if(connectorCopiedTimer){ clearTimeout(connectorCopiedTimer); connectorCopiedTimer=null; }
-  if(connectorSessionState && (connectorSessionState.state!=='waiting' || isConnectorSessionExpired(connectorSessionState))){
+  if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState)){
     connectorSessionState=null;
   }
   showConnectorStep(2);
   if(!connectorSessionState || !connectorSessionState.code){
     if(connectorCreatingSession){ renderConnectorModalState(); return; }
     connectorCreatingSession=true;
+    stopConnectorSessionPoll();
     var reqSeq=++connectorSessionRequestSeq;
     csrfFetch('/api/connector/session',{method:'POST',headers:{'Content-Type':'application/json'}}).then(function(r){
       return r.json().catch(function(){ return null; }).then(function(data){ return {ok:!!(r && r.ok), data:data}; });
@@ -1100,6 +1166,7 @@ function selectConnectorPlatform(platform){
       if(res.ok && data && !data.error && data.session_id && data.code){
         connectorSessionState={
           state:'waiting',
+          code_used:false,
           code:data.code,
           session_id:data.session_id,
           expires_at:data.expires_at||'',
@@ -1116,15 +1183,18 @@ function selectConnectorPlatform(platform){
         connectorCurrentStep=3;
       }
       renderConnectorModalState();
+      syncConnectorSessionPoll();
     }).catch(function(){
       if(reqSeq!==connectorSessionRequestSeq) return;
       connectorCreatingSession=false;
       connectorSessionState={state:'failed',error_code:'common.operationFailed'};
       connectorCurrentStep=3;
       renderConnectorModalState();
+      syncConnectorSessionPoll();
     });
   }
   renderConnectorModalState();
+  syncConnectorSessionPoll();
 }
 function markConnectorCopied(){
   connectorIsCopied=true;
@@ -1141,22 +1211,45 @@ function renderConnectorCopyButton(){
   if(label){ label.setAttribute('data-i18n',key); label.textContent=tr(key); }
   if(icon) icon.setAttribute('href','/static/ui-icons.svg#icon-'+(connectorIsCopied?'check':'pair'));
 }
-function copyConnectorCommand(){
-  var cmdEl=document.getElementById('connectorCommandText');
-  var text=cmdEl?cmdEl.textContent:'';
-  if(window.navigator && window.navigator.clipboard && typeof window.navigator.clipboard.writeText==='function'){
-    window.navigator.clipboard.writeText(text).then(markConnectorCopied).catch(markConnectorCopied);
-    return;
-  }
+function fallbackCopyConnectorText(text){
+  var ok=false;
   try{
     var ta=document.createElement('textarea');
     ta.value=text; ta.style.position='fixed'; ta.style.opacity='0';
     document.body.appendChild(ta);
+    if(ta.focus) ta.focus();
     if(ta.select) ta.select();
-    if(document.execCommand) document.execCommand('copy');
+    if(typeof document.execCommand==='function') ok=!!document.execCommand('copy');
     if(ta.remove) ta.remove();
+  }catch(_){ ok=false; }
+  return ok;
+}
+function handleConnectorCopyFailed(cmdEl){
+  connectorIsCopied=false;
+  renderConnectorCopyButton();
+  try{
+    if(cmdEl && window.getSelection && document.createRange){
+      var range=document.createRange();
+      range.selectNodeContents(cmdEl);
+      var sel=window.getSelection();
+      if(sel){ sel.removeAllRanges(); sel.addRange(range); }
+    }
   }catch(_){}
-  markConnectorCopied();
+  if(typeof toast==='function') toast('connector.copyFailed',true);
+}
+function copyConnectorCommand(){
+  var cmdEl=document.getElementById('connectorCommandText');
+  var text=cmdEl?cmdEl.textContent:'';
+  if(!text){ handleConnectorCopyFailed(cmdEl); return; }
+  if(window.navigator && window.navigator.clipboard && typeof window.navigator.clipboard.writeText==='function'){
+    window.navigator.clipboard.writeText(text).then(markConnectorCopied).catch(function(){
+      if(fallbackCopyConnectorText(text)) markConnectorCopied();
+      else handleConnectorCopyFailed(cmdEl);
+    });
+    return;
+  }
+  if(fallbackCopyConnectorText(text)) markConnectorCopied();
+  else handleConnectorCopyFailed(cmdEl);
 }
 function connectorOSDisplay(osName, arch){
   var os=String(osName||'').toLowerCase();
@@ -1175,10 +1268,16 @@ function disconnectActiveConnector(){
     connectorDisconnecting=false;
     if(!res.ok){
       connectorDisconnectErrorKey='connector.disconnectFailed';
-    }else if(res.data && res.data.disconnected===false){
-      connectorActiveConnectors=[];
+    }else{
+      if(res.data && res.data.disconnected===false){
+        connectorActiveConnectors=[];
+      }
+      if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState)){
+        connectorSessionState=null;
+        stopConnectorSessionPoll();
+      }
     }
-    renderConnectorActiveList();
+    renderConnectorModalState();
   }).catch(function(){
     connectorDisconnecting=false;
     connectorDisconnectErrorKey='connector.disconnectFailed';
@@ -1289,6 +1388,12 @@ function renderConnectorModalState(){
     else{ prereqText.removeAttribute('data-i18n'); prereqText.textContent=''; }
   }
   renderConnectorCopyButton();
+  var regenBtn=document.getElementById('connectorRegenerateBtn');
+  if(regenBtn){
+    var hideRegen=!!(s && s.state==='connected');
+    regenBtn.classList.toggle('hidden',hideRegen);
+    regenBtn.disabled=connectorCreatingSession;
+  }
 
   var sessionBox=document.getElementById('connectorSessionBox');
   var sessionCode=document.getElementById('connectorSessionCode');
@@ -1358,15 +1463,18 @@ function openConnectorModal(){
   closeMenu();
   IOSBKConsole.closeLayers();
   connectorReturnFocus=document.activeElement;
-  resetConnectorStep1();
   document.getElementById('connectorModal').classList.remove('hidden');
+  connectorModalOpen=true;
   modalOpen=true;
+  resetConnectorStep1();
   setTimeout(function(){ document.getElementById('connectorClose').focus(); },0);
 }
 function closeConnectorModal(event){
   if(event && event.currentTarget && event.currentTarget.id==='connectorModal' && !(event.target===event.currentTarget)) return;
   document.getElementById('connectorModal').classList.add('hidden');
+  connectorModalOpen=false;
   modalOpen=false;
+  stopConnectorSessionPoll();
   resetConnectorStep1();
   if(connectorReturnFocus && document.contains(connectorReturnFocus)) connectorReturnFocus.focus();
   connectorReturnFocus=null; maybeReload();
@@ -1382,8 +1490,9 @@ window.IOSBKConnector={
   },
   onStatus:function(s){
     if(!s || typeof s!=='object'){
-      if(connectorSessionState && connectorSessionState.state==='waiting' && isConnectorSessionExpired(connectorSessionState)){
+      if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState) && connectorSessionState.state==='waiting'){
         connectorSessionState=null;
+        stopConnectorSessionPoll();
         renderConnectorModalState();
       }
       return;
@@ -1392,6 +1501,7 @@ window.IOSBKConnector={
     if(connectorSessionState && connectorSessionState.session_id){
       if(s.session_id!==connectorSessionState.session_id) return;
       connectorSessionState.state=s.state;
+      connectorSessionState.code_used=!!s.code_used;
       connectorSessionState.udid=s.udid;
       if(s.expires_at) connectorSessionState.expires_at=s.expires_at;
       connectorSessionState.error_code=s.error_code||'';
@@ -1406,10 +1516,12 @@ window.IOSBKConnector={
     }
     if(connectorSessionState.state==='paired' || connectorSessionState.state==='failed'){
       connectorCurrentStep=3;
+      stopConnectorSessionPoll();
     }else if((connectorSessionState.state==='waiting' || connectorSessionState.state==='connected') && connectorCurrentStep===3){
       connectorCurrentStep=connectorSelectedPlatform?2:1;
     }
     renderConnectorModalState();
+    syncConnectorSessionPoll();
   }
 };
 function openRemoveDeviceModal(udid, name, model){

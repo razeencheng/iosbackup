@@ -68,6 +68,7 @@ const (
 	ConnectorDisabled                     = "api.connector_disabled"
 	ConnectorDisconnected                 = "api.connector_disconnected"
 	ConnectorPairRecordPermission         = "api.connector_pair_record_permission"
+	ConnectorPairRecordSaveFailed         = "api.connector_pair_record_save_failed"
 	ConnectorProtocolMismatch             = "api.connector_protocol_mismatch"
 	ConnectorSessionConflict              = "api.connector_session_conflict"
 	CrossSiteRejected                     = "api.cross_site_rejected"

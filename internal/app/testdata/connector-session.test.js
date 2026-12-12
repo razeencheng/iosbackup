@@ -189,3 +189,109 @@ test('connector modal renders active connectors list and calls disconnect endpoi
   assert.equal(p.get('connectorActiveCount').textContent,'0');
   assert.equal(p.get('connectorActiveEmpty').classList.contains('hidden'),false);
 });
+
+test('consumed waiting session is not reused and Step 2 regenerate button requests a fresh code',async()=>{
+  const p=page();
+  let seq=0;
+  p.app.window.fetch=(url,opts)=>{
+    if(url==='/api/connector/session' && opts && opts.method==='POST'){
+      seq++;
+      return Promise.resolve({
+        ok:true,
+        status:201,
+        json:()=>Promise.resolve({
+          session_id:'sess-'+seq,
+          code:'CODE000'+seq,
+          expires_at:new Date(Date.now()+600000).toISOString(),
+          version:'v1.5.8',
+        }),
+      });
+    }
+    return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({disconnected:true})});
+  };
+
+  p.run("selectConnectorPlatform('windows');");
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(p.run('connectorSessionState.code'),'CODE0001');
+  assert.equal(p.get('connectorRegenerateBtn').classList.contains('hidden'),false);
+
+  // 模拟 /exchange 消费配对码后 WS 升级遇到 409：服务端状态仍为 waiting 但 code_used=true。
+  p.run("window.IOSBKConnector.onStatus({session_id:'sess-1',state:'waiting',code_used:true,udid:''});");
+  assert.equal(p.run('connectorSessionState.code_used'),true);
+
+  // 回到 Step 1 再重选平台，不能复用已消费的 CODE0001，必须重新生成新会话。
+  p.run("resetConnectorStep1();selectConnectorPlatform('windows');");
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(seq,2);
+  assert.equal(p.run('connectorSessionState.code'),'CODE0002');
+
+  // 直接点 Step 2 的「重新生成」按钮也要立刻生成新配对码。
+  p.run("regenerateConnectorCode();");
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(seq,3);
+  assert.equal(p.run('connectorSessionState.code'),'CODE0003');
+
+  // 连接器连上后隐藏「重新生成」按钮。
+  p.run("window.IOSBKConnector.onStatus({session_id:'sess-3',state:'connected',code_used:true,udid:''});");
+  assert.equal(p.get('connectorRegenerateBtn').classList.contains('hidden'),true);
+});
+
+test('open connector modal polls session endpoint by id and stops on terminal state',async()=>{
+  const p=page();
+  const polled=[];
+  p.app.window.fetch=(url)=>{
+    polled.push(url);
+    if(url==='/api/connector/session/s-poll'){
+      return Promise.resolve({
+        ok:true,
+        status:200,
+        json:()=>Promise.resolve({session_id:'s-poll',state:'paired',code_used:true,udid:'POLL-UDID-1'}),
+      });
+    }
+    return Promise.resolve({ok:false,status:404,json:()=>Promise.resolve({})});
+  };
+  p.run("openConnectorModal();connectorSelectedPlatform='macos';connectorSessionState={session_id:'s-poll',state:'waiting',code:'POLL2345',expires_at:new Date(Date.now()+600000).toISOString()};syncConnectorSessionPoll();");
+  assert.notEqual(p.run('connectorSessionPollTimer'),null);
+
+  p.run("pollConnectorSessionOnce();");
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(polled,['/api/connector/session/s-poll']);
+  assert.equal(p.run('connectorSessionState.state'),'paired');
+  assert.equal(p.run('connectorSessionState.udid'),'POLL-UDID-1');
+  assert.equal(p.run('connectorCurrentStep'),3);
+  assert.equal(p.run('connectorSessionPollTimer'),null);
+  p.run("closeConnectorModal();");
+});
+
+test('copyConnectorCommand verifies clipboard and fallback result before marking copied',async()=>{
+  const p=page();
+  p.run("connectorSelectedPlatform='linux';connectorSessionState={state:'waiting',code:'COPY2345',session_id:'s-copy'};renderConnectorModalState();");
+
+  // 1) Clipboard API 被拒绝但 execCommand('copy') 返回 true -> 成功标记已复制。
+  let execResult=true;
+  const toasts=[];
+  p.app.window.navigator={clipboard:{writeText:()=>Promise.reject(new Error('not secure context'))}};
+  p.app.document.execCommand=(cmd)=>cmd==='copy'?execResult:false;
+  p.app.context.toast=(key,isErr)=>toasts.push({key,isErr});
+
+  p.run("copyConnectorCommand();");
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(p.run('connectorIsCopied'),true);
+  assert.equal(p.get('connectorCopyLabel').textContent,'Copied');
+  assert.equal(toasts.length,0);
+
+  // 2) Clipboard API 与 execCommand('copy') 均失败 -> 不得假报已复制，且弹出手动复制提示。
+  execResult=false;
+  p.run("connectorIsCopied=false;renderConnectorCopyButton();copyConnectorCommand();");
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(p.run('connectorIsCopied'),false);
+  assert.equal(p.get('connectorCopyLabel').textContent,'Copy');
+  assert.deepEqual(toasts,[{key:'connector.copyFailed',isErr:true}]);
+  p.run("if(connectorCopiedTimer){clearTimeout(connectorCopiedTimer);connectorCopiedTimer=null;}");
+});

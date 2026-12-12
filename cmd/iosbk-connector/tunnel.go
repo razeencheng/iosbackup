@@ -259,6 +259,8 @@ func (c *wsClient) writeMessage(opcode byte, payload []byte) error {
 	return err
 }
 
+var errTunnelDisconnected = errors.New("server disconnected tunnel")
+
 type tunnelConn struct {
 	ws        *wsClient
 	muxerAddr string
@@ -277,6 +279,17 @@ func (t *tunnelConn) readAppFrame() (byte, []byte, error) {
 			return 0, nil, err
 		}
 		if opcode == 0x8 {
+			if len(payload) >= 2 {
+				code := binary.BigEndian.Uint16(payload[:2])
+				reason := string(payload[2:])
+				if code == 1000 && reason == "disconnected" {
+					return 0, nil, errTunnelDisconnected
+				}
+				if reason != "" {
+					return 0, nil, fmt.Errorf("server closed tunnel (code=%d reason=%s)", code, reason)
+				}
+				return 0, nil, fmt.Errorf("server closed tunnel (code=%d)", code)
+			}
 			return 0, nil, fmt.Errorf("server closed tunnel")
 		}
 		ft, body, err := connector.ParseAppFrame(payload)
@@ -361,9 +374,27 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 		err  error
 	}
 	frames := make(chan incoming, 32)
+	ctrlCh := make(chan []byte, 4)
 	wsDone := make(chan struct{})
 	var wsDoneOnce sync.Once
 	closeWSDone := func() { wsDoneOnce.Do(func() { close(wsDone) }) }
+	defer closeWSDone()
+	// 控制消息（如 ReadPairRecord RPC）可能等待数秒，放到独立有界协程执行，避免阻塞普通数据流分发。
+	go func() {
+		for {
+			select {
+			case <-wsDone:
+				return
+			case data := <-ctrlCh:
+				select {
+				case <-wsDone:
+					return
+				default:
+				}
+				t.handleControlMessage(data)
+			}
+		}
+	}()
 	go func() {
 		defer closeWSDone()
 		for {
@@ -380,6 +411,9 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 	for item := range frames {
 		if item.err != nil {
 			streams.closeAll()
+			if errors.Is(item.err, errTunnelDisconnected) {
+				return nil
+			}
 			return item.err
 		}
 		switch item.ft {
@@ -397,7 +431,10 @@ func (t *tunnelConn) pump(muxerAddr string) error {
 				continue
 			}
 			if id == connector.ControlStreamID {
-				t.handleControlMessage(data)
+				select {
+				case ctrlCh <- data:
+				default:
+				}
 				continue
 			}
 			// 仅向已打开流写入；迟到或已关闭流的数据直接丢弃，不复活新连接。
@@ -523,7 +560,8 @@ func (m *muxStream) pumpIn() {
 			_, err := m.conn.Write(data)
 			_ = m.conn.SetWriteDeadline(time.Time{})
 			if err != nil {
-				m.table.closeLocal(m.id)
+				m.table.remove(m.id, m)
+				m.close(false)
 				return
 			}
 		}

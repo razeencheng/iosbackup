@@ -137,12 +137,16 @@ func (app *application) completeConnectorPairing(device *device) {
 	if app.connector == nil {
 		return
 	}
-	if app.connector.MarkPaired(device.UDID) {
+	marked := app.connector.MarkPaired(device.UDID)
+	if marked {
 		app.addInfoLog(device.UDID, "event=connector.pairing_completed")
 	}
-	app.enableConnectorWiFiSync(device)
+	wifiEnabled := app.enableConnectorWiFiSync(device)
 	app.requestConnectorPairRecords()
-	app.requestConnectionRefresh()
+	// 仅在首次配对完成或本次新开启 Wi-Fi 同步时请求一轮刷新，避免例行 RefreshDevices 再次校验时循环递增刷新序号。
+	if marked || wifiEnabled {
+		app.requestConnectionRefresh()
+	}
 	app.broadcastStatus()
 }
 
@@ -282,9 +286,9 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 	}
 }
 
-func (app *application) enableConnectorWiFiSync(device *device) {
+func (app *application) enableConnectorWiFiSync(device *device) bool {
 	if device == nil || !device.remoteConnection || !device.IsOnline {
-		return
+		return false
 	}
 	app.mu.Lock()
 	if app.wifiSyncAttempted == nil {
@@ -292,7 +296,7 @@ func (app *application) enableConnectorWiFiSync(device *device) {
 	}
 	if app.wifiSyncAttempted[device.UDID] {
 		app.mu.Unlock()
-		return
+		return false
 	}
 	app.wifiSyncAttempted[device.UDID] = true
 	app.mu.Unlock()
@@ -303,9 +307,10 @@ func (app *application) enableConnectorWiFiSync(device *device) {
 		delete(app.wifiSyncAttempted, device.UDID)
 		app.mu.Unlock()
 		app.addWarnLog(device.UDID, fmt.Sprintf("event=connector.wifi_sync_enable_failed error=%v output=%q", err, output))
-		return
+		return false
 	}
 	app.addInfoLog(device.UDID, fmt.Sprintf("event=connector.wifi_sync_enabled state=%s", output))
+	return true
 }
 
 func (app *application) retryConnectorWiFiSync() {

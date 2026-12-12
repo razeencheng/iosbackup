@@ -401,3 +401,194 @@ func TestHandleControlMessagePrintsPermissionErrorAndDistinguishesMissing(t *tes
 		}
 	})
 }
+
+func serverWSWriteClose(w io.Writer, code uint16, reason string) error {
+	payload := make([]byte, 2+len(reason))
+	binary.BigEndian.PutUint16(payload[:2], code)
+	copy(payload[2:], reason)
+	head := []byte{0x88, byte(len(payload))}
+	if _, err := w.Write(head); err != nil {
+		return err
+	}
+	_, err := w.Write(payload)
+	return err
+}
+
+func TestPumpServerGracefulDisconnectReturnsNil(t *testing.T) {
+	t.Run("normal_1000_disconnected_returns_nil", func(t *testing.T) {
+		serverSide, clientSide := net.Pipe()
+		defer serverSide.Close()
+		defer clientSide.Close()
+
+		tc := newTunnelConn(&wsClient{conn: clientSide, br: newBufReader(clientSide)})
+		done := make(chan error, 1)
+		go func() { done <- tc.pump("tcp://127.0.0.1:1") }()
+
+		if err := serverWSWriteClose(serverSide, 1000, "disconnected"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("expected nil error on graceful server disconnect, got %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("pump did not exit after close frame")
+		}
+	})
+
+	t.Run("failure_close_preserves_reason_error", func(t *testing.T) {
+		serverSide, clientSide := net.Pipe()
+		defer serverSide.Close()
+		defer clientSide.Close()
+
+		tc := newTunnelConn(&wsClient{conn: clientSide, br: newBufReader(clientSide)})
+		done := make(chan error, 1)
+		go func() { done <- tc.pump("tcp://127.0.0.1:1") }()
+
+		if err := serverWSWriteClose(serverSide, 1000, "api.device_locked"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "api.device_locked") {
+				t.Fatalf("expected error containing api.device_locked, got %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("pump did not exit after failure close frame")
+		}
+	})
+}
+
+func TestPumpControlMessageDoesNotBlockDataStreams(t *testing.T) {
+	// 构造一个首连接挂起 1.5s（模拟慢速 ReadPairRecord RPC）、后续连接正常回显的假 muxer。
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	rpcStarted := make(chan struct{})
+	rpcRelease := make(chan struct{})
+	defer close(rpcRelease)
+	go func() {
+		connIdx := 0
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			connIdx++
+			if connIdx == 1 {
+				close(rpcStarted)
+				go func(nc net.Conn) {
+					defer nc.Close()
+					select {
+					case <-rpcRelease:
+					case <-time.After(2 * time.Second):
+					}
+				}(c)
+				continue
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				_, _ = io.Copy(nc, nc)
+			}(c)
+		}
+	}()
+
+	serverSide, clientSide := net.Pipe()
+	defer serverSide.Close()
+	defer clientSide.Close()
+
+	tc := newTunnelConn(&wsClient{conn: clientSide, br: newBufReader(clientSide)})
+	pumpDone := make(chan error, 1)
+	go func() { pumpDone <- tc.pump("tcp://" + ln.Addr().String()) }()
+
+	// 先发送会阻塞在慢速 RPC 的控制消息，再立即打开普通数据流并收发数据。
+	ctrlReq, _ := json.Marshal(map[string]any{"op": "need-pair-records", "udids": []string{"SLOW-UDID"}})
+	if err := serverWSWrite(serverSide, connector.FrameMuxData, connector.EncodeStreamBody(connector.ControlStreamID, ctrlReq)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rpcStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("control RPC did not start")
+	}
+
+	start := time.Now()
+	if err := serverWSWrite(serverSide, connector.FrameMuxOpen, connector.EncodeStreamBody(7, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := serverWSWrite(serverSide, connector.FrameMuxData, connector.EncodeStreamBody(7, []byte("fast-echo"))); err != nil {
+		t.Fatal(err)
+	}
+	srvReader := newBufReader(serverSide)
+	_ = serverSide.SetReadDeadline(time.Now().Add(800 * time.Millisecond))
+	ft, body, err := serverWSRead(srvReader)
+	if err != nil {
+		t.Fatalf("data stream was blocked by control RPC (elapsed=%v): %v", time.Since(start), err)
+	}
+	id, payload, ok := connector.SplitStreamBody(body)
+	if ft != connector.FrameMuxData || !ok || id != 7 || string(payload) != "fast-echo" {
+		t.Fatalf("unexpected echo frame: ft=%#x id=%d payload=%q", ft, id, payload)
+	}
+
+	_ = serverWSWriteClose(serverSide, 1000, "disconnected")
+	select {
+	case err := <-pumpDone:
+		if err != nil {
+			t.Fatalf("pump exit error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pump did not exit")
+	}
+}
+
+func TestPumpInWriteErrorAfterCloseRemoteClosesConn(t *testing.T) {
+	muxServer, muxClient := net.Pipe()
+	// 立刻关闭对端，使 pumpIn 写入 muxClient 必然返回错误，同时在写入前先调用 closeRemote 把流移出表。
+	_ = muxServer.Close()
+
+	wsServer, wsClientConn := net.Pipe()
+	defer wsServer.Close()
+	defer wsClientConn.Close()
+	go func() { _, _ = io.Copy(io.Discard, wsServer) }()
+
+	table := newStreamTable()
+	m := &muxStream{
+		id:      42,
+		conn:    muxClient,
+		t:       newTunnelConn(&wsClient{conn: wsClientConn, br: newBufReader(wsClientConn)}),
+		table:   table,
+		writeCh: make(chan []byte, 4),
+		done:    make(chan struct{}),
+	}
+	table.mu.Lock()
+	table.streams[m.id] = m
+	table.mu.Unlock()
+
+	m.writeCh <- []byte("trigger-write-error")
+	// 模拟远端先发 MUX_CLOSE，stream 从表删除并关闭 writeCh，随后 pumpIn 排空写入报错。
+	table.closeRemote(m.id)
+
+	inDone := make(chan struct{})
+	outDone := make(chan struct{})
+	go func() { defer close(inDone); m.pumpIn() }()
+	go func() { defer close(outDone); m.pumpOut() }()
+
+	select {
+	case <-inDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pumpIn did not exit")
+	}
+	select {
+	case <-m.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("muxStream.done was not closed after write error post-closeRemote (FD/goroutine leak)")
+	}
+	select {
+	case <-outDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pumpOut did not exit after muxStream close")
+	}
+}

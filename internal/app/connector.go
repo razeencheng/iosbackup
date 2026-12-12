@@ -149,6 +149,7 @@ func (app *application) handleConnectorExchange(w http.ResponseWriter, r *http.R
 		return
 	}
 	app.addInfoLog("SYSTEM", "event=connector.code_exchanged")
+	app.broadcastStatus()
 	writeJSON(w, http.StatusOK, map[string]string{"session_id": sid, "token": token})
 }
 
@@ -363,7 +364,6 @@ func (app *application) remoteBridgeConnected() {
 	go func() {
 		app.scanConnection(app.rootCtx, connectionRemote, false)
 		app.broadcastStatus()
-		app.requestConnectorPairRecords()
 		app.scheduleRemotePairing(true)
 		app.retryConnectorWiFiSync()
 	}()
@@ -505,6 +505,10 @@ func (app *application) requestConnectorPairRecords() {
 		if d == nil || !d.remoteConnection || !d.IsOnline {
 			continue
 		}
+		// 仅在当前隧道上已完成配对校验后再同步桌面配对记录，避免提前落盘电脑上的失效旧记录。
+		if app.deviceOperationStates[udid].PairingState != pairingStatePaired {
+			continue
+		}
 		candidates = append(candidates, udid)
 	}
 	app.mu.RUnlock()
@@ -567,16 +571,26 @@ func (app *application) handleConnectorControlMessage(data []byte) {
 		target := filepath.Join(app.lockdownPath(), canonicalUDID+".plist")
 		created, err := persistence.CreatePrivateFile(target, raw)
 		if err != nil {
+			app.connector.MarkPairRecordRetryable([]string{canonicalUDID})
+			app.connector.SetSessionWarning(i18n.ConnectorPairRecordSaveFailed, err.Error())
 			app.addWarnLog("SYSTEM", fmt.Sprintf("event=connector.pair_record_write_failed error=%v", err))
+			app.broadcastStatus()
 			return
 		}
 		app.connector.MarkPairRecordInstalled(canonicalUDID)
+		clearedWarn := app.connector.ClearSessionWarning(i18n.ConnectorPairRecordSaveFailed)
 		if !created {
+			if clearedWarn {
+				app.broadcastStatus()
+			}
 			app.addInfoLog(canonicalUDID, "event=connector.pair_record_preserved_existing")
 			return
 		}
 		app.addInfoLog(canonicalUDID, fmt.Sprintf("event=connector.pair_record_installed bytes=%d", len(raw)))
 		app.requestConnectionRefresh()
+		if clearedWarn {
+			app.broadcastStatus()
+		}
 	case "pair-record-error":
 		if msg.Kind == "missing" {
 			app.connector.MarkPairRecordRetryable(msg.UDIDs)
