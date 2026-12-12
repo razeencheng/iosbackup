@@ -203,6 +203,14 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setAuthSessionCookie(w, r, token)
+	if app.authManager.deviceTrustEnabled() {
+		if deviceToken, deviceErr := app.authManager.trustDevice(time.Now(), r.UserAgent()); deviceErr != nil {
+			log.Printf("event=auth.device_trust_failed error=%v", deviceErr)
+		} else {
+			setAuthDeviceCookie(w, r, deviceToken, app.authManager.deviceDays)
+			log.Printf("event=auth.device_trusted days=%d devices=%d", app.authManager.deviceDays, app.authManager.trustedDeviceCount())
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -236,7 +244,14 @@ func (app *application) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(authSessionCookieName); err == nil {
 		app.authManager.revokeSession(cookie.Value)
 	}
+	// 显式退出登录同时撤销当前浏览器的设备信任，避免“退出后刷新又自动登录”。
+	if cookie, err := r.Cookie(authDeviceCookieName); err == nil {
+		if app.authManager.revokeDevice(cookie.Value) {
+			log.Printf("event=auth.device_revoked devices=%d", app.authManager.trustedDeviceCount())
+		}
+	}
 	clearAuthSessionCookie(w, r)
+	clearAuthDeviceCookie(w, r)
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
@@ -277,6 +292,41 @@ func clearAuthSessionCookie(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
+	})
+}
+
+func clearAuthDeviceCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authDeviceCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   requestIsSecure(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+		Expires:  time.Unix(1, 0),
+	})
+}
+
+// setAuthDeviceCookie 写入长期设备凭据。
+//
+// 与 session cookie 不同，这里使用 SameSite=Lax：从外部链接（微信、通知）首次打开
+// 控制台时属于跨站顶级导航，Strict 不会携带 cookie，用户会先看到登录页。Lax 不为
+// 跨站 POST 携带 cookie，而所有变更请求仍需要 CSRF token 与 Sec-Fetch-Site 校验。
+func setAuthDeviceCookie(w http.ResponseWriter, r *http.Request, token string, days int) {
+	if days <= 0 || token == "" {
+		return
+	}
+	lifetime := time.Duration(days) * 24 * time.Hour
+	http.SetCookie(w, &http.Cookie{
+		Name:     authDeviceCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   requestIsSecure(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(lifetime / time.Second),
+		Expires:  time.Now().Add(lifetime),
 	})
 }
 

@@ -25,6 +25,11 @@ const (
 	defaultDisconnectGrace   = 30 * time.Second
 	defaultSchedulerInterval = 30 * time.Second
 	defaultNetmuxdLogLevel   = "warn"
+	defaultTrustDeviceDays   = 90
+	maxTrustDeviceDays       = 365
+	// 设备信任属于可选能力：默认关闭，必须由部署者显式开启。
+	// 关闭时登录仍然只签发会话 cookie，行为与未引入该能力前完全一致。
+	defaultTrustDeviceEnabled = false
 )
 
 const (
@@ -42,6 +47,8 @@ type Runtime struct {
 	ConfigsRoot                  string
 	BackupsRoot                  string
 	AuthEnabled                  bool
+	TrustDeviceEnabled           bool
+	TrustDeviceDays              int
 	EnableExperimentalOperations bool
 	InsecureAllowRemote          bool
 	AdminPasswordFile            string
@@ -75,6 +82,8 @@ func Default() Runtime {
 		ConfigsRoot:                  defaultConfigsRoot,
 		BackupsRoot:                  defaultBackupsRoot,
 		AuthEnabled:                  false,
+		TrustDeviceEnabled:           defaultTrustDeviceEnabled,
+		TrustDeviceDays:              defaultTrustDeviceDays,
 		EnableExperimentalOperations: false,
 		MaxHeavyJobs:                 defaultMaxHeavyJobs,
 		PlistMaxMiB:                  64,
@@ -138,6 +147,18 @@ func Load(getenv func(string) string) (Runtime, error) {
 
 	if value := strings.TrimSpace(getenv("IOSBK_AUTH_ENABLED")); value != "" {
 		cfg.AuthEnabled, err = parseStrictBool("IOSBK_AUTH_ENABLED", value)
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
+	if value := strings.TrimSpace(getenv("IOSBK_TRUST_DEVICE_ENABLED")); value != "" {
+		cfg.TrustDeviceEnabled, err = parseStrictBool("IOSBK_TRUST_DEVICE_ENABLED", value)
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
+	if value := strings.TrimSpace(getenv("IOSBK_TRUST_DEVICE_DAYS")); value != "" {
+		cfg.TrustDeviceDays, err = parseIntRange("IOSBK_TRUST_DEVICE_DAYS", value, 0, maxTrustDeviceDays)
 		if err != nil {
 			return Runtime{}, err
 		}
