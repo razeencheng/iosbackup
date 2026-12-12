@@ -368,12 +368,55 @@ func (app *application) backupPasswordEnv(udid string) []string {
 	return []string{"BACKUP_PASSWORD=" + pw}
 }
 
-// isEncryptedBackupError 判断 idevicebackup2 输出是否为"加密备份缺/错密码"。
+// isEncryptedBackupError 判断 idevicebackup2 的输出是否为"加密备份缺/错密码"。
+// 工具把设备返回的 ErrorCode 打到 stdout（printf "ErrorCode %d: %s\n"），stderr 常为空，
+// 因此文本之外还必须看退出码，见 isEncryptedBackupFailure。
 func isEncryptedBackupError(out []byte) bool {
 	s := string(out)
 	return strings.Contains(s, "Invalid password") ||
 		strings.Contains(s, "MBErrorDomain/207") ||
-		strings.Contains(s, "encrypted backup")
+		strings.Contains(s, "encrypted backup") ||
+		strings.Contains(s, "ErrorCode 207")
+}
+
+// errCodeEncryptedBackup 设备在"加密备份缺/错密码"时返回的 ErrorCode（MBErrorDomain 207）。
+const errCodeEncryptedBackup = 207
+
+// mobilebackup2ErrorCode 把 idevicebackup2 的进程退出码还原成设备的 ErrorCode。
+// 工具以 result_code = -ErrorCode 退出（tools/idevicebackup2.c），而进程退出码只保留低
+// 8 位，所以 207 表现为 49。只解码 <128 的退出码：≥128 会与"128+信号"混杂，不猜。
+func mobilebackup2ErrorCode(err error) int {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return 0
+	}
+	code := exitErr.ExitCode()
+	if code <= 0 || code >= 128 {
+		return 0
+	}
+	return 256 - code
+}
+
+// isEncryptedBackupFailure 合并文本与退出码两条线索。只要任一条指向"加密备份缺/错密码"，
+// 就不再按普通失败上报——否则调用方只能拿到 "exit status 49" 这种无法行动的信息。
+func isEncryptedBackupFailure(out []byte, err error) bool {
+	return isEncryptedBackupError(out) || mobilebackup2ErrorCode(err) == errCodeEncryptedBackup
+}
+
+// backupManifestEncrypted 读取备份目录里 Manifest.plist 的 IsEncrypted。
+// 读不到或字段异常时返回 false：交给工具的实际结果判断，不抢先下结论。
+func (app *application) backupManifestEncrypted(ctx context.Context, dir string) bool {
+	root, err := openBackupIndexRoot(backupIndexSource{Directory: dir})
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	values, err := app.plistLimit().readPlist(ctx, root, "Manifest.plist", nil)
+	if err != nil {
+		return false
+	}
+	encrypted, ok := values["IsEncrypted"].(bool)
+	return ok && encrypted
 }
 
 // BackupInfo 读取设备备份的信息（只读）。idevicebackup2 -u <udid> info <dir>
@@ -402,6 +445,13 @@ func (app *application) BackupInfo(ctx context.Context, udid string) ([]byte, er
 	}
 	err = app.runIdeviceCmdStreamEnv(ctx, cmdKindMedium, device, pwEnv, cmdIdevicebackup2, out, errTail, "info", dir)
 	if err != nil {
+		// 加密备份缺/错密码时 stderr 为空、ErrorCode 只在 stdout，退出码是 49（= -207 的低 8 位）。
+		if isEncryptedBackupFailure(out.Bytes(), err) {
+			if len(pwEnv) == 0 {
+				return out.Bytes(), i18n.NewError(i18n.BackupPasswordMissing, nil)
+			}
+			return out.Bytes(), i18n.NewError(i18n.BackupPasswordIncorrect, nil)
+		}
 		return out.Bytes(), operationError(i18n.BackupInfoFailed, err, errTail.String())
 	}
 	// 清洗掉下载 manifest 的进度条/ANSI 噪声，只留真实信息
@@ -460,6 +510,11 @@ func (app *application) streamBackupListCommand(ctx context.Context, device *dev
 	if pwErr != nil {
 		return 0, pwErr
 	}
+	// 加密备份必须有密码才能解密 Manifest.db。没有密码时直接给出可执行的提示，
+	// 不再发起一次注定失败的设备查询——那样的失败只会是 "exit status 49"。
+	if len(pwEnv) == 0 && app.backupManifestEncrypted(ctx, dir) {
+		return 0, i18n.NewError(i18n.BackupPasswordMissing, nil)
+	}
 	cmdCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stdoutR, stdoutW := io.Pipe()
@@ -489,8 +544,7 @@ func (app *application) streamBackupListCommand(ctx context.Context, device *dev
 		return total, parseErr
 	}
 	if cmdErr != nil {
-		errOutput := stderr.Bytes()
-		if isEncryptedBackupError(errOutput) {
+		if isEncryptedBackupFailure(stderr.Bytes(), cmdErr) {
 			if len(pwEnv) == 0 {
 				return total, i18n.NewError(i18n.BackupPasswordMissing, nil)
 			}
