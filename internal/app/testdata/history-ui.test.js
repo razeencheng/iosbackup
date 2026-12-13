@@ -11,7 +11,8 @@ function fixture(locale='en'){
   n.setAttribute=(k,v)=>attrs[k]=String(v);n.getAttribute=k=>attrs[k]??null;n.removeAttribute=k=>delete attrs[k];n.appendChild=child=>{child.parentNode=n;n.children.push(child);return child};n.append=(...children)=>children.forEach(n.appendChild);n.replaceChildren=()=>{n.children.forEach(c=>c.parentNode=null);n.children=[]};n.closest=()=>null;n.querySelector=selector=>flatten(n).find(c=>c!==n&&c.tagName===selector.toUpperCase())||null;n.querySelectorAll=()=>[];n.addEventListener=()=>{};n.focus=()=>{};return n;
  }
  app.document.createElement=node;app.document.getElementById=id=>nodes.get(id)||null;app.document.querySelector=()=>null;app.document.querySelectorAll=()=>[];app.document.addEventListener=(k,fn)=>listeners[k]=fn;app.document.body=node('body');app.document.activeElement=app.document.body;
- const get=id=>nodes.get(id);for(const prefix of ['historySettings','historyList','historyDetail','historyLayout','historyMore','historyWarning','historyError','consoleCount','consoleSize','consoleFree','consoleStorageNotice','consoleStorageHint','consoleFreeHint','historySummaryText','historyPolicySummary']){const n=node();n.id=prefix+'-A';}
+ const get=id=>nodes.get(id);for(const prefix of ['historySettings','historyList','historyDetail','historyLayout','historyMore','historyWarning','historyError','consoleCount','consoleSize','consoleFree','consoleStorageNotice','consoleStorageHint','consoleFreeHint','historySummaryText','historyPolicySummary','currentBackupState']){const n=node();n.id=prefix+'-A';}
+ const cb=node();cb.id='currentBackup-A';cb.appendChild(node('button'));
  let data={policy:{enabled:false,count:2},points:[],unavailable_stores:[],total:0,can_edit_policy:true,bytes_known:false,logical_bytes:10,storage:{state:'unavailable'},current_source:{kind:'missing',available:false}},poll;const responses=new Map();
  app.window.setTimeout=fn=>{poll=fn;return 1};app.window.clearTimeout=()=>{};app.window.formatBackupBytes=x=>x+' B';app.window.fetch=async()=>({ok:true,json:async()=>({jobs:[]})});app.window.csrfFetch=async url=>({ok:true,json:async()=>responses.get(url)||data});
  Object.assign(app.context,{AbortController,console});for(const file of ['backup-checks.js','backup-console.js','backup-history.js'])vm.runInContext(fs.readFileSync(path.join(root,'static',file),'utf8'),app.context);
@@ -76,4 +77,79 @@ for(const locale of ['en','zh-CN'])test('finished checks are shown once and expo
  f.setData({points:[{...point,encryption:'encrypted',can_check:false,check_unavailable_reason:'encrypted_manifest'}]});await f.refresh();assert.ok(!f.flatten(f.get('historyCheck-A')).some(n=>n.dataset.historyAction==='check'));assert.equal(f.get('historyCheck-A').querySelector('details'),null);
  f.responses.set('/api/backup-point/latest/exports',{id:'export-1',point_id:'latest',state:'ready',can_download:true});await f.act('export');
  const text=f.flatten(f.get('historyDownload-A')).map(n=>n.textContent).join('\n');assert.ok(text.includes(catalogs[locale]['history.downloadHint']));assert.ok(text.includes(catalogs[locale]['history.passwordHint']));assert.ok(text.includes(catalogs[locale]['history.exportInstructions']));
+});
+for(const locale of ['en','zh-CN'])test('empty and current-only total size states avoid misleading 0 B or wrong off notice '+locale,async()=>{
+ const f=fixture(locale);
+ // 1. 新设备（默认开启历史、尚无备份）：应显示 0 B，且隐藏提示条，不得显示“历史未开启 · 正在统计”。
+ f.setData({policy:{enabled:true,count:2},points:[],unavailable_stores:[],total:0,bytes_known:true,logical_bytes:0,current_bytes:0,current_bytes_known:false,current_bytes_state:'none',current_source:{kind:'missing',available:false}});
+ await f.open();
+ assert.equal(f.get('consoleSize-A').textContent,'0 B');
+ assert.equal(f.get('consoleStorageNotice-A').classList.contains('hidden'),true);
+ assert.equal(f.get('consoleStorageNotice-A').textContent,'');
+
+ // 2. 历史关闭且无备份：同样应显示 0 B 且不提示“正在统计”。
+ f.setData({policy:{enabled:false,count:2},current_source:{kind:'missing',available:false}});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,'0 B');
+ assert.equal(f.get('consoleStorageNotice-A').classList.contains('hidden'),true);
+
+ // 3. 历史关闭、有当前备份集且正在统计：显示未知 + 正在统计提示（不强制手动刷新）。
+ f.setData({policy:{enabled:false,count:2},current_bytes:0,current_bytes_known:false,current_bytes_state:'measuring',current_source:{kind:'current',available:true}});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,catalogs[locale]['history.sizeUnknown']);
+ assert.equal(f.get('consoleStorageNotice-A').classList.contains('hidden'),false);
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizeMeasuring']);
+
+ // 4. 历史关闭、有当前备份集且统计完成：显示实际字节数 + 历史未开启说明 + mutableHint。
+ f.setData({current_bytes:4096,current_bytes_known:true,current_bytes_state:'known'});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,'4096 B');
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizeCurrentOnly']);
+ assert.equal(f.get('currentBackupState-A').textContent,catalogs[locale]['console.mutableHint']);
+
+ // 5. 历史关闭、统计失败/退避中：显示未知 + 暂时无法统计。
+ f.setData({current_bytes:0,current_bytes_known:false,current_bytes_state:'unavailable'});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,catalogs[locale]['history.sizeUnknown']);
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizeCurrentUnavailable']);
+
+ // 6. 历史开启且存在尚未迁移的当前备份集：提示尚未生成恢复点与待迁移提示（而非 mutableHint）。
+ f.setData({policy:{enabled:true,count:2},current_bytes:2048,current_bytes_known:true,current_bytes_state:'known'});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,'2048 B');
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizeCurrentPending']);
+ assert.equal(f.get('currentBackupState-A').textContent,catalogs[locale]['console.pendingImportHint']);
+
+ // 6b. 未建立纪元的失效存储但已关闭历史且有当前备份集（bytes_known=true）：仍显示当前集大小。
+ f.setData({policy:{enabled:false,count:2},unavailable_stores:['unused-store'],bytes_known:true,current_bytes:1024,current_bytes_known:true,current_bytes_state:'known'});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,'1024 B');
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizeCurrentOnly']);
+
+ // 7. 历史存储离线（unavailable_stores 非空，total=0）：保留 sizePartial 警告。
+ f.setData({unavailable_stores:['store-1'],bytes_known:false,current_bytes:0,current_bytes_known:false,current_bytes_state:'none',current_source:{kind:'missing',available:false}});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,catalogs[locale]['history.sizeUnknown']);
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizePartial']);
+
+ // 8. 当前目录存在但缺少 Status.plist（current_bytes_state === 'none'）：不得误报“正在统计”。
+ f.setData({unavailable_stores:[],bytes_known:true,current_bytes:0,current_bytes_known:false,current_bytes_state:'none',current_source:{kind:'current',available:true}});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,catalogs[locale]['history.sizeUnknown']);
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizeCurrentUnavailable']);
+
+ // 9. 当前目录不可读：不得显示 0 B，应提示未知与不可统计。
+ f.setData({current_bytes_state:'none',current_source:{kind:'current',available:false,error_code:'api.history_unavailable'}});
+ await f.refresh();
+ assert.equal(f.get('consoleSize-A').textContent,catalogs[locale]['history.sizeUnknown']);
+ assert.equal(f.get('consoleStorageNotice-A').textContent,catalogs[locale]['history.sizeCurrentUnavailable']);
+
+ // 10. 空列表文案随 policy.enabled 变化实时切换（history.empty <-> history.off）。
+ const listText=()=>f.flatten(f.get('historyList-A')).map(n=>n.textContent).join('\n');
+ f.setData({policy:{enabled:true,count:2},current_source:{kind:'missing',available:false}});
+ await f.refresh();
+ assert.ok(listText().includes(catalogs[locale]['history.empty']));
+ f.setData({policy:{enabled:false,count:2}});
+ await f.refresh();
+ assert.ok(listText().includes(catalogs[locale]['history.off']));
 });

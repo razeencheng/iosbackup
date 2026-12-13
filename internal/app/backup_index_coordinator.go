@@ -355,6 +355,7 @@ func (m *backupIndexCoordinator) snapshot(src backupIndexSource, sourceErr error
 
 // beginBackupIndexWrite 在调用者已预留 backupInProgress 后执行，等待发生在全局锁外。
 func (app *application) beginBackupIndexWrite(udid, root string, changed bool) *backupIndexWrite {
+	app.invalidateCurrentBackupSizeWait(udid)
 	if root == "" {
 		root = app.paths.BackupsRoot
 	}
@@ -476,6 +477,7 @@ func backupIndexAttemptToken(src backupIndexSource) string {
 	return "v1:" + src.Identity + ":" + src.Fingerprint
 }
 func (app *application) invalidateBackupIndexDevice(udid string) {
+	app.invalidateCurrentBackupSize(udid)
 	app.mu.Lock()
 	if check, ok := app.backupCheckResults[udid]; ok {
 		check.Freshness = "stale"

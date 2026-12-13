@@ -144,7 +144,7 @@ services:
 
 | 宿主机 | 容器内 | 用途 |
 |---|---|---|
-| `data/backups/` | `/backups` | 各设备 <UDID>/ 备份集；不是自动保存多代快照。 |
+| `data/backups/` | `/backups` | 各设备备份集（从未开启历史时位于 `<UDID>/`；新设备默认开启历史，存放在 `.iosbackup-history/v1/<UDID>/`；开启后又关闭则可写当前集位于 `.iosbackup-history/v1/<UDID>/work/`）。 |
 | `data/configs/backup_configs.json` | `/configs/backup_configs.json` | 设备设置和最近成功时间；版本化 JSON，勿在运行时手改。 |
 | `data/configs/notification_configs.json` | `/configs/notification_configs.json` | 通知渠道、规则及模板；秘密另存。 |
 | `data/configs/secrets.enc` | `/configs/secrets.enc` | 加密保存备份密码及通知秘密，需要原主密钥。 |

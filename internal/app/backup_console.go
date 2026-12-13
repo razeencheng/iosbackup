@@ -28,6 +28,11 @@ type historyStorageView struct {
 }
 
 func (app *application) historyCurrentSource(ctx context.Context, udid string, cfg *backupConfig) historyCurrentSourceView {
+	source, _ := app.historyCurrentSourceWithDir(ctx, udid, cfg)
+	return source
+}
+
+func (app *application) historyCurrentSourceWithDir(ctx context.Context, udid string, cfg *backupConfig) (historyCurrentSourceView, string) {
 	root := app.paths.BackupsRoot
 	if cfg != nil && cfg.BackupDirectory != "" {
 		root = cfg.BackupDirectory
@@ -36,15 +41,19 @@ func (app *application) historyCurrentSource(ctx context.Context, udid string, c
 	blocked := app.deviceRemovalBlockedUnsafe(udid)
 	app.mu.RUnlock()
 	if blocked != nil {
-		return historyCurrentSourceView{Kind: "missing", ErrorCode: i18n.DeviceRemovedOperation}
+		return historyCurrentSourceView{Kind: "missing", ErrorCode: i18n.DeviceRemovedOperation}, ""
 	}
 	actualRoot, release, source, err := app.acquireHistorySource(udid, root)
+	var currentDir string
 	if err == nil {
 		defer release()
 		var src backupIndexSource
 		src, err = locateBackupIndexSourceAt(ctx, udid, actualRoot)
 		if err == nil {
 			_, err = inspectBackupIndexMetadata(ctx, src, false)
+			if err == nil && source.Kind == "current" {
+				currentDir = src.Directory
+			}
 		}
 	}
 	switch {
@@ -61,7 +70,7 @@ func (app *application) historyCurrentSource(ctx context.Context, udid string, c
 	default:
 		source.ErrorCode = i18n.HistoryUnavailable
 	}
-	return source
+	return source, currentDir
 }
 
 func (app *application) historyStorageStatus(cfg *backupConfig) historyStorageView {

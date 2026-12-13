@@ -144,7 +144,7 @@ Host paths below are relative to the Compose deployment directory; customized mo
 
 | Host | Container | Purpose |
 |---|---|---|
-| `data/backups/` | `/backups` | Per-device <UDID>/ backup sets; not automatic multi-generation snapshots. |
+| `data/backups/` | `/backups` | Device backup sets (`<UDID>/` when never enabled, `.iosbackup-history/v1/<UDID>/` when history is enabled — default for new devices — and `.iosbackup-history/v1/<UDID>/work/` when disabled after prior use). |
 | `data/configs/backup_configs.json` | `/configs/backup_configs.json` | Device settings and last success times; versioned JSON, do not edit while running. |
 | `data/configs/notification_configs.json` | `/configs/notification_configs.json` | Notification channels, rules and templates; secrets are stored separately. |
 | `data/configs/secrets.enc` | `/configs/secrets.enc` | Encrypted backup passwords and notification secrets; requires the original master key. |

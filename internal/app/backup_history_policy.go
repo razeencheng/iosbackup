@@ -34,9 +34,6 @@ func (app *application) previewHistoryPolicy(ctx context.Context, udid string, p
 	if cfg == nil {
 		return historyPolicyPreview{}, errDeviceNotFound
 	}
-	if cfg.HistoryPolicyPending && cfg.History != policy {
-		return historyPolicyPreview{}, errDeviceBusy
-	}
 	if m == nil {
 		return historyPolicyPreview{}, backupstore.ErrUncertain
 	}
@@ -44,9 +41,26 @@ func (app *application) previewHistoryPolicy(ctx context.Context, udid string, p
 	if err != nil {
 		return historyPolicyPreview{}, err
 	}
+	if cfg.HistoryPolicyPending && cfg.History != policy && (st.EpochID != "" || policy.Enabled) {
+		return historyPolicyPreview{}, errDeviceBusy
+	}
 	previous, _ := cfg.History.Normalize()
 	preview := historyPolicyPreview{Previous: previous, EpochID: st.EpochID, Root: cfg.BackupDirectory, Policy: policy, Stores: map[string]backupstore.RetentionPlan{}}
 	if st.EpochID == "" {
+		if policy.Enabled {
+			stores, err := m.deviceStores(udid)
+			if err != nil {
+				return preview, err
+			}
+			for _, s := range stores {
+				if err = ctx.Err(); err != nil {
+					return preview, err
+				}
+				if _, err = s.ReadSnapshot(); err != nil {
+					return preview, err
+				}
+			}
+		}
 		return preview, nil
 	}
 	generations, err := app.generationRegistry().load(udid)
@@ -120,7 +134,7 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 		app.mu.Unlock()
 		return nil, errDeviceNotFound
 	}
-	if cfg.HistoryPolicyPending && cfg.History != policy {
+	if cfg.HistoryPolicyPending && cfg.History != policy && policy.Enabled {
 		app.mu.Unlock()
 		return nil, errDeviceBusy
 	}
@@ -160,8 +174,20 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 			release()
 		}
 	}()
-	// 仅重试已持久化且未改变的目标可跳过预览；故障中的存储由后台任务恢复。
-	if !cfg.HistoryPolicyPending {
+	// 仅重试已持久化且未改变的目标可跳过预览；尚未建立纪元时允许直接切换为关闭以退出卡死。
+	if !cfg.HistoryPolicyPending || cfg.History != policy {
+		if cfg.HistoryPolicyPending {
+			if app.backupStorage == nil {
+				return nil, backupstore.ErrUncertain
+			}
+			st, err := app.backupStorage.deviceState(udid)
+			if err != nil {
+				return nil, err
+			}
+			if st.EpochID != "" {
+				return nil, errDeviceBusy
+			}
+		}
 		preview, err := app.previewHistoryPolicy(ctx, udid, policy)
 		if err != nil {
 			return nil, err
