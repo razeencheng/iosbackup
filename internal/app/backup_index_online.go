@@ -118,6 +118,8 @@ func (m *backupIndexCoordinator) runOnlineCapture(ctx context.Context, c *backup
 	}
 	result, publishErr := m.store.publish(c.source, overview, candidate, nil)
 	if publishErr == nil {
+		m.cancelPendingRetryUnsafe(c.source.UDID)
+		delete(m.cancelRetries, c.source.Key)
 		fresh := backupIndexFresh{fingerprint: c.source.Fingerprint, listAt: result.FileList.ReadAt}
 		if overviewErr == nil {
 			fresh.overviewAt = result.Overview.ReadAt
