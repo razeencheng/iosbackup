@@ -64,7 +64,7 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 curl --fail --user iosbackup http://127.0.0.1:9000/api/version
 ```
 
-The second command prompts for the password instead of putting it on the command line. Record `version`, `commit`, and `build_date`. `/healthz` checks HTTP responsiveness, not USB, disk space, or backup success. Browser sessions last 12 hours and live in memory; restart requires signing in again. Use **Sign out** from the menu to exit.
+The second command prompts for the password instead of putting it on the command line. Record `version`, `commit`, and `build_date`. `/healthz` checks HTTP responsiveness, not USB, disk space, or backup success. By default, browser sessions last 12 hours in memory and restart requires signing in again; to keep a browser signed in across restarts, see optional [device trust](configuration.md#device-trust-optional-off-by-default). Use **Sign out** from the menu to exit.
 
 ![Administrator sign-in with an empty password field](images/18-iosbk-login.png)
 
@@ -78,7 +78,7 @@ sudo cat data/configs/admin_password
 
 Do not put the output in Issues, screenshots, or shared terminal transcripts. The scratch-based image contains no shell or cat, so do not run this inside the container. An explicitly configured instance uses its selected password file.
 
-To change the administrator password, create a **separate custom password file** using [advanced credential configuration](configuration.md#advanced-credential-configuration), explicitly set `IOSBK_ADMIN_PASSWORD_FILE`, and recreate the container. Preserve the existing default password and digest. Editing default `admin_password` alone causes a digest mismatch and startup refusal. Do not delete `/configs`, change the master key, or change the device backup password to repair login.
+To change the administrator password, create a **separate custom password file** using [advanced credential configuration](configuration.md#advanced-credential-configuration), explicitly set `IOSBK_ADMIN_PASSWORD_FILE`, and recreate the container. Preserve the existing default password and digest. Editing default `admin_password` alone causes a digest mismatch and startup refusal. If optional device trust is enabled, rotating the administrator password automatically invalidates existing trusted devices after restart. Do not delete `/configs`, change the master key, or change the device backup password to repair login.
 
 ## Failure paths
 

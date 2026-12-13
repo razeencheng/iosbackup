@@ -29,11 +29,13 @@ secrets.enc
 configs/admin_password*
 configs/secret_key*
 configs/auth_credentials.json*
+configs/trusted_devices.json*
 configs/csrf_secret.json*
 configs/secrets.enc*
 configs/.admin_password-*
 configs/.secret_key-*
 configs/.auth_credentials.json-*
+configs/.trusted_devices.json-*
 configs/.csrf_secret.json-*
 configs/.secrets.enc-*
 

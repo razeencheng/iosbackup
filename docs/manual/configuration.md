@@ -43,6 +43,8 @@ Only the password and master key are credentials themselves, but paths and netwo
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | Maximum MiB per plist input or converted output for checks and browsing. Integer 1–256. Larger files can still be saved, imported and exported. |
 | `IOSBK_AUTH_ENABLED` | `false` | `true` | true / false. Keep authentication enabled in the recommended deployment. |
 | `IOSBK_ADMIN_PASSWORD_FILE` | `unset` | `unset` | Optional absolute custom-password file path, at least 24 bytes; default password and digest are automatically managed below. Reading removes one trailing CR/LF sequence. |
+| `IOSBK_TRUST_DEVICE_ENABLED` | `false` | `false` | true / false; opt-in switch for device trust. While it stays `false` every login requires the password, and no trusted-device file is read or written. |
+| `IOSBK_TRUST_DEVICE_DAYS` | `90` | `90` | Lifetime in days for a trusted device, integer `1`–`365`; only used when `IOSBK_TRUST_DEVICE_ENABLED=true`. |
 | `IOSBK_SECRET_KEY` | `unset` | `unset` | Optional environment master key: exactly 32 bytes in standard Base64; mutually exclusive with the key-file override. |
 | `IOSBK_SECRET_KEY_FILE` | `unset` | `unset` | Optional absolute container key-file path; with neither override, read or initially create /configs/secret_key. |
 | `IOSBK_INSECURE_ALLOW_REMOTE` | `false` | `false` | true / false; explicit exception for unauthenticated non-loopback listening, not a secure access method. |
@@ -62,7 +64,7 @@ Only the password and master key are credentials themselves, but paths and netwo
 | `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL` | `—` | `—` | Optional clean `http://` or `https://` directory URL hosting `iosbk-connector` binaries and `iosbk-connector-sha256sums.txt` for LAN or mirror downloads. Passed automatically into the UI install command when set. |
 | `IOSBK_WEBHOOK_ALLOW_CIDRS` | `—` | `—` | Comma-separated private-network CIDRs; allow only the required range. Loopback and link-local destinations remain blocked. |
 
-With authentication enabled, the rules below determine whether to use an existing password or generate one for a new instance. See [installation and login](installation.md) for retrieval. Web sessions last 12 hours and live in memory; a restart requires login again.
+With authentication enabled, the rules below determine whether to use an existing password or generate one for a new instance. See [installation and login](installation.md) for retrieval. By default, web sessions last 12 hours in memory and a restart requires signing in again. When optional device trust (`IOSBK_TRUST_DEVICE_ENABLED=true`) is enabled, a signed-in browser also receives a long-lived device credential; see [Device trust](#device-trust-optional-off-by-default) below.
 
 Set the image directly in `services.iosbackup.image` in [compose.yaml](../../compose.yaml), defaulting to `ghcr.io/razeencheng/iosbackup:latest`. To pin a version, replace that value with an official version tag or digest; change it back to `latest` to follow updates. See the [installation guide](installation.md) for deployment and automatic initialization. Set `TZ` under `environment` to control backup windows, UI times, notifications and application logs. Existing windows keep their clock values after a timezone change: `22:00–06:00` runs in the new zone, so review device schedules after changing it. Backup intervals still measure elapsed hours, and historical timestamps keep the same instant. The binary includes timezone data; the container does not need a separate timezone package.
 
@@ -121,6 +123,27 @@ services:
 
 Keep the file administrator-readable only. Wait for active jobs, back up the original configuration, check Compose and override files for conflicts, and recreate the container. Confirm existing secrets remain readable before continuing. Back up external keys separately; copying `/configs` alone is insufficient. Generated passwords, keys, auth/CSRF files, and first-start logs must not enter Git, image build contexts, or public reports.
 
+### Device trust (optional, off by default)
+
+Device trust keeps one browser signed in, so the 24-character administrator password is not retyped on every visit. It is opt-in: with `IOSBK_TRUST_DEVICE_ENABLED=false` (the default) the server reads no trusted-device file, issues no device cookie, and authentication behaves exactly as in earlier releases.
+
+```yaml
+    environment:
+      IOSBK_TRUST_DEVICE_ENABLED: "true"   # optional, enables the feature
+      IOSBK_TRUST_DEVICE_DAYS: "90"        # optional, 1–365, defaults to 90
+```
+
+Once enabled, a successful password login also issues that browser a long-lived device credential (the `iosbk_device` cookie, `HttpOnly` + `SameSite=Lax`). It is valid for 90 days by default (`IOSBK_TRUST_DEVICE_DAYS`, `1`–`365`) and slides forward on use: both the server expiration and browser cookie are refreshed when a trusted browser reconnects, alongside a fresh 12-hour session. Only a password-bound HMAC-SHA256 digest of the secret is stored.
+
+- `IOSBK_TRUST_DEVICE_DAYS` controls the lifetime (`1`–`365` days); set `IOSBK_TRUST_DEVICE_ENABLED=false` to disable device trust and restore a password prompt on every login.
+- Signing out also revokes the current browser's device trust and clears the cookie, so reloading after logout does not sign in again.
+- Rotating or changing the administrator password automatically invalidates all previously trusted devices on restart.
+- To revoke other devices manually, stop the container, delete `data/configs/trusted_devices.json`, and start it again; every device must then enter the password once.
+- A damaged file does not block startup: the instance falls back to “no trusted devices” and logs `event=auth.devices_load_failed`. The next login overwrites it.
+- The cookie's `Secure` attribute follows the request scheme. Over plain HTTP (LAN or VPN) it is omitted deliberately; otherwise browsers would never send the device cookie back, causing device trust not to take effect and falling back to password login.
+- Browsers scope cookies by host/IP rather than port (RFC 6265). If untrusted HTTP services run on other ports of the same NAS host, a plain-HTTP `iosbk_device` cookie can also be sent to them; use a dedicated hostname behind an HTTPS reverse proxy when isolating services on a shared host.
+- Device trust does not rely on the browser's built-in password manager (which non-HTTPS origins disable), so the two remain independent.
+
 ## Per-device settings
 
 Edit these through Backup settings; see [automatic backups](scheduling.md) for a complete task.
@@ -150,6 +173,7 @@ Host paths below are relative to the Compose deployment directory; customized mo
 | `data/configs/secrets.enc` | `/configs/secrets.enc` | Encrypted backup passwords and notification secrets; requires the original master key. |
 | `data/configs/admin_password` | `/configs/admin_password` | Automatically generated plaintext administrator password, 0600; explicit custom sources may live elsewhere. |
 | `data/configs/auth_credentials.json` | `/configs/auth_credentials.json` | Default authentication digest; it cannot recover password plaintext. |
+| `data/configs/trusted_devices.json` | `/configs/trusted_devices.json` | Password-bound digests and last-use times of trusted devices, 0600; delete it to revoke every trusted device. |
 | `data/configs/secret_key` | `/configs/secret_key` | Automatically generated and reused default master key, 0600; back up with secrets.enc. Back up explicit external sources separately. |
 | `data/configs/csrf_secret.json` | `/configs/csrf_secret.json` | CSRF secret for state-changing requests. |
 | `data/lockdown/` | `/var/lib/lockdown` | Sensitive device trust/pairing records; do not clear them as routine troubleshooting. |

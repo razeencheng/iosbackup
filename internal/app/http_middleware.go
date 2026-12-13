@@ -19,13 +19,24 @@ const (
 	actionBodyLimit int64 = 64 << 10
 )
 
+type authMethod int
+
+const (
+	authMethodNone authMethod = iota
+	authMethodDisabled
+	authMethodSession
+	authMethodDevice
+	authMethodBasic
+)
+
 func (a *authManager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.Enabled() {
+		method, deviceToken := a.authenticateRequestWithMethod(r)
+		if method == authMethodDisabled {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !a.authenticateRequest(r) {
+		if method == authMethodNone {
 			w.Header().Set("Cache-Control", "no-store")
 			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") && !strings.HasPrefix(r.URL.Path, "/api/") {
 				nextURL := r.URL.RequestURI()
@@ -38,19 +49,47 @@ func (a *authManager) Middleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, i18n.Unauthenticated)
 			return
 		}
+		if method == authMethodDevice {
+			a.refreshTrustedDeviceSession(w, r, deviceToken, time.Now())
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
 func (a *authManager) authenticateRequest(r *http.Request) bool {
+	method, _ := a.authenticateRequestWithMethod(r)
+	return method != authMethodNone
+}
+
+func (a *authManager) authenticateRequestWithMethod(r *http.Request) (authMethod, string) {
 	if !a.Enabled() {
-		return true
+		return authMethodDisabled, ""
 	}
-	if cookie, err := r.Cookie(authSessionCookieName); err == nil && a.validateSession(cookie.Value, time.Now()) {
-		return true
+	now := time.Now()
+	if cookie, err := r.Cookie(authSessionCookieName); err == nil && a.validateSession(cookie.Value, now) {
+		return authMethodSession, ""
+	}
+	// 设备令牌：一次密码登录后长期有效，避免每次重新输入管理员密码。
+	if cookie, err := r.Cookie(authDeviceCookieName); err == nil && a.validateDevice(cookie.Value, now) {
+		return authMethodDevice, cookie.Value
 	}
 	username, password, ok := r.BasicAuth()
-	return ok && a.Authenticate(username, password)
+	if ok && a.Authenticate(username, password) {
+		return authMethodBasic, ""
+	}
+	return authMethodNone, ""
+}
+
+// refreshTrustedDeviceSession 在使用设备令牌免密通过时，补发 12 小时内存会话并同步刷新
+// 浏览器侧设备 Cookie 过期时间，实现端到端滑动续期并避免后续请求反复触发设备存储锁。
+func (a *authManager) refreshTrustedDeviceSession(w http.ResponseWriter, r *http.Request, deviceToken string, now time.Time) {
+	if r.URL.Path == "/logout" {
+		return
+	}
+	if sessionToken, err := a.createSession(now); err == nil {
+		setAuthSessionCookie(w, r, sessionToken)
+	}
+	setAuthDeviceCookie(w, r, deviceToken, a.deviceDays)
 }
 
 func (c *csrfManager) Middleware(next http.Handler) http.Handler {

@@ -32,6 +32,17 @@ type authManager struct {
 	passwordHash [32]byte
 	sessionMu    sync.Mutex
 	sessions     map[[32]byte]time.Time
+
+	deviceFlushMu         sync.Mutex
+	deviceMu              sync.Mutex
+	deviceEnabled         bool
+	deviceDays            int
+	devicePath            string
+	devices               map[string]trustedDevice
+	deviceDirty           bool
+	deviceVersion         uint64
+	deviceFlushedAt       time.Time
+	deviceFlushRetryAfter time.Time
 }
 
 func newBootstrapAuthManager(cfg runtimeConfig) *authManager {
@@ -51,45 +62,54 @@ type authCredentialsFile struct {
 func newAuthManager(cfg runtimeConfig, paths appPaths) (*authManager, string, error) {
 	manager := newBootstrapAuthManager(cfg)
 	if !cfg.AuthEnabled {
+		manager.initDeviceStore(cfg.TrustDeviceEnabled, cfg.TrustDeviceDays, paths.TrustedDevicesFile)
 		return manager, "", nil
 	}
 	if err := persistence.EnsurePrivateDirectory(paths.ConfigsRoot); err != nil {
 		return nil, "", err
 	}
+	passwordHash, generated, err := resolveAuthPasswordHash(cfg, paths)
+	if err != nil {
+		return nil, "", err
+	}
+	manager.passwordHash = passwordHash
+	manager.initDeviceStore(cfg.TrustDeviceEnabled, cfg.TrustDeviceDays, paths.TrustedDevicesFile)
+	return manager, generated, nil
+}
+
+func resolveAuthPasswordHash(cfg runtimeConfig, paths appPaths) ([32]byte, string, error) {
 	if cfg.AdminPasswordFile != "" {
 		password, err := readAdminPassword(cfg.AdminPasswordFile, false)
 		if err != nil {
-			return nil, "", err
+			return [32]byte{}, "", err
 		}
-		manager.passwordHash = sha256.Sum256([]byte(password))
-		return manager, "", nil
+		return sha256.Sum256([]byte(password)), "", nil
 	}
 	digest, err := readAuthDigest(paths.AuthCredentialsFile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, "", err
+		return [32]byte{}, "", err
 	}
 	hasDigest := err == nil
 	password, err := readAdminPassword(paths.AdminPasswordFile, true)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, "", err
+		return [32]byte{}, "", err
 	}
 	if hasDigest {
 		if err == nil && !constantDigestEqual(sha256.Sum256([]byte(password)), digest) {
-			return nil, "", errors.New("default administrator password file does not match the existing authentication digest; restore the original file or explicitly configure IOSBK_ADMIN_PASSWORD_FILE")
+			return [32]byte{}, "", errors.New("default administrator password file does not match the existing authentication digest; restore the original file or explicitly configure IOSBK_ADMIN_PASSWORD_FILE")
 		}
-		manager.passwordHash = digest
-		return manager, "", nil
+		return digest, "", nil
 	}
 	generated := ""
 	if errors.Is(err, os.ErrNotExist) {
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {
-			return nil, "", fmt.Errorf("generate administrator password: %w", err)
+			return [32]byte{}, "", fmt.Errorf("generate administrator password: %w", err)
 		}
 		candidate := base64.RawURLEncoding.EncodeToString(raw)
 		created, err := persistence.CreatePrivateFile(paths.AdminPasswordFile, []byte(candidate+"\n"))
 		if err != nil {
-			return nil, "", fmt.Errorf("save administrator password: %w", err)
+			return [32]byte{}, "", fmt.Errorf("save administrator password: %w", err)
 		}
 		if created {
 			generated = candidate
@@ -97,26 +117,26 @@ func newAuthManager(cfg runtimeConfig, paths appPaths) (*authManager, string, er
 		// 始终读取已发布的赢家；不会读取另一个实例尚未写完的临时文件。
 		password, err = readAdminPassword(paths.AdminPasswordFile, true)
 		if err != nil {
-			return nil, "", err
+			return [32]byte{}, "", err
 		}
 	}
-	manager.passwordHash = sha256.Sum256([]byte(password))
-	stored := authCredentialsFile{SchemaVersion: authCredentialsSchemaVersion, PasswordSHA256: hex.EncodeToString(manager.passwordHash[:])}
+	passwordHash := sha256.Sum256([]byte(password))
+	stored := authCredentialsFile{SchemaVersion: authCredentialsSchemaVersion, PasswordSHA256: hex.EncodeToString(passwordHash[:])}
 	encoded, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
-		return nil, "", err
+		return [32]byte{}, "", err
 	}
 	if _, err := persistence.CreatePrivateFile(paths.AuthCredentialsFile, encoded); err != nil {
-		return nil, "", fmt.Errorf("save authentication credentials: %w", err)
+		return [32]byte{}, "", fmt.Errorf("save authentication credentials: %w", err)
 	}
 	digest, err = readAuthDigest(paths.AuthCredentialsFile)
 	if err != nil {
-		return nil, "", err
+		return [32]byte{}, "", err
 	}
-	if !constantDigestEqual(digest, manager.passwordHash) {
-		return nil, "", errors.New("default administrator password file does not match the existing authentication digest")
+	if !constantDigestEqual(digest, passwordHash) {
+		return [32]byte{}, "", errors.New("default administrator password file does not match the existing authentication digest")
 	}
-	return manager, generated, nil
+	return passwordHash, generated, nil
 }
 
 // constantDigestEqual 以恒定时间比较两个 SHA-256 摘要，与同包其他凭据校验路径保持一致，

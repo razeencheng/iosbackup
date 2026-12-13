@@ -65,7 +65,7 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 curl --fail --user iosbackup http://127.0.0.1:9000/api/version
 ```
 
-第二条命令交互询问密码，避免将密码写进命令行。记录 `version`、`commit`、`build_date`；`/healthz` 只检查 HTTP 响应，不检查 USB、空间或备份成功。浏览器会话有效期为 12 小时，保存在内存中；重启后需要重新登录。退出使用菜单中的 **“退出登录”** 。
+第二条命令交互询问密码，避免将密码写进命令行。记录 `version`、`commit`、`build_date`；`/healthz` 只检查 HTTP 响应，不检查 USB、空间或备份成功。默认情况下，浏览器会话有效期为 12 小时且保存在内存中，重启后需要重新登录；如需跨重启保持浏览器登录，见可选的[设备信任](configuration.zh-CN.md#设备信任可选默认关闭)。退出使用菜单中的 **“退出登录”** 。
 
 
 ![管理员登录页，密码输入框为空](images/18-iosbk-login.png)
@@ -80,7 +80,7 @@ sudo cat data/configs/admin_password
 
 不要把输出放入 Issue、截图或共享终端记录。镜像基于 scratch，不含 shell 或 cat，不能在容器里执行同一命令。自行指定了密码文件的实例，应读取指定的文件。
 
-需要更换管理员密码时，按[高级凭据配置](configuration.zh-CN.md#高级凭据配置)创建**独立的自定义密码文件** 并显式指定 `IOSBK_ADMIN_PASSWORD_FILE`，然后重建容器。已有默认密码和摘要都应保留；直接改默认 `admin_password` 会造成摘要不匹配并拒绝启动。不要删除整个 `/configs`，也不要改主密钥或设备备份密码来修复登录。
+需要更换管理员密码时，按[高级凭据配置](configuration.zh-CN.md#高级凭据配置)创建**独立的自定义密码文件** 并显式指定 `IOSBK_ADMIN_PASSWORD_FILE`，然后重建容器。已有默认密码和摘要都应保留；直接改默认 `admin_password` 会造成摘要不匹配并拒绝启动。若开启了可选的设备信任，更换管理员密码重启后会自动使原有受信设备全部失效。不要删除整个 `/configs`，也不要改主密钥或设备备份密码来修复登录。
 
 ## 失败分支
 
