@@ -170,7 +170,7 @@ func (a *backupListCacheAudit) checkLine() {
 		return
 	}
 	plain := ansiRE.ReplaceAllString(clean, "")
-	if !strings.Contains(plain, ",") && isProgressLine(plain) {
+	if isSkippableProgressRecord(plain) {
 		return
 	}
 	if strings.HasSuffix(clean, backupLogTruncatedMarker) || clean != raw || clean != plain || strings.ContainsRune(raw, '\b') {

@@ -354,9 +354,9 @@ func (app *application) backupDeviceContext(udid string) (*device, string, error
 	return &devCopy, dir, nil
 }
 
-// backupPasswordEnv 若该设备存了备份密码，返回 BACKUP_PASSWORD env（读加密备份的
-// info/list 需要它解密 manifest，否则报 ErrorCode 207）。无可用密码返回 nil。密码经 env
-// 注入、绝不进 argv/日志。
+// backupPasswordEnv 若该设备存了备份密码，返回 BACKUP_PASSWORD env（沿用已保存的查询环境；
+// 注意容器锁定的 idevicebackup2 在 info/list 请求中不会向设备提交该变量，实际结果仍由工具决定）。
+// 无可用密码返回 nil。密码经 env 注入、绝不进 argv/日志。
 func (app *application) backupPasswordEnv(udid string) []string {
 	if app.secretStore == nil || !app.secretStore.Available() {
 		return nil
@@ -366,14 +366,6 @@ func (app *application) backupPasswordEnv(udid string) []string {
 		return nil
 	}
 	return []string{"BACKUP_PASSWORD=" + pw}
-}
-
-// isEncryptedBackupError 判断 idevicebackup2 输出是否为"加密备份缺/错密码"。
-func isEncryptedBackupError(out []byte) bool {
-	s := string(out)
-	return strings.Contains(s, "Invalid password") ||
-		strings.Contains(s, "MBErrorDomain/207") ||
-		strings.Contains(s, "encrypted backup")
 }
 
 // BackupInfo 读取设备备份的信息（只读）。idevicebackup2 -u <udid> info <dir>
@@ -392,16 +384,28 @@ func (app *application) BackupInfo(ctx context.Context, udid string) ([]byte, er
 		return nil, err
 	}
 	defer releaseSource()
-	// 加密备份的 info 需要 BACKUP_PASSWORD 才能解密 manifest
-	const maxBackupInfoBytes = 1 << 20
-	out := newHeadBuffer(maxBackupInfoBytes)
-	errTail := newTailBuffer(maxCommandErrorBytes)
+	// 沿用已保存的查询环境；锁定版 idevicebackup2 info 不会向设备提交密码，实际结果由工具决定。
 	pwEnv, err := app.backupPasswordEnvAt(udid, dir)
 	if err != nil {
 		return nil, err
 	}
-	err = app.runIdeviceCmdStreamEnv(ctx, cmdKindMedium, device, pwEnv, cmdIdevicebackup2, out, errTail, "info", dir)
+	if len(pwEnv) == 0 && app.backupManifestEncrypted(ctx, udid, dir) {
+		return nil, i18n.NewError(i18n.BackupPasswordMissing, nil)
+	}
+	const maxBackupInfoBytes = 1 << 20
+	out := newHeadBuffer(maxBackupInfoBytes)
+	outTail := newTailBuffer(maxCommandErrorBytes)
+	errTail := newTailBuffer(maxCommandErrorBytes)
+	err = app.runIdeviceCmdStreamEnv(ctx, cmdKindMedium, device, pwEnv, cmdIdevicebackup2, io.MultiWriter(out, outTail), errTail, "info", dir)
 	if err != nil {
+		// 加密备份缺/错密码时 stderr 可能为空、ErrorCode 在 stdout，退出码是 49（= -207 的低 8 位）。
+		stdoutDiag := classifyPlainStdoutLines(out.Bytes())
+		if out.Truncated() {
+			stdoutDiag.merge(classifyPlainStdoutLines(outTail.Bytes()))
+		}
+		if pwErr := encryptedBackupQueryResult(err, len(pwEnv) > 0, stdoutDiag, errTail.Bytes()); pwErr != nil {
+			return out.Bytes(), pwErr
+		}
 		return out.Bytes(), operationError(i18n.BackupInfoFailed, err, errTail.String())
 	}
 	// 清洗掉下载 manifest 的进度条/ANSI 噪声，只留真实信息
@@ -447,19 +451,22 @@ func (app *application) streamBackupList(ctx context.Context, udid string, onRow
 		return 0, err
 	}
 	defer releaseSource()
-	audit := &backupListCacheAudit{safe: true}
-	return app.captureOnlineBackupIndex(ctx, udid, dir, func(emit func([]string) error) (int, error) {
-		return app.streamBackupListCommand(ctx, device, dir, emit, audit)
-	}, onRow, audit.complete)
-}
-
-func (app *application) streamBackupListCommand(ctx context.Context, device *device, dir string, onRow func([]string) error, audit ...*backupListCacheAudit) (int, error) {
-	udid := device.UDID
 	// 沿用已保存的查询环境；是否支持该加密清单由工具实际结果决定。
 	pwEnv, pwErr := app.backupPasswordEnvAt(udid, dir)
 	if pwErr != nil {
 		return 0, pwErr
 	}
+	// 加密备份在进入在线索引捕获前直接短路，避免发起注定以 exit 49 失败的设备查询与捕获告警。
+	if len(pwEnv) == 0 && app.backupManifestEncrypted(ctx, udid, dir) {
+		return 0, i18n.NewError(i18n.BackupPasswordMissing, nil)
+	}
+	audit := &backupListCacheAudit{safe: true}
+	return app.captureOnlineBackupIndex(ctx, udid, dir, func(emit func([]string) error) (int, error) {
+		return app.streamBackupListCommand(ctx, device, dir, pwEnv, emit, audit)
+	}, onRow, audit.complete)
+}
+
+func (app *application) streamBackupListCommand(ctx context.Context, device *device, dir string, pwEnv []string, onRow func([]string) error, audit ...*backupListCacheAudit) (int, error) {
 	cmdCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stdoutR, stdoutW := io.Pipe()
@@ -476,9 +483,50 @@ func (app *application) streamBackupListCommand(ctx context.Context, device *dev
 	if len(audit) > 0 {
 		input = io.TeeReader(input, audit[0])
 	}
-	parseErr := forEachBackupListRow(input, func(fields []string) error {
+	var stdoutDiag toolDiagnosticState
+	diagDetail := newHeadBuffer(maxCommandErrorBytes)
+	// 64 KiB 无损有界暂存：首条记录为诊断或非 CSV 纯文本警告（如 "Could not read Info.plist"）时暂存，
+	// 成功或超预算时原样补发（不丢行），失败时丢弃以避免 CSV 导出过早提交 HTTP 200。
+	var holdingDiag bool
+	var heldRows [][]string
+	var heldBytes int
+	var writeErr error
+	flushHeld := func() error {
+		for _, fields := range heldRows {
+			total++
+			if err := onRow(fields); err != nil {
+				writeErr = err
+				return err
+			}
+		}
+		heldRows = nil
+		heldBytes = 0
+		holdingDiag = false
+		return nil
+	}
+	parseErr := forEachBackupListRowWithRecord(input, func(record string, fields []string) error {
+		diag := classifyStdoutDiagnosticRecord(record)
+		stdoutDiag.merge(diag)
+		if !holdingDiag && total == 0 && (diag.hasSignal() || !isCSVDataRecord(record)) {
+			holdingDiag = true
+		}
+		if diag.hasSignal() || (holdingDiag && stdoutDiag.hasSignal()) {
+			_, _ = io.WriteString(diagDetail, strings.TrimSpace(record)+"\n")
+		}
+		if holdingDiag {
+			heldRows = append(heldRows, append([]string(nil), fields...))
+			heldBytes += len(record) + 1
+			if heldBytes <= maxCommandErrorBytes {
+				return nil
+			}
+			return flushHeld()
+		}
 		total++
-		return onRow(fields)
+		if err := onRow(fields); err != nil {
+			writeErr = err
+			return err
+		}
+		return nil
 	})
 	if parseErr != nil {
 		cancel()
@@ -486,17 +534,36 @@ func (app *application) streamBackupListCommand(ctx context.Context, device *dev
 	}
 	cmdErr := <-result
 	if parseErr != nil {
+		if writeErr == nil && !errors.Is(parseErr, errBackupListRecordLimit) && cmdErr != nil {
+			if holdingDiag {
+				heldRows = nil
+				if len(audit) > 0 {
+					audit[0].safe = false
+				}
+			}
+			if pwErr := encryptedBackupQueryResult(cmdErr, len(pwEnv) > 0, stdoutDiag, stderr.Bytes()); pwErr != nil {
+				return total, pwErr
+			}
+			if stdoutDiag.hasSignal() {
+				return total, operationError(i18n.BackupListFailed, cmdErr, combineCommandDiagnosticDetail(stderr.String(), string(diagDetail.Bytes())))
+			}
+		}
 		return total, parseErr
 	}
 	if cmdErr != nil {
-		errOutput := stderr.Bytes()
-		if isEncryptedBackupError(errOutput) {
-			if len(pwEnv) == 0 {
-				return total, i18n.NewError(i18n.BackupPasswordMissing, nil)
+		if holdingDiag {
+			heldRows = nil
+			if len(audit) > 0 {
+				audit[0].safe = false
 			}
-			return total, i18n.NewError(i18n.BackupPasswordIncorrect, nil)
 		}
-		return total, operationError(i18n.BackupListFailed, cmdErr, stderr.String())
+		if pwErr := encryptedBackupQueryResult(cmdErr, len(pwEnv) > 0, stdoutDiag, stderr.Bytes()); pwErr != nil {
+			return total, pwErr
+		}
+		return total, operationError(i18n.BackupListFailed, cmdErr, combineCommandDiagnosticDetail(stderr.String(), string(diagDetail.Bytes())))
+	}
+	if err := flushHeld(); err != nil {
+		return total, err
 	}
 	return total, nil
 }
@@ -545,6 +612,12 @@ func backupListRecordSplitter() bufio.SplitFunc {
 }
 
 func forEachBackupListRow(reader io.Reader, onRow func([]string) error) error {
+	return forEachBackupListRowWithRecord(reader, func(_ string, fields []string) error {
+		return onRow(fields)
+	})
+}
+
+func forEachBackupListRowWithRecord(reader io.Reader, onRow func(record string, fields []string) error) error {
 	scanner := bufio.NewScanner(reader)
 	// 额外一个字节允许恰好达到上限的完整记录后跟分隔符。
 	scanner.Buffer(make([]byte, 32<<10), backupIndexMaxRecordBytes+1)
@@ -564,7 +637,7 @@ func forEachBackupListRow(reader io.Reader, onRow func([]string) error) error {
 			record = ansiRE.ReplaceAllString(record, "")
 		}
 		clean := strings.TrimSpace(record)
-		if clean == "" || (!strings.Contains(record, ",") && isProgressLine(clean)) {
+		if clean == "" || isSkippableProgressRecord(record) {
 			continue
 		}
 		row.Reset(record)
@@ -573,7 +646,7 @@ func forEachBackupListRow(reader io.Reader, onRow func([]string) error) error {
 		if err != nil {
 			return err
 		}
-		if err = onRow(fields); err != nil {
+		if err = onRow(record, fields); err != nil {
 			return err
 		}
 	}
