@@ -57,7 +57,7 @@
   .trust{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:17px;padding-top:15px;border-top:1px solid #e2e6e9;color:#83909b;font-size:10px}.trust a{color:#5b6f91;text-decoration:none}.trust a:hover{text-decoration:underline}.trust b{color:#52715f;font-weight:650}
   @media(max-width:720px){.page{align-items:flex-start;padding:18px 14px 28px}.shell{display:block;min-height:0}.story{padding:22px;border-right:0;border-bottom:1px solid #e3e8ec}.story-copy{margin:34px 0 24px}.story-copy h1{font-size:28px}.story-copy p{font-size:12px}.metrics{display:none}.main{padding:29px 24px 34px}.form-panel{width:100%}.form-top{margin-bottom:34px}}
   @media(max-width:390px){.story-copy h1{font-size:26px}.story,.main{padding-left:19px;padding-right:19px}}
-  @media(prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}}
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}.spinner{animation-duration:1s!important;animation-iteration-count:infinite!important}}
 </style>
 <script src="/static/i18n.js?v={{.Version}}"></script>
 <script src="/static/ui-messages.js?v={{.Version}}"></script>
