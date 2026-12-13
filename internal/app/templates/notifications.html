@@ -61,6 +61,7 @@
 <script src="/static/i18n.js?v={{.Version}}"></script>
 <script src="/static/ui-messages.js?v={{.Version}}"></script>
 <script src="/static/api-messages.js?v={{.Version}}"></script>
+<script src="/static/term-hints.js?v={{.Version}}"></script>
 </head>
 <body>
 <div class="iosbk-page">
@@ -69,11 +70,15 @@
   <!-- header -->
   <header class="iosbk-topbar">
     <div class="iosbk-topbar-main">
-      <div class="iosbk-brand">
-        <a class="iosbk-brand-logo" href="/" data-i18n-aria="common.console" aria-label="{{t $.Locale "common.console"}}"><img src="/static/logo-mark.png" alt=""></a>
-        <div class="iosbk-brand-copy">
-          <div class="iosbk-brand-title" data-i18n="notif.title">{{t $.Locale "notif.title"}}</div>
-          <div class="iosbk-brand-sub" data-i18n="notif.subtitle">{{t $.Locale "notif.subtitle"}}</div>
+      <div class="iosbk-topbar-leading">
+        <a data-back-control href="/" class="iosbk-btn iosbk-btn-topbar iosbk-back-btn"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="notif.back">{{t $.Locale "notif.back"}}</span></a>
+        <span class="iosbk-topbar-divider" aria-hidden="true"></span>
+        <div class="iosbk-brand">
+          <a class="iosbk-brand-logo" href="/" data-i18n-aria="common.console" aria-label="{{t $.Locale "common.console"}}"><img src="/static/logo-mark.png" alt=""></a>
+          <div class="iosbk-brand-copy">
+            <div class="iosbk-brand-title" data-i18n="notif.title">{{t $.Locale "notif.title"}}</div>
+            <div class="iosbk-brand-sub" data-i18n="notif.subtitle">{{t $.Locale "notif.subtitle"}}</div>
+          </div>
         </div>
       </div>
       <div class="iosbk-topbar-actions">
@@ -81,14 +86,13 @@
           <button class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
           <button class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
         </div>
-        <a data-back-control href="/" class="iosbk-btn iosbk-btn-topbar"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="notif.back">{{t $.Locale "notif.back"}}</span></a>
         <span id="notifDirty" class="dirty-hint hidden"><span class="ddot"></span><span data-i18n="notif.unsaved">{{t $.Locale "notif.unsaved"}}</span></span>
         <button id="notifReloadBtn" type="button" onclick="reloadConfig()" class="iosbk-btn iosbk-btn-topbar"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="notif.reload">{{t $.Locale "notif.reload"}}</span></button>
         <button id="notifSaveBtn" type="button" onclick="saveConfig()" class="iosbk-btn iosbk-btn-topbar iosbk-btn-primary"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="notif.save">{{t $.Locale "notif.save"}}</span></button>
       </div>
     </div>
     <div class="iosbk-topbar-meta">
-      <span class="notif-meta-tz"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</span></span>
+      <span class="notif-meta-tz"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span>
       <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
     </div>
   </header>

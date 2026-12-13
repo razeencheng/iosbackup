@@ -78,6 +78,7 @@
 
 /* 原生弹窗与抽屉壳子（与 .iosbk-dialog / .removed-devices-sheet 100% 统一） */
 .console-drawer,.console-dialog{color:var(--iosbk-ink);background:var(--iosbk-surface);padding:0;border:1px solid var(--iosbk-border);box-shadow:var(--iosbk-shadow-dialog)}
+.console-drawer:focus,.console-dialog:focus{outline:none}
 .console-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(580px,100vw);max-width:100vw;max-height:100dvh;height:100dvh;border:0;border-left:1px solid var(--iosbk-border);border-radius:0;overflow:auto}
 .console-dialog{width:min(580px,calc(100vw - 28px));max-height:90dvh;border-radius:var(--iosbk-radius);overflow:auto}
 .console-drawer::backdrop,.console-dialog::backdrop{background:var(--iosbk-backdrop);backdrop-filter:blur(3px)}
@@ -85,6 +86,7 @@
 .console-layer-head h2{font-size:var(--iosbk-text-lg);font-weight:700;line-height:1.35;margin:0;color:var(--iosbk-ink)}
 .console-close{width:34px;height:34px;padding:0;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink-muted);cursor:pointer;transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear}
 .console-close:hover{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink);border-color:var(--iosbk-border-strong)}
+.console-close:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:2px}
 .console-close .ui-icon{width:17px;height:17px}
 .console-layer-body{padding:20px 22px;min-width:0}
 .console-layer-body>:first-child{margin-top:0}

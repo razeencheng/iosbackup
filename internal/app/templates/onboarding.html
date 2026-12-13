@@ -13,6 +13,7 @@
   <script src="/static/i18n.js?v={{.Version}}"></script>
   <script src="/static/ui-messages.js?v={{.Version}}"></script>
   <script src="/static/api-messages.js?v={{.Version}}"></script>
+  <script src="/static/term-hints.js?v={{.Version}}"></script>
 </head>
 <body data-csrf="{{.CSRFToken}}" data-version="{{.Version}}">
   <main class="iosbk-page app">
@@ -20,17 +21,20 @@
     <div class="iosbk-container wrap">
       <header class="iosbk-topbar topbar">
         <div class="iosbk-topbar-main top-row">
-          <a class="iosbk-brand brand" href="/" data-i18n-aria="guide.homeAria" aria-label="{{t $.Locale "guide.homeAria"}}">
-            <span class="iosbk-brand-logo brand-mark"><img src="/static/onboarding-logo.png" alt=""></span>
-            <span class="iosbk-brand-copy brand-copy"><b class="iosbk-brand-title">iOS Backup</b><span class="iosbk-brand-sub" id="brandSub">{{t $.Locale "guide.brandSub"}}</span></span>
-          </a>
+          <div class="iosbk-topbar-leading">
+            <a class="iosbk-btn iosbk-btn-topbar iosbk-back-btn home-button" data-back-control href="/" id="backConsole" title="{{t $.Locale "guide.back"}}" aria-label="{{t $.Locale "guide.back"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span id="backConsoleLabel" data-i18n="notif.back">{{t $.Locale "notif.back"}}</span></a>
+            <span class="iosbk-topbar-divider" aria-hidden="true"></span>
+            <a class="iosbk-brand brand" href="/" data-i18n-aria="guide.homeAria" aria-label="{{t $.Locale "guide.homeAria"}}">
+              <span class="iosbk-brand-logo brand-mark"><img src="/static/onboarding-logo.png" alt=""></span>
+              <span class="iosbk-brand-copy brand-copy"><b class="iosbk-brand-title">iOS Backup</b><span class="iosbk-brand-sub" id="brandSub">{{t $.Locale "guide.brandSub"}}</span></span>
+            </a>
+          </div>
           <div class="iosbk-topbar-actions header-actions">
             <span class="connection-badge" id="connectionBadge"><i></i><span>{{t $.Locale "guide.connecting"}}</span></span>
             <div class="language-switch lang" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}"><button type="button" data-lang="en" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button><button type="button" data-lang="zh-CN" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button></div>
-            <a class="iosbk-btn iosbk-btn-topbar home-button" href="/" id="backConsole"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span id="backConsoleLabel">{{t $.Locale "guide.back"}}</span></a>
           </div>
         </div>
-        <div class="iosbk-topbar-meta status-row"><span id="liveText">{{t $.Locale "guide.connecting"}}</span><span class="meta-tz"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span id="tzText">{{t $.Locale "guide.tz" "timezone" $.Timezone}}</span></span><span class="iosbk-version version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span></div>
+        <div class="iosbk-topbar-meta status-row"><span id="liveText">{{t $.Locale "guide.connecting"}}</span><span class="meta-tz"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span id="tzText">{{t $.Locale "guide.tz" "timezone" $.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span><span class="iosbk-version version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span></div>
       </header>
 
       <section class="hero">

@@ -98,6 +98,7 @@
   .remove-device-button:hover{background:var(--iosbk-danger-soft);border-color:#E0A7A1}
   .remove-device-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
   .remove-device-dialog{width:min(100%,520px);max-height:90dvh;overflow:auto;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);box-shadow:var(--iosbk-shadow-dialog);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
+  .remove-device-dialog:focus,.removed-devices-sheet:focus{outline:none}
   .remove-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface)}
   .remove-dialog-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
   .remove-dialog-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
@@ -274,10 +275,6 @@
               <span class="menu-item-copy"><span class="menu-item-title" data-i18n="removed.title">{{t $.Locale "removed.title"}}</span><span class="menu-item-hint" data-i18n="removed.menuHint">{{t $.Locale "removed.menuHint"}}</span></span>
               <span id="removedDeviceCountBadge" class="menu-count hidden">0</span>
             </button>
-            <button type="button" class="menu-item" data-console-action="deployment">
-              <span class="menu-item-icon neutral"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg></span>
-              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="console.deployment">{{t $.Locale "console.deployment"}}</span><span class="menu-item-hint" data-i18n="menu.deploymentHint">{{t $.Locale "menu.deploymentHint"}}</span></span>
-            </button>
             <a href="/onboarding" class="menu-item">
               <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-guide"></use></svg></span>
               <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.onboarding">{{t $.Locale "menu.onboarding"}}</span><span class="menu-item-hint" data-i18n="menu.onboardingHint">{{t $.Locale "menu.onboardingHint"}}</span></span>
@@ -306,7 +303,7 @@
     </div>
     <div class="iosbk-topbar-meta">
       <span style="display:inline-flex;align-items:center;gap:7px"><span id="autoDot" style="width:8px;height:8px;border-radius:50%;background:var(--iosbk-success);animation:iosbkpulse 1.6s ease-in-out infinite"></span><span id="autoText">{{t $.Locale "header.autoOn"}}</span><button id="autoToggle" type="button" onclick="toggleAutoRefresh()" style="background:none;border:0;color:var(--iosbk-brand);font-weight:600;cursor:pointer;font-size:var(--iosbk-text-xs);font-family:inherit;padding:0 0 0 2px">{{t $.Locale "header.pauseAuto"}}</button></span>
-      <span style="display:inline-flex;align-items:center;gap:6px"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</span></span>
+      <span style="display:inline-flex;align-items:center;gap:6px"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span>
       <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
     </div>
   </header>
@@ -646,7 +643,7 @@
 
 <!-- ===================== REMOVED DEVICES DRAWER ===================== -->
 <div id="removedDevicesDrawer" class="hidden removed-devices-overlay" onclick="closeRemovedDevicesDrawer(event)">
-  <aside class="removed-devices-sheet" role="dialog" aria-modal="true" aria-labelledby="removedDevicesTitle" onclick="event.stopPropagation()">
+  <aside id="removedDevicesSheet" class="removed-devices-sheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="removedDevicesTitle" onclick="event.stopPropagation()">
     <div class="removed-devices-head">
       <div class="removed-devices-title"><span class="removed-devices-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg></span><div><h2 id="removedDevicesTitle" style="font-size:16px;font-weight:700;line-height:1.35;margin:0" data-i18n="removed.title">{{t $.Locale "removed.title"}}</h2><div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5;margin-top:3px" data-i18n="removed.subtitle">{{t $.Locale "removed.subtitle"}}</div></div></div>
       <button id="removedDevicesClose" type="button" class="removed-devices-close" onclick="closeRemovedDevicesDrawer(event)" data-i18n-title="removed.close" data-i18n-aria="removed.close" title="{{t $.Locale "removed.close"}}" aria-label="{{t $.Locale "removed.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
@@ -657,7 +654,7 @@
 
 <!-- ===================== REMOVE DEVICE MODAL ===================== -->
 <div id="removeDeviceModal" class="hidden remove-device-overlay" onclick="closeRemoveDeviceModal(event)">
-  <section class="remove-device-dialog" role="dialog" aria-modal="true" aria-labelledby="removeDeviceTitle" onclick="event.stopPropagation()">
+  <section id="removeDeviceDialog" class="remove-device-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="removeDeviceTitle" onclick="event.stopPropagation()">
     <div class="remove-dialog-head">
       <div class="remove-dialog-title"><span class="remove-dialog-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-device-remove"></use></svg></span><div><h2 id="removeDeviceTitle" style="font-size:16px;font-weight:700;line-height:1.35;margin:0" data-i18n="remove.dialogTitle">{{t $.Locale "remove.dialogTitle"}}</h2><div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5;margin-top:3px" data-i18n="remove.dialogSubtitle">{{t $.Locale "remove.dialogSubtitle"}}</div></div></div>
       <button id="removeDeviceClose" type="button" class="remove-dialog-close" onclick="closeRemoveDeviceModal(event)" data-i18n-title="remove.close" data-i18n-aria="remove.close" title="{{t $.Locale "remove.close"}}" aria-label="{{t $.Locale "remove.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
@@ -677,7 +674,7 @@
 </div>
 
 <div id="connectorModal" class="hidden remove-device-overlay" onclick="closeConnectorModal(event)">
-  <section class="remove-device-dialog connector-dialog" role="dialog" aria-modal="true" aria-labelledby="connectorDialogTitle" onclick="event.stopPropagation()">
+  <section id="connectorDialog" class="remove-device-dialog connector-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="connectorDialogTitle" onclick="event.stopPropagation()">
     <div class="remove-dialog-head">
       <div class="remove-dialog-title">
         <span class="connector-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
@@ -1506,7 +1503,7 @@ function openConnectorModal(){
   connectorModalOpen=true;
   modalOpen=true;
   resetConnectorStep1();
-  setTimeout(function(){ document.getElementById('connectorClose').focus(); },0);
+  setTimeout(function(){ var d=document.getElementById('connectorDialog'); if(d) d.focus(); },0);
 }
 function closeConnectorModal(event){
   if(event && event.currentTarget && event.currentTarget.id==='connectorModal' && !(event.target===event.currentTarget)) return;
@@ -1572,7 +1569,7 @@ function openRemoveDeviceModal(udid, name, model){
   renderRemoveDeviceButton();
   document.getElementById('removeDeviceModal').classList.remove('hidden');
   modalOpen=true;
-  setTimeout(function(){ document.getElementById('removeDeviceClose').focus(); },0);
+  setTimeout(function(){ var d=document.getElementById('removeDeviceDialog'); if(d) d.focus(); },0);
 }
 function closeRemoveDeviceModal(event){
   if(event && event.currentTarget && event.currentTarget.id==='removeDeviceModal' && !(event.target===event.currentTarget)) return;
@@ -1655,7 +1652,7 @@ function renderRemovedDevices(devices, state){
 function openRemovedDevicesDrawer(){
   closeMenu(); removedDevicesReturnFocus=document.activeElement;
   var drawer=document.getElementById('removedDevicesDrawer'); drawer.classList.remove('hidden'); modalOpen=true;
-  renderRemovedDevices(null,'loading'); setTimeout(function(){document.getElementById('removedDevicesClose').focus();},0);
+  renderRemovedDevices(null,'loading'); setTimeout(function(){ var d=document.getElementById('removedDevicesSheet'); if(d) d.focus(); },0);
   var requestSerial=++removedDevicesRequestSerial;
   IOSBKI18n.fetch('/api/removed-devices',{headers:{'Accept':'application/json'}}).then(function(response){
     if(!response.ok) throw new Error('HTTP '+response.status); return response.json();

@@ -63,8 +63,9 @@
     header.append(heading, entry.closeButton);
     dialog.append(header, content); content.classList.remove('hidden');
     dialog.addEventListener('cancel', function (event) { event.preventDefault(); finish(); });
+    dialog.tabIndex = -1;
     doc.body.append(dialog); layers.push(entry); dialog.showModal();
-    header.querySelector('button').focus();
+    try { dialog.focus({ preventScroll: true }); } catch (_) { dialog.focus(); }
     return entry;
   }
   function readConfig(u) {
@@ -281,11 +282,6 @@
     if(action==='current')current(u);
     if(action==='job')openJob(u,b.dataset.job);
     if(action==='point')openPoint(u,b.dataset.point);
-    if(action==='deployment'){
-      var body=el('div',undefined,'console-layer-body');
-      body.append(el('p',tr('header.tz',{timezone:doc.documentElement.dataset.timezone})),el('p',tr('console.deploymentHint'),'history-note'));
-      global.closeMenu();layer(body,tr('console.deployment'));
-    }
   });
   doc.addEventListener('input',function(event){
     changed(event.target);

@@ -342,14 +342,30 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 		}
 	}
 
-	// 三个内页共享统一的 1120px 页面骨架、顶栏、页脚与 Toast。
+	// 三个内页共享统一的 1120px 页面骨架、顶栏、页脚、Toast 与时区说明提示。
 	for _, name := range []string{"index.html", "notifications.html", "onboarding.html"} {
 		markup := readEmbeddedPage(t, name)
-		for _, className := range []string{`iosbk-page`, `iosbk-container`, `iosbk-topbar`, `iosbk-brand-logo`, `iosbk-footer`, `iosbk-toast`} {
+		for _, className := range []string{`iosbk-page`, `iosbk-container`, `iosbk-topbar`, `iosbk-brand-logo`, `iosbk-footer`, `iosbk-toast`, `/static/term-hints.js`, `data-term="deployment_tz"`} {
 			if !strings.Contains(markup, className) {
-				t.Errorf("%s 缺少共享页面骨架类名 %q", name, className)
+				t.Errorf("%s 缺少共享页面骨架或时区提示 %q", name, className)
 			}
 		}
+	}
+
+	// 子页返回按钮必须固定位于顶栏最左侧（品牌 Logo 之前）。
+	for _, name := range []string{"notifications.html", "onboarding.html"} {
+		markup := readEmbeddedPage(t, name)
+		leadPos := strings.Index(markup, `iosbk-topbar-leading`)
+		backPos := strings.Index(markup, `data-back-control`)
+		brandPos := strings.Index(markup, `class="iosbk-brand`)
+		if leadPos < 0 || backPos < 0 || brandPos < 0 || !(leadPos < backPos && backPos < brandPos) {
+			t.Errorf("%s 返回按钮必须固定放在顶栏最左侧（品牌 Logo 之前）", name)
+		}
+	}
+
+	// 首页菜单不应保留冗余的部署信息弹窗入口。
+	if strings.Contains(readEmbeddedPage(t, "index.html"), `data-console-action="deployment"`) {
+		t.Error("首页齿轮菜单不应保留冗余的部署信息弹窗入口")
 	}
 
 	// 禁止所有模板与样式重新引入非规范圆角或半像素字号。
