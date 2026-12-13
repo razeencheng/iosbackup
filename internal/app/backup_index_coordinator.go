@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,32 +39,75 @@ type backupIndexFresh struct {
 	fingerprint        string
 	overviewAt, listAt time.Time
 }
+
+// 取消后的自动重试：次数上限避免持续性故障变成忙循环，延迟让开备份收尾的瞬时持锁。
+const backupIndexCancelRetryLimit = 2
+
+const backupIndexCancelRetryDelay = 2 * time.Second
+
+// backupIndexCancelBudget 将取消自动重试配额绑定到设备世代与来源令牌，
+// 避免上一轮备份耗尽配额后影响后续新备份的自动恢复。
+type backupIndexCancelBudget struct {
+	epoch uint64
+	token string
+	used  int
+}
+
+// backupIndexPendingRetry 表示单设备当前挂起的一次延迟自动重试。
+// 新请求、写入租约、设备失效或协调器关闭会立即关闭 stop，使等待协程退出。
+type backupIndexPendingRetry struct {
+	source backupIndexSource
+	epoch  uint64
+	token  string
+	stop   chan struct{}
+}
+
 type backupIndexCoordinator struct {
 	captures map[string]*backupIndexOnlineCapture
 	// 锁序为 coordinator.mu -> store.mu / app.mu；持有 app.mu 时不得调用协调器。
 	// 扫描不持有这些锁，短暂发布事务与写入准入共享此锁。
-	mu        sync.Mutex
-	app       *application
-	store     *backupIndexStore
-	jobs      map[string]*backupIndexJob
-	epochs    map[string]uint64
-	writes    map[string]*backupIndexWrite
-	attempted map[string]string
-	fresh     map[string]backupIndexFresh
-	states    map[string]backupIndexRefresh
-	slot      chan struct{}
-	wake      chan struct{}
-	workers   sync.WaitGroup
-	closed    bool
-	read      func(context.Context, backupIndexSource) (backupIndexOverview, backupIndexProducer, error)
+	mu             sync.Mutex
+	app            *application
+	store          *backupIndexStore
+	jobs           map[string]*backupIndexJob
+	epochs         map[string]uint64
+	writes         map[string]*backupIndexWrite
+	attempted      map[string]string
+	cancelRetries  map[string]backupIndexCancelBudget
+	pendingRetries map[string]*backupIndexPendingRetry
+	cancelDelay    time.Duration
+	retryAfter     func(time.Duration) (<-chan time.Time, func())
+	fresh          map[string]backupIndexFresh
+	states         map[string]backupIndexRefresh
+	slot           chan struct{}
+	wake           chan struct{}
+	workers        sync.WaitGroup
+	closed         bool
+	resolve        func(context.Context, string) (backupIndexSource, error)
+	read           func(context.Context, backupIndexSource) (backupIndexOverview, backupIndexProducer, error)
 }
 
 func (app *application) backupIndexManager() *backupIndexCoordinator {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.backupIndex == nil {
-		app.backupIndex = &backupIndexCoordinator{app: app, store: newBackupIndexStore(filepath.Join(app.paths.ConfigsRoot, "backup-index", "v1")), jobs: map[string]*backupIndexJob{}, epochs: map[string]uint64{}, writes: map[string]*backupIndexWrite{}, attempted: map[string]string{}, fresh: map[string]backupIndexFresh{}, states: map[string]backupIndexRefresh{}, slot: make(chan struct{}, 1), wake: make(chan struct{})}
+		app.backupIndex = &backupIndexCoordinator{
+			app:            app,
+			store:          newBackupIndexStore(filepath.Join(app.paths.ConfigsRoot, "backup-index", "v1")),
+			jobs:           map[string]*backupIndexJob{},
+			epochs:         map[string]uint64{},
+			writes:         map[string]*backupIndexWrite{},
+			attempted:      map[string]string{},
+			cancelRetries:  map[string]backupIndexCancelBudget{},
+			pendingRetries: map[string]*backupIndexPendingRetry{},
+			cancelDelay:    backupIndexCancelRetryDelay,
+			fresh:          map[string]backupIndexFresh{},
+			states:         map[string]backupIndexRefresh{},
+			slot:           make(chan struct{}, 1),
+			wake:           make(chan struct{}),
+		}
 		app.backupIndex.closed = app.backupIndexClosed
+		app.backupIndex.resolve = app.resolveBackupIndexSource
 		app.backupIndex.read = app.readLocalBackupIndex
 	}
 	return app.backupIndex
@@ -97,6 +141,40 @@ func (m *backupIndexCoordinator) setBriefUnsafe(src backupIndexSource, revision 
 	m.app.backupIndexStatuses[src.UDID] = backupIndexBrief{SourceKey: src.Key, Revision: revision, RefreshState: refresh.State, OverviewStatus: overview, ListStatus: list}
 	m.app.mu.Unlock()
 }
+func (m *backupIndexCoordinator) rootContext() context.Context {
+	if m.app != nil && m.app.rootCtx != nil {
+		return m.app.rootCtx
+	}
+	return context.Background()
+}
+func (m *backupIndexCoordinator) cancelPendingRetryUnsafe(udid string) {
+	if p := m.pendingRetries[udid]; p != nil {
+		delete(m.pendingRetries, udid)
+		close(p.stop)
+	}
+}
+func (m *backupIndexCoordinator) cancelRetryBudgetAvailableUnsafe(key string, epoch uint64, token string) bool {
+	b := m.cancelRetries[key]
+	if b.epoch != epoch || b.token != token {
+		return true
+	}
+	return b.used < backupIndexCancelRetryLimit
+}
+func (m *backupIndexCoordinator) startJobUnsafe(src backupIndexSource) (context.Context, *backupIndexJob) {
+	m.attempted[src.Key] = backupIndexAttemptToken(src)
+	ctx, cancel := context.WithTimeout(m.rootContext(), 15*time.Minute)
+	revision, _ := newBackupIndexRevision()
+	job := &backupIndexJob{source: src, epoch: m.epochs[src.UDID], cancel: cancel, done: make(chan struct{}), refresh: backupIndexRefresh{State: "queued", Revision: revision, LastAttemptAt: m.app.nowTime()}}
+	m.jobs[src.UDID] = job
+	m.states[src.Key] = job.refresh
+	m.setBriefUnsafe(src, revision, job.refresh, "", "")
+	m.workers.Add(1)
+	return ctx, job
+}
+func (m *backupIndexCoordinator) notifyJobQueued(udid string) {
+	m.app.addInfoLog(udid, "event=backup_index.queued")
+	m.app.broadcastStatus()
+}
 func (m *backupIndexCoordinator) request(src backupIndexSource, force bool) bool {
 	if src.Key == "" {
 		return false
@@ -106,7 +184,11 @@ func (m *backupIndexCoordinator) request(src backupIndexSource, force bool) bool
 		m.mu.Unlock()
 		return false
 	}
+	if force {
+		delete(m.cancelRetries, src.Key)
+	}
 	if job := m.jobs[src.UDID]; job != nil {
+		m.cancelPendingRetryUnsafe(src.UDID)
 		if job.source.Key != src.Key {
 			job.next = &src
 			job.cancel()
@@ -120,17 +202,10 @@ func (m *backupIndexCoordinator) request(src backupIndexSource, force bool) bool
 		m.mu.Unlock()
 		return false
 	}
-	m.attempted[src.Key] = backupIndexAttemptToken(src)
-	ctx, cancel := context.WithTimeout(m.app.rootCtx, 15*time.Minute)
-	revision, _ := newBackupIndexRevision()
-	job := &backupIndexJob{source: src, epoch: m.epochs[src.UDID], cancel: cancel, done: make(chan struct{}), refresh: backupIndexRefresh{State: "queued", Revision: revision, LastAttemptAt: m.app.nowTime()}}
-	m.jobs[src.UDID] = job
-	m.states[src.Key] = job.refresh
-	m.setBriefUnsafe(src, revision, job.refresh, "", "")
-	m.workers.Add(1)
+	m.cancelPendingRetryUnsafe(src.UDID)
+	ctx, job := m.startJobUnsafe(src)
 	m.mu.Unlock()
-	m.app.addInfoLog(src.UDID, "event=backup_index.queued")
-	m.app.broadcastStatus()
+	m.notifyJobQueued(src.UDID)
 	go m.run(ctx, job)
 	return true
 }
@@ -139,6 +214,7 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 	defer j.cancel()
 	defer func() {
 		m.mu.Lock()
+		next := j.next
 		rerun := j.rerun && !m.closed && m.epochs[j.source.UDID] == j.epoch && m.writes[j.source.UDID] == nil
 		if m.jobs[j.source.UDID] == j {
 			delete(m.jobs, j.source.UDID)
@@ -146,8 +222,8 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 		close(j.done)
 		m.signalUnsafe()
 		m.mu.Unlock()
-		if j.next != nil {
-			m.request(*j.next, true)
+		if next != nil {
+			m.request(*next, true)
 		} else if rerun {
 			m.request(j.source, true)
 		}
@@ -178,9 +254,9 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 		return
 	}
 	m.mu.Lock()
-	if !m.validUnsafe(j) {
+	if reason := m.invalidReasonUnsafe(j); reason != "" {
 		m.mu.Unlock()
-		m.finishFailed(j, context.Canceled)
+		m.finishFailed(j, fmt.Errorf("%w (%s)", context.Canceled, reason))
 		return
 	}
 	j.refresh.State = "running"
@@ -189,9 +265,20 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 	m.mu.Unlock()
 	m.app.addInfoLog(j.source.UDID, "event=backup_index.started")
 	m.app.broadcastStatus()
-	src, sourceErr := m.app.resolveBackupIndexSource(ctx, j.source.UDID)
+	resolve := m.resolve
+	if resolve == nil {
+		resolve = m.app.resolveBackupIndexSource
+	}
+	src, sourceErr := resolve(ctx, j.source.UDID)
 	if src.Key != j.source.Key {
-		m.finishFailed(j, context.Canceled)
+		if sourceErr != nil {
+			// 来源暂时不可解析（如历史存储状态过渡）。保留原始原因，
+			// 否则日志只剩 "cancelled"，无法与真正的取消区分。
+			m.finishFailed(j, fmt.Errorf("%w (source: %v)", context.Canceled, sourceErr))
+		} else {
+			// 配置路径已切换为另一来源，不再把旧来源视作瞬时不可解析。
+			m.finishFailed(j, fmt.Errorf("%w (source_changed)", context.Canceled))
+		}
 		return
 	}
 	src.Epoch = j.epoch
@@ -223,20 +310,28 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 	if sourceErr == nil {
 		fingerprint, err := backupIndexSourceFingerprint(ctx, src)
 		if err != nil || fingerprint != src.Fingerprint {
+			if ctx.Err() != nil {
+				m.finishFailed(j, ctx.Err())
+				return
+			}
+			if errors.Is(err, context.Canceled) {
+				m.finishFailed(j, err)
+				return
+			}
 			m.finishFailed(j, errBackupIndexUnavailable)
 			return
 		}
 	}
 	m.mu.Lock()
-	if !m.validUnsafe(j) {
+	if reason := m.invalidReasonUnsafe(j); reason != "" {
 		m.mu.Unlock()
-		m.finishFailed(j, context.Canceled)
+		m.finishFailed(j, fmt.Errorf("%w (%s)", context.Canceled, reason))
 		return
 	}
 	// 当前配置检查在同一准入临界区内；路径切换不能接收迟到结果。
 	if !m.configMatchesUnsafe(src) {
 		m.mu.Unlock()
-		m.finishFailed(j, context.Canceled)
+		m.finishFailed(j, fmt.Errorf("%w (config_changed)", context.Canceled))
 		return
 	}
 	result, publishErr := m.store.publish(src, overview, candidate, listErr)
@@ -247,6 +342,7 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 		refresh.State = "failed"
 		refresh.MessageCode = backupIndexErrorCode(err)
 	}
+	delete(m.cancelRetries, src.Key)
 	if publishErr == nil {
 		fresh := backupIndexFresh{fingerprint: src.Fingerprint}
 		if overviewErr == nil && overview.Status == "available" {
@@ -268,18 +364,40 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 	}
 	m.app.broadcastStatus()
 }
-func (m *backupIndexCoordinator) validUnsafe(j *backupIndexJob) bool {
-	if m.closed || m.jobs[j.source.UDID] != j || m.epochs[j.source.UDID] != j.epoch || m.writes[j.source.UDID] != nil {
-		return false
+func (m *backupIndexCoordinator) invalidReasonUnsafe(j *backupIndexJob) string {
+	switch {
+	case m.closed:
+		return "closed"
+	case m.jobs[j.source.UDID] != j:
+		return "job_replaced"
+	case m.epochs[j.source.UDID] != j.epoch:
+		return "epoch_changed"
+	case m.writes[j.source.UDID] != nil:
+		return "write_lease"
 	}
 	m.app.mu.RLock()
 	defer m.app.mu.RUnlock()
-	return !m.app.backupInProgress[j.source.UDID] && !m.app.checkInProgress[j.source.UDID] && m.app.deviceRemovalBlockedUnsafe(j.source.UDID) == nil
+	switch {
+	case m.app.backupInProgress[j.source.UDID]:
+		return "backup_in_progress"
+	case m.app.checkInProgress[j.source.UDID]:
+		return "check_in_progress"
+	case m.app.deviceRemovalBlockedUnsafe(j.source.UDID) != nil:
+		return "device_removed"
+	default:
+		return ""
+	}
+}
+func (m *backupIndexCoordinator) validUnsafe(j *backupIndexJob) bool {
+	return m.invalidReasonUnsafe(j) == ""
 }
 func (m *backupIndexCoordinator) configMatchesUnsafe(src backupIndexSource) bool {
 	m.app.mu.RLock()
 	defer m.app.mu.RUnlock()
 	if m.app.deviceRemovalBlockedUnsafe(src.UDID) != nil {
+		return false
+	}
+	if m.app.configs[src.UDID] == nil && m.app.devices[src.UDID] == nil {
 		return false
 	}
 	root := m.app.paths.BackupsRoot
@@ -291,11 +409,53 @@ func (m *backupIndexCoordinator) configMatchesUnsafe(src backupIndexSource) bool
 }
 func (m *backupIndexCoordinator) finishFailed(j *backupIndexJob, err error) {
 	m.mu.Lock()
+	// 取消不是「这次来源已经扫过」的结论：无论是来源瞬时不可解析、被只读校验/解包
+	// 打断，还是被后续失败的备份抢占，未发布结果的取消都不应留下已尝试标记，
+	// 否则之后同一来源的普通 GET 请求会被去重挡回，文件列表永久停在空状态。
+	// finishFailed 总在 run 的 defer 移除 m.jobs[udid] 之前执行，不会误删新任务标记。
+	cancelled := errors.Is(err, context.Canceled)
+	token := backupIndexAttemptToken(j.source)
+	if cancelled && m.attempted[j.source.Key] == token {
+		delete(m.attempted, j.source.Key)
+	}
+	if !cancelled {
+		delete(m.cancelRetries, j.source.Key)
+		m.cancelPendingRetryUnsafe(j.source.UDID)
+	}
+	superseded := m.closed ||
+		m.jobs[j.source.UDID] != j ||
+		m.epochs[j.source.UDID] != j.epoch ||
+		m.writes[j.source.UDID] != nil ||
+		j.next != nil ||
+		j.rerun ||
+		!m.configMatchesUnsafe(j.source)
+	var pending *backupIndexPendingRetry
+	var delay time.Duration
+	var waitFn func(time.Duration) (<-chan time.Time, func())
+	if cancelled && !superseded && m.cancelRetryBudgetAvailableUnsafe(j.source.Key, j.epoch, token) {
+		m.cancelPendingRetryUnsafe(j.source.UDID)
+		pending = &backupIndexPendingRetry{
+			source: j.source,
+			epoch:  j.epoch,
+			token:  token,
+			stop:   make(chan struct{}),
+		}
+		if m.pendingRetries == nil {
+			m.pendingRetries = map[string]*backupIndexPendingRetry{}
+		}
+		m.pendingRetries[j.source.UDID] = pending
+		m.workers.Add(1)
+		delay = m.cancelDelay
+		if delay <= 0 {
+			delay = backupIndexCancelRetryDelay
+		}
+		waitFn = m.retryAfter
+	}
 	if m.jobs[j.source.UDID] == j && m.epochs[j.source.UDID] == j.epoch {
 		refresh := j.refresh
 		refresh.State = "failed"
 		refresh.MessageCode = backupIndexErrorCode(err)
-		if errors.Is(err, context.Canceled) {
+		if cancelled {
 			refresh.State = "idle"
 		}
 		m.states[j.source.Key] = refresh
@@ -303,8 +463,70 @@ func (m *backupIndexCoordinator) finishFailed(j *backupIndexJob, err error) {
 		m.setBriefUnsafe(j.source, refresh.Revision, refresh, "", "")
 	}
 	m.mu.Unlock()
-	m.app.addWarnLog(j.source.UDID, "event=backup_index.cancelled reason="+backupIndexErrorCode(err))
+	m.app.addWarnLog(j.source.UDID, "event=backup_index.cancelled reason="+backupIndexErrorCode(err)+fmt.Sprintf(" retry=%t detail=%v", pending != nil, err))
 	m.app.broadcastStatus()
+	if pending != nil {
+		go m.runPendingRetry(pending, delay, waitFn)
+	}
+}
+
+// runPendingRetry 为「未被取代」的取消执行有限次短延迟自动重试。
+// 所有资格检查、配额扣减与任务入队均在同一临界区内完成，避免与普通 GET、
+// 目录切换、写入租约或协调器关闭产生竞态。
+func (m *backupIndexCoordinator) runPendingRetry(p *backupIndexPendingRetry, delay time.Duration, waitFn func(time.Duration) (<-chan time.Time, func())) {
+	defer m.workers.Done()
+	rootCtx := m.rootContext()
+	var ch <-chan time.Time
+	var stopTimer func()
+	if waitFn != nil {
+		ch, stopTimer = waitFn(delay)
+	} else {
+		timer := time.NewTimer(delay)
+		ch = timer.C
+		stopTimer = func() { timer.Stop() }
+	}
+	defer stopTimer()
+	select {
+	case <-ch:
+	case <-p.stop:
+		return
+	case <-rootCtx.Done():
+		m.mu.Lock()
+		if m.pendingRetries[p.source.UDID] == p {
+			delete(m.pendingRetries, p.source.UDID)
+		}
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Lock()
+	if m.pendingRetries[p.source.UDID] != p {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.pendingRetries, p.source.UDID)
+	if m.closed ||
+		m.epochs[p.source.UDID] != p.epoch ||
+		m.writes[p.source.UDID] != nil ||
+		m.jobs[p.source.UDID] != nil ||
+		m.attempted[p.source.Key] != "" ||
+		!m.configMatchesUnsafe(p.source) ||
+		!m.cancelRetryBudgetAvailableUnsafe(p.source.Key, p.epoch, p.token) {
+		m.mu.Unlock()
+		return
+	}
+	if m.cancelRetries == nil {
+		m.cancelRetries = map[string]backupIndexCancelBudget{}
+	}
+	b := m.cancelRetries[p.source.Key]
+	if b.epoch != p.epoch || b.token != p.token {
+		b = backupIndexCancelBudget{epoch: p.epoch, token: p.token}
+	}
+	b.used++
+	m.cancelRetries[p.source.Key] = b
+	ctx, job := m.startJobUnsafe(p.source)
+	m.mu.Unlock()
+	m.notifyJobQueued(p.source.UDID)
+	go m.run(ctx, job)
 }
 func (m *backupIndexCoordinator) snapshot(src backupIndexSource, sourceErr error) (backupIndexSnapshot, error) {
 	m.mu.Lock()
@@ -369,6 +591,9 @@ func (app *application) beginBackupIndexWrite(udid, root string, changed bool) *
 	lease := &backupIndexWrite{source: src, changed: changed, epoch: m.epochs[udid]}
 	m.writes[udid] = lease
 	delete(m.fresh, src.Key)
+	delete(m.attempted, src.Key)
+	delete(m.cancelRetries, src.Key)
+	m.cancelPendingRetryUnsafe(udid)
 	m.states[src.Key] = backupIndexRefresh{State: "idle"}
 	revision, _ := newBackupIndexRevision()
 	m.setBriefUnsafe(src, revision, m.states[src.Key], "", "")
@@ -469,6 +694,9 @@ func (app *application) markBackupIndexDeleted(udid string) {
 		app.addWarnLog(udid, "event=backup_index.invalidate_failed reason=delete_marker_write_failed")
 	}
 	delete(m.fresh, lease.source.Key)
+	delete(m.attempted, lease.source.Key)
+	delete(m.cancelRetries, lease.source.Key)
+	m.cancelPendingRetryUnsafe(udid)
 	m.states[lease.source.Key] = backupIndexRefresh{State: "idle"}
 	m.setBriefUnsafe(lease.source, "", m.states[lease.source.Key], "missing", "missing")
 }
@@ -493,6 +721,7 @@ func (app *application) invalidateBackupIndexDevice(udid string) {
 	}
 	m.mu.Lock()
 	m.epochs[udid]++
+	m.cancelPendingRetryUnsafe(udid)
 	if c := m.captures[udid]; c != nil {
 		c.cancel()
 	}
@@ -519,6 +748,9 @@ func (m *backupIndexCoordinator) close() {
 	}
 	for _, c := range m.captures {
 		c.cancel()
+	}
+	for udid := range m.pendingRetries {
+		m.cancelPendingRetryUnsafe(udid)
 	}
 	m.signalUnsafe()
 	m.mu.Unlock()

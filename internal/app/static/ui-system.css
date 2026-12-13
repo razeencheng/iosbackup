@@ -1,0 +1,359 @@
+/* 全站共享设计系统：令牌、排版、页面骨架、顶栏、按钮、表单、标签、弹窗/抽屉与全局反馈。 */
+:root{
+  --iosbk-font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --iosbk-font-mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  --iosbk-text-2xs:11px;
+  --iosbk-text-xs:12px;
+  --iosbk-text-sm:13px;
+  --iosbk-text-md:14px;
+  --iosbk-text-lg:16px;
+  --iosbk-text-xl:18px;
+  --iosbk-text-2xl:24px;
+  --iosbk-text-3xl:28px;
+  --iosbk-radius:9px;
+  --iosbk-radius-sm:6px;
+  --iosbk-radius-pill:999px;
+  --iosbk-bg:#EDF2F6;
+  --iosbk-surface:#FFFFFF;
+  --iosbk-surface-subtle:#F4F7FA;
+  --iosbk-surface-muted:#FBFCFD;
+  --iosbk-surface-hover:#EEF3F8;
+  --iosbk-ink:#213041;
+  --iosbk-ink-secondary:#526476;
+  --iosbk-ink-muted:#5F6E7E;
+  --iosbk-ink-faint:#697887;
+  --iosbk-ink-disabled:#96A3AE;
+  --iosbk-border:#D8E2EA;
+  --iosbk-border-subtle:#E7EDF2;
+  --iosbk-border-strong:#C2D0DC;
+  --iosbk-brand:#2C62C6;
+  --iosbk-brand-hover:#2352AA;
+  --iosbk-brand-text:#2356B8;
+  --iosbk-brand-soft:#EAF1FC;
+  --iosbk-brand-border:#C5DAF6;
+  --iosbk-brand-ring:rgba(44,98,198,.16);
+  --iosbk-success:#2E7D5B;
+  --iosbk-success-hover:#24684B;
+  --iosbk-success-soft:#EEF8F3;
+  --iosbk-success-border:#B9E2DA;
+  --iosbk-teal:#0B7565;
+  --iosbk-teal-soft:#E2F3EF;
+  --iosbk-warning:#A16012;
+  --iosbk-warning-ink:#7D4F16;
+  --iosbk-warning-soft:#FFF8EB;
+  --iosbk-warning-border:#EDD5A8;
+  --iosbk-danger:#B8322A;
+  --iosbk-danger-hover:#9F231C;
+  --iosbk-danger-ink:#9F231C;
+  --iosbk-danger-soft:#FFF2F1;
+  --iosbk-danger-border:#F1C9C5;
+  --iosbk-backdrop:rgba(23,40,59,.42);
+  --iosbk-shadow-bar:0 1px 2px rgba(35,52,68,.05);
+  --iosbk-shadow-card:0 1px 2px rgba(35,52,68,.04),0 14px 32px -26px rgba(35,52,68,.22);
+  --iosbk-shadow-popover:0 14px 32px -12px rgba(23,40,59,.28);
+  --iosbk-shadow-dialog:0 28px 72px -16px rgba(23,40,59,.34);
+  --iosbk-page-max:1120px;
+  --iosbk-page-pad:22px 16px 56px;
+  --iosbk-topbar-ctrl-h:40px;
+  --iosbk-btn-sm-h:32px;
+  --iosbk-btn-md-h:38px;
+  --iosbk-btn-lg-h:42px;
+  --iosbk-input-h:38px;
+  --iosbk-input-sm-h:32px;
+  --iosbk-ease:cubic-bezier(.32,.72,0,1);
+  --iosbk-ease-soft:cubic-bezier(.22,.61,.36,1);
+  --iosbk-quick:.14s;
+  --iosbk-settle:.22s;
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--iosbk-bg);
+  color:var(--iosbk-ink);
+  font-family:var(--iosbk-font-sans);
+  font-size:var(--iosbk-text-md);
+  line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+button,input,select,textarea{font-family:inherit}
+code,pre{font-family:var(--iosbk-font-mono)}
+
+@keyframes iosbkpulse{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes iosbkspin{to{transform:rotate(360deg)}}
+@keyframes iosbkbar{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+@keyframes iosbkprogressscan{0%{transform:translateX(-115%)}100%{transform:translateX(310%)}}
+@keyframes iosbktoast{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes iosbkfade{from{opacity:0}to{opacity:1}}
+@keyframes iosbkdialogin{from{opacity:0;transform:translateY(8px) scale(.986)}to{opacity:1;transform:none}}
+@keyframes iosbksheetin{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
+@keyframes iosbkdirty{0%,100%{box-shadow:0 0 0 3px rgba(224,146,47,.32)}50%{box-shadow:0 0 0 6px rgba(224,146,47,.10)}}
+
+.hidden{display:none!important}
+.spin{animation:iosbkspin 1s linear infinite}
+.ui-icon{width:16px;height:16px;display:inline-block;flex:none;vertical-align:-3px;overflow:visible;color:inherit}
+
+/* 页面骨架与页脚 */
+.iosbk-page{min-height:100vh;padding:var(--iosbk-page-pad)}
+.iosbk-container{width:min(var(--iosbk-page-max),100%);margin:0 auto}
+.iosbk-card{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-bar)}
+.iosbk-footer{width:min(var(--iosbk-page-max),100%);margin:24px auto 0;text-align:center;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.6}
+.iosbk-footer a{color:#5B6F91;text-decoration:none}
+.iosbk-footer a:hover{color:var(--iosbk-brand);text-decoration:underline}
+
+/* 共享顶栏（第一行固定 Logo 与右侧齿轮，第二行承载次级导航/状态/操作） */
+.iosbk-topbar{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-bar);padding:15px 20px 11px;margin-bottom:16px}
+.iosbk-topbar-main{display:flex;flex-wrap:nowrap;gap:14px;align-items:center;justify-content:space-between;min-height:42px}
+.iosbk-brand{display:flex;align-items:center;gap:12px;min-width:0;flex:1;text-decoration:none;color:inherit}
+.iosbk-brand-logo{position:relative;display:block;width:42px;height:42px;flex:none;overflow:hidden;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:#eef5ff;box-shadow:0 4px 12px rgba(44,98,198,.14)}
+.iosbk-brand-logo img{position:absolute;display:block;width:128%;height:128%;max-width:none;left:-14%;top:-14%;object-fit:contain}
+.iosbk-brand-copy{min-width:0;display:flex;flex-direction:column}
+.iosbk-title-line{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.iosbk-brand-title{font-size:var(--iosbk-text-xl);font-weight:700;letter-spacing:-.015em;line-height:1.2;color:var(--iosbk-ink)}
+.iosbk-brand-sub{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:3px;line-height:1.35}
+.iosbk-topbar-actions{display:flex;flex-wrap:nowrap;gap:8px;align-items:center;flex:none;margin-inline-start:auto}
+.iosbk-topbar-meta{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;min-height:48px;margin-top:11px;padding-top:10px;border-top:1px solid var(--iosbk-border-subtle);font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
+.iosbk-row2-left{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.iosbk-row2-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-inline-start:auto}
+.iosbk-topbar-meta .iosbk-version{margin-left:auto;color:var(--iosbk-ink-muted);white-space:nowrap}
+.iosbk-row2-right .iosbk-version{margin-left:0}
+.iosbk-back-link{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 8px 0 0;margin-left:-1px;border:0;border-radius:var(--iosbk-radius-sm);background:transparent;color:var(--iosbk-ink-secondary);font-size:var(--iosbk-text-sm);font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap;transition:color var(--iosbk-quick) linear}
+.iosbk-back-link .ui-icon{width:15px;height:15px;transition:transform var(--iosbk-quick) var(--iosbk-ease-soft)}
+.iosbk-back-link:hover{color:var(--iosbk-brand)}
+.iosbk-back-link:hover .ui-icon{transform:translateX(-2px)}
+.iosbk-meta-status{display:inline-flex;align-items:center;gap:7px;color:var(--iosbk-ink-secondary)}
+.iosbk-status-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--iosbk-success)}
+.iosbk-status-dot.is-error{background:var(--iosbk-danger)}
+
+/* 共享齿轮设置菜单 */
+.menu-wrap{position:relative}
+.menu-dropdown{position:absolute;right:0;top:calc(100% + 7px);z-index:60;background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-popover);padding:6px;width:296px}
+.menu-item{display:flex;gap:11px;align-items:flex-start;width:100%;text-align:left;padding:9px 10px;border-radius:var(--iosbk-radius-sm);background:none;border:0;cursor:pointer;font-family:inherit;color:var(--iosbk-ink);text-decoration:none;transition:background-color var(--iosbk-quick) linear}
+.menu-item:hover{background:var(--iosbk-surface-subtle)}
+.menu-item[aria-current="page"]{background:var(--iosbk-brand-soft)}
+.menu-item-icon{width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius-sm);display:flex;align-items:center;justify-content:center;background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
+.menu-item-icon.neutral{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-secondary)}
+.menu-item-icon.warning{background:var(--iosbk-warning-soft);color:var(--iosbk-warning)}
+.menu-item-icon.danger{background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
+.menu-item-copy{min-width:0;flex:1}
+.menu-item-title{font-size:var(--iosbk-text-sm);font-weight:600;display:block;line-height:1.35;color:var(--iosbk-ink)}
+.menu-item-hint{font-size:var(--iosbk-text-2xs);color:var(--iosbk-ink-muted);line-height:1.45;display:block;margin-top:2px}
+.menu-count{min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;margin-left:auto;padding:0 7px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-size:var(--iosbk-text-2xs);font-weight:700}
+.menu-check{margin-left:auto;color:var(--iosbk-brand);font-size:var(--iosbk-text-sm);font-weight:700;align-self:center}
+.menu-sep{height:1px;background:var(--iosbk-border-subtle);margin:5px 6px}
+.menu-lang-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px}
+.menu-lang-label{font-size:var(--iosbk-text-xs);font-weight:600;color:var(--iosbk-ink-muted)}
+.menu-meta-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
+.menu-meta-value{display:inline-flex;align-items:center;gap:4px;color:var(--iosbk-ink-secondary);font-weight:500}
+.menu-meta-row .term-hint::after{inset:-6px}
+
+/* 语言切换器与顶栏图标按钮（严格 40px 等高） */
+.language-switch{height:var(--iosbk-topbar-ctrl-h);display:inline-flex;align-items:center;gap:2px;background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);padding:3px}
+.lang-btn{height:calc(var(--iosbk-topbar-ctrl-h) - 8px);border:0;border-radius:var(--iosbk-radius-sm);padding:0 11px;font-size:var(--iosbk-text-xs);font-weight:600;line-height:1;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:var(--iosbk-ink-muted);display:inline-flex;align-items:center;justify-content:center;transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,box-shadow var(--iosbk-quick) linear}
+.lang-btn:hover:not(.active){color:var(--iosbk-ink)}
+.lang-btn.active{background:var(--iosbk-surface);color:var(--iosbk-ink);box-shadow:0 1px 3px rgba(23,40,59,.12)}
+.language-switch.iosbk-lang-compact{height:32px;padding:2px}
+.language-switch.iosbk-lang-compact .lang-btn{height:26px;padding:0 9px;font-size:var(--iosbk-text-2xs)}
+.toolbar-icon-btn{width:var(--iosbk-topbar-ctrl-h);height:var(--iosbk-topbar-ctrl-h);padding:0;display:inline-flex;align-items:center;justify-content:center;background:var(--iosbk-surface);color:var(--iosbk-ink);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);cursor:pointer;transition:background-color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear}
+.toolbar-icon-btn:hover{background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
+.toolbar-icon-btn[aria-expanded="true"]{background:var(--iosbk-brand-soft);border-color:var(--iosbk-brand-border);color:var(--iosbk-brand-text)}
+.toolbar-icon-btn .ui-icon{width:18px;height:18px}
+
+/* 统一按钮体系（3 尺寸 × 5 变体） */
+.iosbk-btn{
+  height:var(--iosbk-btn-md-h);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  padding:0 14px;
+  border:1px solid var(--iosbk-border);
+  border-radius:var(--iosbk-radius);
+  background:var(--iosbk-surface);
+  color:var(--iosbk-ink);
+  font-family:inherit;
+  font-size:var(--iosbk-text-sm);
+  font-weight:600;
+  line-height:1;
+  text-decoration:none;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,box-shadow var(--iosbk-settle) var(--iosbk-ease-soft);
+}
+.iosbk-btn:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
+.iosbk-btn:disabled,.iosbk-btn[aria-disabled="true"]{background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border);color:var(--iosbk-ink-disabled);cursor:not-allowed;box-shadow:none}
+.iosbk-btn-topbar{height:var(--iosbk-topbar-ctrl-h)}
+.iosbk-btn-sm{height:var(--iosbk-btn-sm-h);padding:0 11px;font-size:var(--iosbk-text-xs);gap:6px}
+.iosbk-btn-sm .ui-icon{width:14px;height:14px}
+.iosbk-btn-lg{height:var(--iosbk-btn-lg-h);padding:0 18px;font-size:var(--iosbk-text-md);gap:8px}
+.iosbk-btn-primary{background:var(--iosbk-brand);border-color:var(--iosbk-brand);color:#fff}
+.iosbk-btn-primary:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-brand-hover);border-color:var(--iosbk-brand-hover)}
+.iosbk-btn-soft{background:var(--iosbk-brand-soft);border-color:var(--iosbk-brand-border);color:var(--iosbk-brand-text)}
+.iosbk-btn-soft:hover:not(:disabled):not([aria-disabled="true"]){background:#DCE8FA;border-color:#AFCBF2}
+.iosbk-btn-success{background:var(--iosbk-success);border-color:var(--iosbk-success);color:#fff}
+.iosbk-btn-success:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-success-hover);border-color:var(--iosbk-success-hover)}
+.iosbk-btn-warning{background:var(--iosbk-warning);border-color:var(--iosbk-warning);color:#fff}
+.iosbk-btn-warning:hover:not(:disabled):not([aria-disabled="true"]){background:#8A510E;border-color:#8A510E}
+.iosbk-btn-danger{background:var(--iosbk-danger);border-color:var(--iosbk-danger);color:#fff}
+.iosbk-btn-danger:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-danger-hover);border-color:var(--iosbk-danger-hover)}
+.iosbk-btn-danger-outline{background:var(--iosbk-surface);border-color:var(--iosbk-danger-border);color:var(--iosbk-danger-ink)}
+.iosbk-btn-danger-outline:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-danger-soft);border-color:#E0A7A1}
+.iosbk-btn-ghost{background:transparent;border-color:transparent;color:var(--iosbk-ink-secondary)}
+.iosbk-btn-ghost:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-surface-subtle);border-color:transparent;color:var(--iosbk-ink)}
+.iosbk-btn-ghost:disabled{background:transparent;border-color:transparent;color:var(--iosbk-ink-disabled)}
+
+/* 统一输入控件与开关 */
+.iosbk-in{
+  height:var(--iosbk-input-h);
+  border:1px solid var(--iosbk-border);
+  border-radius:var(--iosbk-radius);
+  font-size:var(--iosbk-text-sm);
+  padding:0 12px;
+  font-family:inherit;
+  color:var(--iosbk-ink);
+  background:var(--iosbk-surface);
+  outline:none;
+  transition:border-color var(--iosbk-quick) linear,box-shadow var(--iosbk-quick) linear;
+}
+textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
+.iosbk-in-sm{height:var(--iosbk-input-sm-h);padding:0 10px;font-size:var(--iosbk-text-xs)}
+.iosbk-in:hover:not(:disabled){border-color:var(--iosbk-border-strong)}
+.iosbk-in:focus{border-color:var(--iosbk-brand);box-shadow:0 0 0 3px var(--iosbk-brand-ring)}
+.iosbk-in:disabled{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-disabled);cursor:not-allowed}
+.iosbk-in-mono{font-family:var(--iosbk-font-mono);font-size:var(--iosbk-text-sm)}
+.iosbk-code{font-family:var(--iosbk-font-mono);font-size:var(--iosbk-text-xs);background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius-sm);padding:1px 6px;color:var(--iosbk-ink)}
+
+/* 开关（button.tgl 与 checkbox.iosbk-switch-input 共用统一 44×24 视觉几何） */
+.tgl{width:44px;height:24px;flex:none;border-radius:var(--iosbk-radius-pill);border:0;cursor:pointer;padding:0;position:relative;transition:background-color var(--iosbk-settle) var(--iosbk-ease-soft);background:#CAD5DE}
+.tgl .tgl-knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(23,40,59,.28);transition:transform var(--iosbk-settle) var(--iosbk-ease);transform:translateX(0)}
+.tgl.on .tgl-knob{transform:translateX(20px)}
+.tgl.on.g{background:var(--iosbk-success)}
+.tgl.on.b{background:var(--iosbk-brand)}
+.tgl:disabled{opacity:.55;cursor:not-allowed}
+.iosbk-switch-input{
+  -webkit-appearance:none;
+  appearance:none;
+  width:44px!important;
+  height:24px!important;
+  margin:0;
+  flex:none;
+  border-radius:var(--iosbk-radius-pill);
+  border:0;
+  background:#CAD5DE;
+  position:relative;
+  cursor:pointer;
+  transition:background-color var(--iosbk-settle) var(--iosbk-ease-soft);
+}
+.iosbk-switch-input::before{
+  content:"";
+  position:absolute;
+  top:3px;
+  left:3px;
+  width:18px;
+  height:18px;
+  border-radius:50%;
+  background:#fff;
+  box-shadow:0 1px 2px rgba(23,40,59,.28);
+  transition:transform var(--iosbk-settle) var(--iosbk-ease);
+}
+.iosbk-switch-input:checked{background:var(--iosbk-brand)}
+.iosbk-switch-input:checked::before{transform:translateX(20px)}
+.iosbk-switch-input:disabled{opacity:.55;cursor:not-allowed}
+
+/* 统一标签、计数与未保存指示 */
+.iosbk-badge{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:var(--iosbk-radius-sm);font-size:var(--iosbk-text-xs);font-weight:600;line-height:1;white-space:nowrap;border:1px solid transparent}
+.iosbk-badge-blue{background:var(--iosbk-brand-soft);border-color:var(--iosbk-brand-border);color:var(--iosbk-brand-text)}
+.iosbk-badge-teal{background:var(--iosbk-teal-soft);border-color:var(--iosbk-success-border);color:var(--iosbk-teal)}
+.iosbk-badge-amber{background:var(--iosbk-warning-soft);border-color:var(--iosbk-warning-border);color:var(--iosbk-warning-ink)}
+.iosbk-badge-red{background:var(--iosbk-danger-soft);border-color:var(--iosbk-danger-border);color:var(--iosbk-danger-ink)}
+.iosbk-badge-neutral{background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border);color:var(--iosbk-ink-muted)}
+.iosbk-count-pill{min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;padding:0 7px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-size:var(--iosbk-text-2xs);font-weight:700}
+.dirty-hint{display:inline-flex;align-items:center;gap:7px;font-size:var(--iosbk-text-xs);font-weight:600;color:var(--iosbk-warning)}
+.dirty-hint .ddot{width:7px;height:7px;border-radius:50%;background:#E0922F;animation:iosbkpulse 1.4s ease-in-out infinite}
+.save-dirty{animation:iosbkdirty 1.5s ease-in-out infinite}
+
+/* 统一关闭图标按钮 */
+.iosbk-close-btn{
+  width:34px;
+  height:34px;
+  padding:0;
+  display:grid;
+  place-items:center;
+  flex:none;
+  border:1px solid var(--iosbk-border);
+  border-radius:var(--iosbk-radius);
+  background:var(--iosbk-surface);
+  color:var(--iosbk-ink-muted);
+  cursor:pointer;
+  transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear;
+}
+.iosbk-close-btn:hover{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink);border-color:var(--iosbk-border-strong)}
+.iosbk-close-btn .ui-icon{width:17px;height:17px}
+
+/* 统一弹窗与抽屉壳子 */
+.iosbk-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
+.iosbk-dialog{width:min(100%,520px);max-height:90dvh;overflow:auto;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink);box-shadow:var(--iosbk-shadow-dialog);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
+.iosbk-dialog:focus:not(:focus-visible){outline:none}
+.iosbk-dialog:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:-2px}
+.iosbk-dialog-md{width:min(100%,580px)}
+.iosbk-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface)}
+.iosbk-dialog-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.iosbk-dialog-title h2{font-size:var(--iosbk-text-lg);font-weight:700;line-height:1.35;margin:0;color:var(--iosbk-ink)}
+.iosbk-dialog-sub{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.5;margin-top:3px}
+.iosbk-dialog-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
+.iosbk-dialog-icon.danger{border-color:var(--iosbk-danger-border);background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
+.iosbk-dialog-icon.warning{border-color:var(--iosbk-warning-border);background:var(--iosbk-warning-soft);color:var(--iosbk-warning)}
+.iosbk-dialog-body{padding:20px 22px;min-width:0}
+.iosbk-dialog-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:14px 22px;border-top:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface-muted)}
+
+/* 统一全局 Toast（深色胶囊） */
+.iosbk-toast{
+  position:fixed;
+  left:50%;
+  top:16px;
+  transform:translateX(-50%);
+  z-index:80;
+  background:var(--iosbk-ink);
+  color:#fff;
+  padding:11px 16px;
+  border:1px solid rgba(255,255,255,.08);
+  border-radius:var(--iosbk-radius);
+  font-size:var(--iosbk-text-sm);
+  font-weight:500;
+  line-height:1.45;
+  box-shadow:0 14px 30px -10px rgba(23,40,59,.5);
+  display:flex;
+  align-items:center;
+  gap:9px;
+  max-width:min(92vw,520px);
+  animation:iosbktoast .24s var(--iosbk-ease);
+}
+.iosbk-toast[hidden]{display:none!important}
+
+/* 统一术语/部署说明小问号按钮与浮层 */
+.term-hint{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;position:relative;width:18px;height:18px;padding:0;line-height:1;box-sizing:border-box;border-radius:50%;border:1px solid var(--iosbk-border-strong);color:var(--iosbk-ink-secondary);background:var(--iosbk-surface);font-family:var(--iosbk-font-sans);font-size:var(--iosbk-text-2xs);font-weight:600;cursor:help;margin-left:4px;vertical-align:middle}
+.term-hint:hover{border-color:var(--iosbk-brand);color:var(--iosbk-brand)}
+.term-hint::after{content:"";position:absolute;inset:-12px;border-radius:50%}
+.term-tooltip{position:fixed;z-index:1000;max-width:min(320px,calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--iosbk-ink);color:#fff;border-radius:var(--iosbk-radius);font-size:var(--iosbk-text-xs);line-height:1.65;box-shadow:var(--iosbk-shadow-popover);user-select:text;white-space:pre-line;overflow-wrap:anywhere}
+
+/* 统一键盘焦点指示 */
+.iosbk-btn:focus-visible,.iosbk-back-link:focus-visible,.lang-btn:focus-visible,.toolbar-icon-btn:focus-visible,.iosbk-close-btn:focus-visible,.tgl:focus-visible,.iosbk-switch-input:focus-visible,.term-hint:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:2px}
+
+@media(max-width:600px){
+  .iosbk-page{padding:14px 12px 44px}
+  .iosbk-topbar{padding:12px 14px 10px}
+  .iosbk-brand-logo{width:36px;height:36px}
+  .iosbk-brand-title{font-size:var(--iosbk-text-lg)}
+  .iosbk-brand-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .iosbk-topbar-meta{min-height:44px;margin-top:10px;padding-top:9px;gap:6px 10px}
+  .iosbk-row2-right .iosbk-btn{height:34px;padding:0 10px;font-size:var(--iosbk-text-xs);gap:5px}
+  .menu-dropdown{width:min(296px,calc(100vw - 32px))}
+  .iosbk-overlay{align-items:flex-end;padding:0}
+  .iosbk-dialog,.iosbk-dialog-md{width:100%;max-height:92dvh;border-radius:var(--iosbk-radius) var(--iosbk-radius) 0 0}
+  .iosbk-dialog-head{padding:16px 18px}
+  .iosbk-dialog-body{padding:16px 18px}
+  .iosbk-dialog-foot{padding:12px 18px}
+  .iosbk-dialog-foot .iosbk-btn,.iosbk-dialog-foot button{flex:1}
+}
+
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}::backdrop{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}.spin{animation-duration:1s!important;animation-iteration-count:infinite!important}}

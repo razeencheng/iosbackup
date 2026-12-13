@@ -1063,14 +1063,19 @@ func (app *application) backupPasswordEnvAt(udid, sourceRoot string) ([]string, 
 	if m == nil {
 		return app.backupPasswordEnv(udid), nil
 	}
+	cleanSource := filepath.Clean(sourceRoot)
 	m.mu.Lock()
-	var storeID, pointID string
+	var storeID, pointID, workStoreID, workID string
 	for _, location := range m.locations.Stores {
 		if location.UDID != udid {
 			continue
 		}
-		if filepath.Dir(sourceRoot) == filepath.Join(location.Path, "objects") {
-			storeID, pointID = location.ID, filepath.Base(sourceRoot)
+		if filepath.Dir(cleanSource) == filepath.Join(location.Path, "objects") {
+			storeID, pointID = location.ID, filepath.Base(cleanSource)
+			break
+		}
+		if filepath.Dir(cleanSource) == filepath.Join(location.Path, "work") {
+			workStoreID, workID = location.ID, filepath.Base(cleanSource)
 			break
 		}
 	}
@@ -1090,11 +1095,16 @@ func (app *application) backupPasswordEnvAt(udid, sourceRoot string) ([]string, 
 		}
 		return app.historyGenerationPasswordEnv(udid, p.Generation)
 	}
+	if workStoreID == "" {
+		return app.backupPasswordEnv(udid), nil
+	}
 	st, err := m.deviceState(udid)
 	if err != nil {
 		return nil, err
 	}
-	if st.Phase == "disabled" && st.WritableID != "" && !st.CurrentDeleted {
+	// disabled 以及 enabling/disabling 过渡中指向受管可写副本的状态都使用 WritableGeneration，
+	// 与 acquireHistorySource 的来源选择保持一致；仅当 sourceRoot 确实落在该 store 的 work 目录时才打开 store。
+	if st.WritableID == workID && st.WritableStore == workStoreID && !st.CurrentDeleted {
 		store, err := m.store(st.WritableStore)
 		if err != nil {
 			return nil, err
@@ -1103,7 +1113,7 @@ func (app *application) backupPasswordEnvAt(udid, sourceRoot string) ([]string, 
 		if err != nil {
 			return nil, err
 		}
-		if w.Parent == filepath.Clean(sourceRoot) {
+		if w.Parent == cleanSource {
 			return app.historyGenerationPasswordEnv(udid, st.WritableGeneration)
 		}
 	}
@@ -1115,7 +1125,12 @@ func (app *application) historyGenerationPasswordEnv(udid string, g backupstore.
 	}
 	pw, err := app.generationRegistry().password(udid, g.CredentialRef)
 	if err != nil {
-		return nil, err
+		// 元数据/ID 非法仍按错误返回；其余秘密缺失、主密钥未加载或密钥不匹配解密失败
+		// 与 backupPasswordEnv 保持一致，视作无可用密码继续走加密清单预检以返回 api.backup_password_missing。
+		if errors.Is(err, backupstore.ErrInvalid) {
+			return nil, err
+		}
+		return nil, nil
 	}
 	if pw == "" {
 		return nil, nil

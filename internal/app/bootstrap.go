@@ -239,6 +239,9 @@ func (app *application) initializeSecurity() error {
 	} else {
 		log.Printf("event=auth.enabled Using existing password digest; no replacement password generated")
 	}
+	if auth.deviceTrustEnabled() {
+		log.Printf("event=auth.device_trust_enabled days=%d devices=%d", cfg.TrustDeviceDays, auth.trustedDeviceCount())
+	}
 	return nil
 }
 

@@ -193,3 +193,109 @@ function pageStateFixture({values={},devices=['A','B'],readFails=false,writeFail
   page.IOSBKConsole.pointDrawer('A',source);page.IOSBKConsole.closeLayers();
   assert.equal(focused,'replacement','details must return keyboard focus to the matching replacement row');
 }
+
+// 回归验证：已打开弹窗/抽屉（含强制全量备份弹窗）在切换语言时同步更新标题、内容与关闭按钮无障碍文案。
+{
+  let locale='en';
+  const winListeners={};
+  function walk(n,out){if(n.attrs&&n.attrs['data-i18n'])out.push(n);(n.children||[]).forEach(c=>walk(c,out));}
+  function node(){return {attrs:{},children:[],classList:{add(){},remove(){},contains(){return false;}},setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k];},addEventListener(){},append(...children){this.children.push(...children);},querySelector(){return null;},querySelectorAll(sel){if(sel==='[data-i18n]'){const out=[];walk(this,out);return out;}return [];},showModal(){},close(){},remove(){},focus(){},getClientRects(){return [1];},isConnected:true};}
+  const page={
+    document:{activeElement:node(),addEventListener(){},createElement:node,body:node(),getElementById(){return null;}},
+    addEventListener(k,f){(winListeners[k]=winListeners[k]||[]).push(f);},
+    IOSBKI18n:{t:key=>locale+':'+key,apply(root){root.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=locale+':'+el.getAttribute('data-i18n');});}}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/backup-console.js'),'utf8'),{window:page});
+  page.IOSBKConsole.backup('A');
+  const dialog=page.document.body.children[0];
+  const header=dialog.children[0],content=dialog.children[1];
+  const heading=header.children[0],closeBtn=header.children[1];
+  const hint=content.children[0],warn=content.children[1],actions=content.children[2];
+  assert.equal(heading.textContent,'en:console.advancedBackup');
+  assert.equal(closeBtn.getAttribute('aria-label'),'en:console.close');
+  locale='zh-CN';
+  winListeners['iosbk:localechange'].forEach(fn=>fn());
+  assert.equal(heading.textContent,'zh-CN:console.advancedBackup','backup modal heading updates on locale change');
+  assert.equal(closeBtn.getAttribute('aria-label'),'zh-CN:console.close','open layer close aria-label updates on locale change');
+  assert.equal(closeBtn.getAttribute('title'),'zh-CN:console.close','open layer close title updates on locale change');
+  assert.equal(hint.textContent,'zh-CN:console.backupHint','backup modal hint updates on locale change');
+  assert.equal(warn.textContent,'zh-CN:jobs.fullHint','backup modal warning updates on locale change');
+  assert.equal(actions.children[0].textContent,'zh-CN:history.cancel','backup modal cancel updates on locale change');
+  assert.equal(actions.children[1].textContent,'zh-CN:jobs.mode.full','backup modal confirm updates on locale change');
+  console.log('open console layer (including full backup modal) syncs heading, copy and close button on locale change');
+}
+
+// 回归验证：恢复确认弹窗与停止备份弹窗焦点隔离（菜单展开时打开停止确认框并按 Escape 不得将焦点抢回后台齿轮）。
+{
+  const template=fs.readFileSync(path.join(__dirname,'../templates/index.html'),'utf8');
+  let active=null;
+  const docListeners={};
+  const makeNode=(id)=>{
+    const classes=new Set();
+    const n={
+      id,checked:false,value:'',disabled:false,textContent:'',isConnected:true,attrs:{},
+      classList:{
+        add(c){classes.add(c);},remove(c){classes.delete(c);},contains(c){return classes.has(c);},
+        toggle(c){if(classes.has(c)){classes.delete(c);return false;}classes.add(c);return true;}
+      },
+      setAttribute(k,v){this.attrs[k]=String(v);},
+      contains(target){return target===this;},
+      getClientRects(){return [1];},
+      focus(){active=n;}
+    };
+    return n;
+  };
+  const menuBtn=makeNode('menuBtn');
+  const menuDropdown=makeNode('menuDropdown');menuDropdown.classList.add('hidden');
+  const triggerBtn=makeNode('triggerRestore');
+  const closeBtn=makeNode('restoreModalClose');
+  const restoreModal=makeNode('restoreModal');restoreModal.classList.add('hidden');
+  const stopModal=makeNode('stopBackupModal');stopModal.classList.add('hidden');
+  const stopCancel=makeNode('stopBackupCancel');
+  const ids={
+    menuBtn,menuDropdown,restoreModal,restoreModalClose:closeBtn,
+    rmDevName:makeNode('rmDevName'),rmExpect:makeNode('rmExpect'),
+    rmFindMy:makeNode('rmFindMy'),rmUnderstand:makeNode('rmUnderstand'),
+    rmName:makeNode('rmName'),rmPw:makeNode('rmPw'),
+    rmReboot:makeNode('rmReboot'),rmSettings:makeNode('rmSettings'),rmSystem:makeNode('rmSystem'),
+    rmSubmit:makeNode('rmSubmit'),
+    stopBackupModal:stopModal,stopBackupDevice:makeNode('stopBackupDevice'),
+    stopBackupRisk:makeNode('stopBackupRisk'),stopBackupDetail:makeNode('stopBackupDetail'),
+    stopBackupCancel:stopCancel,stopBackupClose:makeNode('stopBackupClose'),stopBackupConfirm:makeNode('stopBackupConfirm')
+  };
+  const menuSnippet=template.slice(template.indexOf('/* ============== top-bar 菜单'),template.indexOf('/* ============== backup settings'));
+  const restoreSnippet=template.slice(template.indexOf('let restoreUdid='),template.indexOf('function submitRestore()'));
+  const ctx={
+    modalOpen:false,
+    IOSBKConsole:{closeLayers(){}},
+    maybeReload(){},
+    document:{
+      get activeElement(){return active;},
+      getElementById(id){return ids[id]||null;},
+      querySelector(){return null;},
+      addEventListener(k,f){(docListeners[k]=docListeners[k]||[]).push(f);}
+    }
+  };
+  ctx.window=ctx;
+  vm.runInNewContext(menuSnippet,ctx);
+  vm.runInNewContext(restoreSnippet,ctx);
+
+  // 1. 恢复弹窗打开接管焦点、关闭还原焦点。
+  active=triggerBtn;
+  ctx.openRestoreModal('U-1','My iPhone');
+  assert.equal(restoreModal.classList.contains('hidden'),false,'restore modal opens');
+  assert.equal(active,closeBtn,'restore modal moves initial focus into dialog');
+  ctx.closeRestoreModal();
+  assert.equal(restoreModal.classList.contains('hidden'),true,'restore modal closes');
+  assert.equal(active,triggerBtn,'restore modal restores focus to opener');
+
+  // 2. 模态框打开期间即使菜单处于展开态，按 Escape 也不得把焦点抢回后台 #menuBtn。
+  ctx.toggleMenu();
+  assert.equal(menuDropdown.classList.contains('hidden'),false);
+  ctx.modalOpen=true;
+  active=stopCancel;
+  const evt={key:'Escape',defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}};
+  docListeners.keydown.forEach(fn=>fn(evt));
+  assert.equal(active,stopCancel,'menu Escape listener does not steal focus while modal is open');
+  console.log('restore modal focus lifecycle and modal-vs-menu Escape isolation passed');
+}

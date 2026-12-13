@@ -43,6 +43,8 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | 检查和浏览时单个 plist 输入及转换输出的解析上限，单位 MiB，整数 1–256。超限文件仍可保存、导入、导出。 |
 | `IOSBK_AUTH_ENABLED` | `false` | `true` | true / false。推荐部署始终开启认证。 |
 | `IOSBK_ADMIN_PASSWORD_FILE` | `未设置` | `未设置` | 可选自定义密码文件的绝对路径，至少 24 字节；默认自动管理密码和摘要，见下文。读取时去掉末尾一组 CR/LF。 |
+| `IOSBK_TRUST_DEVICE_ENABLED` | `false` | `false` | true / false；设备信任的可选开关。保持 `false`（默认）时每次登录都需要密码，且完全不会读写受信设备文件。 |
+| `IOSBK_TRUST_DEVICE_DAYS` | `90` | `90` | 设备信任有效期（天），整数 `1`–`365`；仅在 `IOSBK_TRUST_DEVICE_ENABLED=true` 时生效。 |
 | `IOSBK_SECRET_KEY` | `未设置` | `未设置` | 可选环境主密钥：标准 Base64 编码的恰 32 字节；与密钥文件覆盖互斥。 |
 | `IOSBK_SECRET_KEY_FILE` | `未设置` | `未设置` | 可选主密钥文件的容器内绝对路径；均未设置时自动读取或首次创建 /configs/secret_key。 |
 | `IOSBK_INSECURE_ALLOW_REMOTE` | `false` | `false` | true / false；认证关闭时允许非回环监听的显式例外，不是安全访问方式。 |
@@ -58,11 +60,11 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_NETMUXD_LOG_LEVEL` | `warn` | `warn` | error / warn / info / debug / trace；仅 netmuxd 日志。 |
 | `IOSBK_WIFI_POWER_ASSERTION` | `true` | `true` | true / false；程序自动请求 Wi-Fi 防休眠，不要求用户持续亮屏；仍需按手机提示完成授权，不保证所有设备与网络均可无人值守。 |
 | `IOSBK_MIN_FREE_BYTES` | `0` | `0` | 无符号 64 位整数；当前仅解析保存，未接入空间检查。设置它不会阻止磁盘写满。 |
-| `IOSBK_CONNECTOR_ENABLED` | `false` | `false` | true / false；启用实验性的[远程 USB 连接器](connector.zh-CN.md)。默认关闭；设为 true 后开放 `/api/connector/exchange`（一次性 8 位配对码）、`/connector/ws`（单次有效 Bearer 令牌）以及页面“添加设备”入口。 |
+| `IOSBK_CONNECTOR_ENABLED` | `false` | `false` | true / false；启用实验性的[远程 USB 连接器](connector.zh-CN.md)。默认关闭；设为 true 后开放 `/api/connector/exchange`（一次性 8 位配对码）、`/connector/ws`（单次有效 Bearer 令牌）以及页面“添加远程设备”入口。 |
 | `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL` | `—` | `—` | 可选的纯净 `http://` 或 `https://` 下载目录基址（存放五平台 `iosbk-connector` 二进制与 `iosbk-connector-sha256sums.txt`），用于内网或 GitHub 加速兜底；配置后会自动透传到页面生成的一行安装命令中。 |
 | `IOSBK_WEBHOOK_ALLOW_CIDRS` | `—` | `—` | 逗号分隔的私网 CIDR；只放行必要范围，回环/链路本地等仍禁止。 |
 
-认证启用时按下文规则使用已有密码，或为新实例生成密码；找回方法见[安装与登录](installation.zh-CN.md)。Web 会话有效期为 12 小时且保存在内存中，重启后需要重新登录。
+认证启用时按下文规则使用已有密码，或为新实例生成密码；找回方法见[安装与登录](installation.zh-CN.md)。默认情况下，Web 会话有效期为 12 小时且保存在内存中，重启后需要重新登录；如显式开启可选的设备信任（`IOSBK_TRUST_DEVICE_ENABLED=true`），登录成功的浏览器还会获得长期设备凭据，见下文[设备信任](#设备信任可选默认关闭)。
 
 镜像直接在 [compose.yaml](../../compose.yaml) 的 `services.iosbackup.image` 中设置，默认为 `ghcr.io/razeencheng/iosbackup:latest`。需要固定版本时，将该值改为官方版本标签或 digest；改回 `latest` 即可继续跟随更新。首次部署和自动初始化步骤见[安装指南](installation.zh-CN.md)。在 `environment` 中设置 `TZ`，统一控制备份时间窗、页面、通知及应用日志。修改时区后保留已填钟点，例如 `22:00–06:00` 改在新时区执行，请重新核对设备计划。备份间隔仍表示实际经过的小时数，历史时间的实际发生时刻不变。程序已嵌入时区数据，容器无需额外安装时区包。
 
@@ -121,6 +123,27 @@ services:
 
 保持文件仅管理员可读。等活动任务结束，备份原配置，核对 Compose 与 override 文件没有冲突，然后重建容器；确认原秘密可读后才继续使用。外部密钥要单独备份，不能只复制 `/configs`。生成密码、密钥、认证/CSRF 文件和首次日志都不应进入 Git、镜像构建上下文或公开问题报告。
 
+### 设备信任（可选，默认关闭）
+
+设备信任让同一个浏览器保持登录状态，不必每次打开控制台都重新输入 24 位密码。它是可选能力：`IOSBK_TRUST_DEVICE_ENABLED=false`（默认值）时，服务端不会读写受信设备文件，也不会下发设备 cookie，认证行为与早期版本完全一致。
+
+```yaml
+    environment:
+      IOSBK_TRUST_DEVICE_ENABLED: "true"   # 可选，开启该能力
+      IOSBK_TRUST_DEVICE_DAYS: "90"        # 可选，1–365，默认 90
+```
+
+开启后，密码登录成功时会额外为该浏览器签发长期设备凭据（`iosbk_device` cookie，`HttpOnly` + `SameSite=Lax`），默认 90 天有效（`IOSBK_TRUST_DEVICE_DAYS`，`1`–`365`）并按“最后使用时间”滑动续期：浏览器凭设备凭据重新访问时，服务端有效期、浏览器 cookie 以及 12 小时内存会话会同步刷新。配置文件中只保存绑定到当前管理员密码的 HMAC-SHA256 摘要。
+
+- `IOSBK_TRUST_DEVICE_DAYS` 控制有效期，取值 `1`–`365` 天；关闭该功能请设 `IOSBK_TRUST_DEVICE_ENABLED=false`，恢复为每次都需要密码登录。
+- 主动“退出登录”会同时撤销当前浏览器的设备信任并清除 cookie，退出后刷新页面不会自动登录。
+- 更换或轮换管理员密码并重启后，先前签发的所有受信设备会自动全部失效。
+- 手动撤销其他设备的凭据：停止容器后删除 `data/configs/trusted_devices.json`，再启动；所有设备都需要重新输入密码。
+- 该文件损坏时应用不会拒绝启动，而是按“无受信设备”处理并记录 `event=auth.devices_load_failed`；重新登录即可覆盖。
+- cookie 的 `Secure` 属性按请求协议决定：通过 HTTP（局域网或 VPN 内直连）访问时不下发 `Secure`，否则浏览器不会回传该 cookie，导致设备信任无法生效（仍可正常输密码登录）。
+- 浏览器按主机名/IP 而非端口隔离 cookie（RFC 6265）。若同一台 NAS 主机的其他端口运行着不完全受信任的 HTTP 服务，明文 HTTP 下的 `iosbk_device` cookie 也会随请求发往同主机其他端口；多服务混跑环境建议配合独立域名与 HTTPS 反向代理。
+- 设备信任不依赖浏览器自带的密码管理器（非 HTTPS 源会屏蔽密码保存与填充），两者互不影响。
+
 ## 每台设备的设置
 
 在设备的“备份设置”中调整，完整任务示例见[自动备份](scheduling.zh-CN.md)。
@@ -150,6 +173,7 @@ services:
 | `data/configs/secrets.enc` | `/configs/secrets.enc` | 加密保存备份密码及通知秘密，需要原主密钥。 |
 | `data/configs/admin_password` | `/configs/admin_password` | 首次自动生成的管理员明文密码，0600；显式自定义来源可能位于其他路径。 |
 | `data/configs/auth_credentials.json` | `/configs/auth_credentials.json` | 默认认证摘要，不能从摘要还原密码。 |
+| `data/configs/trusted_devices.json` | `/configs/trusted_devices.json` | 绑定管理员密码的设备信任摘要与最后使用时间，0600；删除该文件即可撤销全部受信设备。 |
 | `data/configs/secret_key` | `/configs/secret_key` | 默认自动生成并复用的主密钥，0600；与 secrets.enc 一起备份。显式外部来源另行备份。 |
 | `data/configs/csrf_secret.json` | `/configs/csrf_secret.json` | 状态修改请求的 CSRF 秘密。 |
 | `data/lockdown/` | `/var/lib/lockdown` | 设备信任/配对记录，含敏感材料；不要用清空来常规排错。 |
