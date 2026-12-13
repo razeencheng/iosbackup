@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -221,18 +222,25 @@ func (app *application) runIdeviceCmdStreamEnv(ctx context.Context, kind cmdKind
 	if cancel != nil {
 		defer cancel()
 	}
+	var runErr error
 	if app.streamCmdRunner != nil {
-		return app.streamCmdRunner.Run(cmdCtx, bin, args, env, stdout, stderr)
-	}
-	// 兼容现有注入式单元测试；生产路径不设置 cmdRunner，因此始终真正流式执行。
-	if app.cmdRunner != nil {
-		out, err := app.cmdRunner(cmdCtx, bin, args, env)
+		runErr = app.streamCmdRunner.Run(cmdCtx, bin, args, env, stdout, stderr)
+	} else if app.cmdRunner != nil {
+		// 兼容现有注入式单元测试；生产路径不设置 cmdRunner，因此始终真正流式执行。
+		var out []byte
+		out, runErr = app.cmdRunner(cmdCtx, bin, args, env)
 		if len(out) > 0 {
 			_, _ = stdout.Write(out)
 		}
-		return err
+	} else {
+		runErr = (defaultStreamCmdRunner{}).Run(cmdCtx, bin, args, env, stdout, stderr)
 	}
-	return (defaultStreamCmdRunner{}).Run(cmdCtx, bin, args, env, stdout, stderr)
+	// 子进程因 context 取消/超时被信号终止时 exec.Cmd.Run 可能只返回 *exec.ExitError；
+	// 在保留原错误的同时并入 cmdCtx.Err()，确保上游可识别取消/超时原因。
+	if runErr != nil && cmdCtx.Err() != nil && !errors.Is(runErr, cmdCtx.Err()) {
+		return fmt.Errorf("%w: %w", cmdCtx.Err(), runErr)
+	}
+	return runErr
 }
 
 // isListCommand 判断是否是 idevice_id -l 列表命令（不需要 -u UDID）。

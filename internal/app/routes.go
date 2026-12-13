@@ -1217,6 +1217,11 @@ func (app *application) handleBackupInfo(w http.ResponseWriter, r *http.Request)
 
 	out, err := app.BackupInfo(r.Context(), udid)
 	if err != nil {
+		// 加密备份查询明确错误直接返回 409 稳定错误码；其他非密码故障（如离线/无备份）保留磁盘 size_human 降级。
+		if isEncryptedBackupQueryError(err) {
+			writeOperationError(w, http.StatusConflict, err, i18n.BackupInfoFailed)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"udid": udid, "info": "", "size_human": sizeHuman,
 		})

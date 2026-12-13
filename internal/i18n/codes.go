@@ -13,6 +13,7 @@ const (
 	BackupDeleteFailed                    = "api.backup_delete_failed"
 	BackupDeleted                         = "api.backup_deleted"
 	BackupDirectoryNotAllowed             = "api.backup_directory_not_allowed"
+	BackupEncryptedQueryUnsupported       = "api.backup_encrypted_query_unsupported"
 	BackupFailed                          = "api.backup_failed"
 	BackupHoldSaveFailed                  = "api.backup_hold_save_failed"
 	BackupHoldSaved                       = "api.backup_hold_saved"
