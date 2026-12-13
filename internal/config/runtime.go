@@ -158,7 +158,7 @@ func Load(getenv func(string) string) (Runtime, error) {
 		}
 	}
 	if value := strings.TrimSpace(getenv("IOSBK_TRUST_DEVICE_DAYS")); value != "" {
-		cfg.TrustDeviceDays, err = parseIntRange("IOSBK_TRUST_DEVICE_DAYS", value, 0, maxTrustDeviceDays)
+		cfg.TrustDeviceDays, err = parseIntRange("IOSBK_TRUST_DEVICE_DAYS", value, 1, maxTrustDeviceDays)
 		if err != nil {
 			return Runtime{}, err
 		}

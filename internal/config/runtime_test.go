@@ -329,9 +329,20 @@ func TestTrustDeviceConfiguration(t *testing.T) {
 		t.Fatalf("开关与有效期没有正确解析: %+v", cfg)
 	}
 
+	for _, days := range []string{"1", "365"} {
+		cfg, err = config.Load(mapEnv(map[string]string{
+			"IOSBK_TRUST_DEVICE_ENABLED": "true",
+			"IOSBK_TRUST_DEVICE_DAYS":    days,
+		}))
+		if err != nil {
+			t.Fatalf("合法天数 %s 不应被拒绝: %v", days, err)
+		}
+	}
+
 	for _, values := range []map[string]string{
 		{"IOSBK_TRUST_DEVICE_ENABLED": "yes"},
 		{"IOSBK_TRUST_DEVICE_ENABLED": "on"},
+		{"IOSBK_TRUST_DEVICE_DAYS": "0"},
 		{"IOSBK_TRUST_DEVICE_DAYS": "-1"},
 		{"IOSBK_TRUST_DEVICE_DAYS": "366"},
 		{"IOSBK_TRUST_DEVICE_DAYS": "30天"},

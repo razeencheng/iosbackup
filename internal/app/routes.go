@@ -167,7 +167,10 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeLoginNext(r.URL.Query().Get("next"))
 	if r.Method == http.MethodGet {
-		if app.authManager.authenticateRequest(r) {
+		if method, deviceToken := app.authManager.authenticateRequestWithMethod(r); method != authMethodNone {
+			if method == authMethodDevice {
+				app.authManager.refreshTrustedDeviceSession(w, r, deviceToken, time.Now())
+			}
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
 		}
@@ -204,7 +207,11 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	setAuthSessionCookie(w, r, token)
 	if app.authManager.deviceTrustEnabled() {
-		if deviceToken, deviceErr := app.authManager.trustDevice(time.Now(), r.UserAgent()); deviceErr != nil {
+		replaceToken := ""
+		if cookie, err := r.Cookie(authDeviceCookieName); err == nil {
+			replaceToken = cookie.Value
+		}
+		if deviceToken, deviceErr := app.authManager.trustDevice(time.Now(), r.UserAgent(), replaceToken); deviceErr != nil {
 			log.Printf("event=auth.device_trust_failed error=%v", deviceErr)
 		} else {
 			setAuthDeviceCookie(w, r, deviceToken, app.authManager.deviceDays)
@@ -241,17 +248,26 @@ func (app *application) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
 		return
 	}
-	if cookie, err := r.Cookie(authSessionCookieName); err == nil {
-		app.authManager.revokeSession(cookie.Value)
-	}
-	// 显式退出登录同时撤销当前浏览器的设备信任，避免“退出后刷新又自动登录”。
-	if cookie, err := r.Cookie(authDeviceCookieName); err == nil {
-		if app.authManager.revokeDevice(cookie.Value) {
+	// 先持久化撤销设备信任；若写盘失败，返回错误让浏览器保留凭据并允许重试，避免重启后恢复。
+	deviceCookie, deviceErr := r.Cookie(authDeviceCookieName)
+	if deviceErr == nil {
+		revoked, revokeErr := app.authManager.revokeDevice(deviceCookie.Value, time.Now())
+		if revokeErr != nil {
+			log.Printf("event=auth.device_revoke_failed error=%v", revokeErr)
+			writeError(w, http.StatusInternalServerError, i18n.OperationFailed)
+			return
+		}
+		if revoked {
 			log.Printf("event=auth.device_revoked devices=%d", app.authManager.trustedDeviceCount())
 		}
 	}
+	if cookie, err := r.Cookie(authSessionCookieName); err == nil {
+		app.authManager.revokeSession(cookie.Value)
+	}
 	clearAuthSessionCookie(w, r)
-	clearAuthDeviceCookie(w, r)
+	if app.authManager.deviceTrustEnabled() || deviceErr == nil {
+		clearAuthDeviceCookie(w, r)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

@@ -259,8 +259,8 @@ assert_runtime_boundary() {
 # Filenames alone must block runtime secrets, including partial initialization
 # files, even when harmless fixture bytes evade content-based secret detection.
 for runtime_path in .env .env.local data/configs/admin_password \
-    configs/backup-index/v1/example/current.json configs/admin_password configs/secret_key configs/auth_credentials.json configs/csrf_secret.json configs/secrets.enc \
-    configs/.admin_password-example configs/.secret_key-example configs/.auth_credentials.json-example \
+    configs/backup-index/v1/example/current.json configs/admin_password configs/secret_key configs/auth_credentials.json configs/trusted_devices.json configs/csrf_secret.json configs/secrets.enc \
+    configs/.admin_password-example configs/.secret_key-example configs/.auth_credentials.json-example configs/.trusted_devices.json-example \
     configs/.csrf_secret.json-example configs/.secrets.enc-example; do
     runtime_label=$(printf '%s' "$runtime_path" | tr '/.' '__')
     runtime_directory="$test_root/runtime-$runtime_label-directory"

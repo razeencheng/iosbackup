@@ -141,8 +141,8 @@ check_directory_policy() {
     fail 'local environment path is present in the public tree'
   fi
   if find "$root/configs" \( -name 'backup-index' -o -name 'backup_configs.json' -o -name 'notification_configs.json' -o -name '*runtime*.json' \
-    -o -name 'admin_password*' -o -name 'secret_key*' -o -name 'auth_credentials.json*' -o -name 'csrf_secret.json*' -o -name 'secrets.enc*' \
-    -o -name '.admin_password-*' -o -name '.secret_key-*' -o -name '.auth_credentials.json-*' -o -name '.csrf_secret.json-*' -o -name '.secrets.enc-*' \) \
+    -o -name 'admin_password*' -o -name 'secret_key*' -o -name 'auth_credentials.json*' -o -name 'trusted_devices.json*' -o -name 'csrf_secret.json*' -o -name 'secrets.enc*' \
+    -o -name '.admin_password-*' -o -name '.secret_key-*' -o -name '.auth_credentials.json-*' -o -name '.trusted_devices.json-*' -o -name '.csrf_secret.json-*' -o -name '.secrets.enc-*' \) \
     -print -quit 2>/dev/null | grep -q .; then
     fail 'runtime configuration is present in the public tree'
   fi
