@@ -20,24 +20,33 @@ type shortcutsPageData struct {
 	SourceURL   string
 	AuthEnabled bool
 
-	Available   bool
-	Enabled     bool
-	HookURL     string
-	HookQR      template.HTML
-	StatusURL   string
-	CreatedAt   string
-	Rotated     int
-	Devices     []hookDeviceRef
-	DeviceLinks []shortcutsLink
-	OnlineCount int
+	Available     bool
+	Corrupt       bool
+	Enabled       bool
+	LoopbackHost  bool
+	RequestHost   string
+	HookToken     string
+	HookURL       string
+	HookPath      string
+	HookQR        template.HTML
+	StatusURL     string
+	CurlBackupURL string
+	CurlStatusURL string
+	CreatedAt     string
+	Rotated       int
+	Devices       []hookDeviceRef
+	DeviceLinks   []shortcutsLink
+	OnlineCount   int
 }
 
-// shortcutsLink 是一台设备对应的固定链接与二维码：设备写进路径，快捷指令不必再传参数。
+// shortcutsLink 是一台设备对应的固定链接与二维码：SHA-1 设备 ID 写进路径，快捷指令不必再传参数也不暴露原始 UDID。
 type shortcutsLink struct {
-	UDID      string
+	DeviceID  string
 	Name      string
+	Display   string
 	Online    bool
 	URL       string
+	PostPath  string
 	StatusURL string
 	QRCode    template.HTML
 }
@@ -60,24 +69,31 @@ func (app *application) handleShortcuts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	app.hookMu.Lock()
 	creds, err := app.hookCredentials()
+	app.hookMu.Unlock()
+
+	corrupt := false
 	if err != nil {
-		log.Printf("event=hook.credentials_failed path=%s error=%v", r.URL.Path, err)
-		writeError(w, http.StatusInternalServerError, i18n.HookUnavailable)
-		return
+		log.Printf("event=hook.credentials_failed route=/shortcuts error=%v", err)
+		corrupt = true
+		creds = nil
 	}
 	devices := app.hookDeviceRefs()
 	data := shortcutsPageData{
-		Locale:      i18n.ResolveRequest(r),
-		Timezone:    app.deploymentLocation().String(),
-		CSRFToken:   app.csrfManager.Token(),
-		Version:     buildinfo.Version,
-		Commit:      buildinfo.Commit,
-		SourceURL:   buildinfo.SourceURL,
-		AuthEnabled: app.authManager.Enabled(),
-		Available:   app.hookAvailable(),
-		Enabled:     creds != nil,
-		Devices:     devices,
+		Locale:       i18n.ResolveRequest(r),
+		Timezone:     app.deploymentLocation().String(),
+		CSRFToken:    app.csrfManager.Token(),
+		Version:      buildinfo.Version,
+		Commit:       buildinfo.Commit,
+		SourceURL:    buildinfo.SourceURL,
+		AuthEnabled:  app.authManager.Enabled(),
+		Available:    app.hookAvailable(),
+		Corrupt:      corrupt,
+		Enabled:      creds != nil,
+		LoopbackHost: isLoopbackRequestHost(r.Host),
+		RequestHost:  r.Host,
+		Devices:      devices,
 	}
 	for _, device := range devices {
 		if device.Online {
@@ -85,12 +101,21 @@ func (app *application) handleShortcuts(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if creds != nil {
+		data.HookToken = creds.Token
 		data.HookURL = app.hookURL(r, creds.Token, "", "/hooks/backup")
+		data.HookPath = "/hooks/backup"
 		data.HookQR = qrSVG(data.HookURL)
 		data.StatusURL = app.hookURL(r, creds.Token, "", "/hooks/status")
 		data.CreatedAt = app.inDeploymentTime(creds.CreatedAt).Format("2006-01-02 15:04")
 		data.Rotated = creds.RotatedCount
 		data.DeviceLinks = app.shortcutsLinks(r, creds.Token, devices)
+		if len(data.DeviceLinks) > 0 {
+			data.CurlBackupURL = app.hookURL(r, "", data.DeviceLinks[0].DeviceID, "/hooks/backup")
+			data.CurlStatusURL = app.hookURL(r, "", data.DeviceLinks[0].DeviceID, "/hooks/status")
+		} else {
+			data.CurlBackupURL = app.hookURL(r, "", "", "/hooks/backup")
+			data.CurlStatusURL = app.hookURL(r, "", "", "/hooks/status")
+		}
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -105,12 +130,18 @@ func (app *application) handleShortcuts(w http.ResponseWriter, r *http.Request) 
 func (app *application) shortcutsLinks(r *http.Request, token string, devices []hookDeviceRef) []shortcutsLink {
 	links := make([]shortcutsLink, 0, len(devices))
 	for _, device := range devices {
+		display := device.Name
+		if display == "" {
+			display = device.DeviceID
+		}
 		link := shortcutsLink{
-			UDID:      device.UDID,
+			DeviceID:  device.DeviceID,
 			Name:      device.Name,
+			Display:   display,
 			Online:    device.Online,
-			URL:       app.hookURL(r, token, device.UDID, "/hooks/backup"),
-			StatusURL: app.hookURL(r, token, device.UDID, "/hooks/status"),
+			URL:       app.hookURL(r, token, device.DeviceID, "/hooks/backup"),
+			PostPath:  hookRelativePath("/hooks/backup", device.DeviceID, ""),
+			StatusURL: app.hookURL(r, token, device.DeviceID, "/hooks/status"),
 		}
 		link.QRCode = qrSVG(link.URL)
 		links = append(links, link)
@@ -118,7 +149,7 @@ func (app *application) shortcutsLinks(r *http.Request, token string, devices []
 	return links
 }
 
-// qrSVG 把链接渲染成内联 SVG 二维码；失败时返回空值，页面留白而不是报错。
+// qrSVG 把链接渲染成内联 SVG 二维码；失败时返回空值，页面降级提示而不是报错。
 func qrSVG(text string) template.HTML {
 	code, err := newQRCode(text)
 	if err != nil {

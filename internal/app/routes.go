@@ -359,7 +359,7 @@ func setAuthDeviceCookie(w http.ResponseWriter, r *http.Request, token string, d
 
 // HTTP辅助函数
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(data)
 }

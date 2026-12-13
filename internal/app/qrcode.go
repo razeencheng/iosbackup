@@ -5,7 +5,7 @@ package app
 // 范围刻意收得很窄：
 //   - 只用 byte 模式。触发链接是纯 ASCII，没必要为数字/字母数字做分段优化。
 //   - 纠错等级固定 M（约 15% 容错），手机扫屏足够，尺寸也不至于太大。
-//   - 版本 1–10（最多 213 字节）。链接长度约 120 字节，10 版已经留了三倍余量。
+//   - 版本 1–10（最多 213 字节）。典型触发链接约 120 字节，10 版留有近一倍余量。
 //   - 输出内联 SVG（横向合并同色模块），不引第三方库、不请求任何外部图片服务，
 //     因此离线实例也能正常显示。
 //
@@ -59,7 +59,6 @@ var qrAlignmentCenters = [qrMaxVersion + 1][]int{
 // qrCode 是编码完成的符号：size×size 的模块矩阵，true 表示深色。
 type qrCode struct {
 	version int
-	ecLevel int
 	mask    int
 	size    int
 	dark    []bool
@@ -85,7 +84,7 @@ func qrChooseVersion(length int) (int, error) {
 			return version, nil
 		}
 	}
-	return 0, fmt.Errorf("二维码内容 %d 字节，超出 %d 版容量 %d 字节", length, qrMaxVersion, qrCapacity(qrMaxVersion))
+	return 0, fmt.Errorf("QR payload is %d bytes, exceeding version %d capacity of %d bytes", length, qrMaxVersion, qrCapacity(qrMaxVersion))
 }
 
 // qrBitBuffer 按位写入，最后补齐到整字节。
@@ -230,8 +229,6 @@ func qrNewMatrix(version int) *qrMatrix {
 }
 
 func (m *qrMatrix) at(x, y int) bool { return m.dark[y*m.size+x] }
-
-func (m *qrMatrix) set(x, y int, dark bool) { m.dark[y*m.size+x] = dark }
 
 func (m *qrMatrix) setFunction(x, y int, dark bool) {
 	m.dark[y*m.size+x] = dark
@@ -541,7 +538,7 @@ func qrBuildCode(text string, forcedMask int) (*qrCode, error) {
 		}
 	}
 
-	return &qrCode{version: version, ecLevel: qrECLevelBitsM, mask: bestMask, size: best.size, dark: best.dark}, nil
+	return &qrCode{version: version, mask: bestMask, size: best.size, dark: best.dark}, nil
 }
 
 // svg 把模块矩阵渲染成内联 SVG；同色的横向连续模块合并成一个矩形，体积更小。
@@ -574,7 +571,7 @@ func (q *qrCode) svg(moduleSize int) string {
 	return b.String()
 }
 
-// qrMatrixRows 输出便于比对的文本形式：深色为 #，浅色为空格。
+// rows 输出便于比对的文本形式：深色为 #，浅色为 .。
 func (q *qrCode) rows() []string {
 	rows := make([]string, 0, q.size)
 	for y := 0; y < q.size; y++ {

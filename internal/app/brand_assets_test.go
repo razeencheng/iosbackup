@@ -33,7 +33,7 @@ func readEmbeddedPage(t *testing.T, name string) string {
 }
 
 func TestAllPagesUseSharedFavicon(t *testing.T) {
-	for _, name := range []string{"login.html", "index.html", "notifications.html", "onboarding.html"} {
+	for _, name := range []string{"login.html", "index.html", "notifications.html", "onboarding.html", "shortcuts.html", "hook_confirm.html"} {
 		markup := readEmbeddedPage(t, name)
 		if !strings.Contains(markup, `href="/static/favicon.ico?v={{.Version}}"`) {
 			t.Errorf("%s 应引用带版本缓存参数的共享 favicon.ico", name)
@@ -51,7 +51,7 @@ func TestAllPagesUseSharedFavicon(t *testing.T) {
 }
 
 func TestInnerPagesUseProductLogo(t *testing.T) {
-	for _, name := range []string{"index.html", "notifications.html"} {
+	for _, name := range []string{"index.html", "notifications.html", "shortcuts.html", "hook_confirm.html"} {
 		markup := readEmbeddedPage(t, name)
 		if !strings.Contains(markup, `class="iosbk-brand-logo"`) {
 			t.Errorf("%s 缺少统一内页 Logo 容器", name)
@@ -101,7 +101,7 @@ func TestInnerPagesUseCoolNeutralPalette(t *testing.T) {
 			t.Errorf("ui-system.css 不应含暖灰色 %s", color)
 		}
 	}
-	for _, name := range []string{"login.html", "index.html", "notifications.html", "onboarding.html"} {
+	for _, name := range []string{"login.html", "index.html", "notifications.html", "onboarding.html", "shortcuts.html", "hook_confirm.html"} {
 		markup := readEmbeddedPage(t, name)
 		if !strings.Contains(markup, `href="/static/ui-system.css?v={{.Version}}"`) {
 			t.Errorf("%s 应加载共享设计系统 /static/ui-system.css", name)
@@ -287,7 +287,7 @@ func TestDeviceSummaryControlsStayAlignedAndUnambiguous(t *testing.T) {
 }
 
 func TestPrimaryPagesShareOneCornerRadiusToken(t *testing.T) {
-	for _, name := range []string{"index.html", "login.html", "notifications.html"} {
+	for _, name := range []string{"index.html", "login.html", "notifications.html", "shortcuts.html", "hook_confirm.html"} {
 		markup := readEmbeddedPage(t, name)
 		if !strings.Contains(markup, `:root{--iosbk-radius:9px`) {
 			t.Errorf("%s 未使用统一的 9px 圆角变量", name)
@@ -328,9 +328,9 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 		}
 	}
 
-	// 所有四个独立页面必须加载共享设计系统并保持 EN 在中文之前的语言切换顺序。
+	// 所有独立页面必须加载共享设计系统并保持 EN 在中文之前的语言切换顺序。
 	langGroupRe := regexp.MustCompile(`(?s)<div[^>]*class="[^"]*language-switch[^"]*"[^>]*role="group"[^>]*>.*?</div>`)
-	for _, name := range []string{"login.html", "index.html", "notifications.html", "onboarding.html"} {
+	for _, name := range []string{"login.html", "index.html", "notifications.html", "onboarding.html", "shortcuts.html", "hook_confirm.html"} {
 		markup := readEmbeddedPage(t, name)
 		if !strings.Contains(markup, `/static/ui-system.css?v={{.Version}}`) {
 			t.Errorf("%s 缺少共享设计系统引用", name)
@@ -347,10 +347,10 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 		}
 	}
 
-	// 三个内页共享统一的 1120px 页面骨架、顶栏、齿轮设置菜单（含语言与底部时区说明）、页脚与无障碍 Toast。
+	// 内页共享统一的 1120px 页面骨架、顶栏、齿轮设置菜单（含语言与底部时区说明）、页脚与无障碍 Toast。
 	toastRe := regexp.MustCompile(`<div[^>]*id="toast"[^>]*>`)
 	menuBtnRe := regexp.MustCompile(`<button[^>]*id="menuBtn"[^>]*>`)
-	for _, name := range []string{"index.html", "notifications.html", "onboarding.html"} {
+	for _, name := range []string{"index.html", "notifications.html", "onboarding.html", "shortcuts.html"} {
 		markup := readEmbeddedPage(t, name)
 		for _, className := range []string{`iosbk-page`, `iosbk-container`, `iosbk-topbar`, `iosbk-brand-logo`, `id="menuBtn"`, `id="menuDropdown"`, `iosbk-lang-compact`, `iosbk-footer`, `iosbk-toast`, `/static/term-hints.js`, `data-term="deployment_tz"`} {
 			if !strings.Contains(markup, className) {
@@ -382,7 +382,7 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 	}
 
 	// 子页返回链接必须固定位于顶栏第二行左侧，且版本号位于次行右侧。
-	for _, name := range []string{"notifications.html", "onboarding.html"} {
+	for _, name := range []string{"notifications.html", "onboarding.html", "shortcuts.html"} {
 		markup := readEmbeddedPage(t, name)
 		metaPos := strings.Index(markup, `class="iosbk-topbar-meta`)
 		leftPos := strings.Index(markup, `class="iosbk-row2-left"`)
@@ -438,7 +438,7 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 	halfPixelFontRe := regexp.MustCompile(`(?i)font-size\s*:\s*\d+\.5px`)
 	invalidFontShorthandRe := regexp.MustCompile(`(?im)\bfont\s*:\s*[^;{}'"\n]+\s+inherit(?:\s*!important)?\s*(?:[;}"']|$)`)
 	for _, rel := range []string{
-		"templates/login.html", "templates/index.html", "templates/notifications.html", "templates/onboarding.html",
+		"templates/login.html", "templates/index.html", "templates/notifications.html", "templates/onboarding.html", "templates/shortcuts.html", "templates/hook_confirm.html",
 		"static/ui-system.css", "static/onboarding.css", "static/backup-browser.css", "static/backup-history.css", "static/backup-console.css",
 	} {
 		raw, err := fs.ReadFile(templateFS, rel)

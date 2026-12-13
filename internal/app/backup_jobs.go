@@ -113,7 +113,7 @@ func validBackupJobSummary(summary backupJobSummary) bool {
 	if !udidPattern.MatchString(summary.UDID) || len(summary.DeviceName) > 256 || summary.StartedAt.IsZero() {
 		return false
 	}
-	if summary.Source != "manual" && summary.Source != "automatic" {
+	if summary.Source != "manual" && summary.Source != "automatic" && summary.Source != "shortcut" {
 		return false
 	}
 	if summary.RequestedMode != "auto" && summary.RequestedMode != "full" {

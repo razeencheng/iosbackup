@@ -189,7 +189,7 @@ func (app *application) backupGateReason(udid string) (code string, battery, min
 	if !device.IsOnline {
 		return "offline", 0, 0
 	}
-	if app.backupInProgress[udid] {
+	if app.backupInProgress[udid] || app.checkInProgress[udid] {
 		return "busy", 0, 0
 	}
 	config, ok := app.configs[udid]
