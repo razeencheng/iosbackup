@@ -125,18 +125,6 @@
   .backup-control-link:disabled{opacity:.55;cursor:not-allowed}
   .backup-control-link:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:3px;border-radius:2px}
   .backup-control-error{color:var(--iosbk-danger-ink)}
-  /* top-bar menu */
-  .menu-dropdown{position:absolute;right:0;top:calc(100% + 6px);z-index:50;background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-popover);padding:6px;min-width:264px}
-  .menu-item{display:flex;gap:11px;align-items:flex-start;width:100%;text-align:left;padding:9px 10px;border-radius:var(--iosbk-radius-sm);background:none;border:0;cursor:pointer;font-family:inherit;color:var(--iosbk-ink);text-decoration:none}
-  .menu-item:hover{background:var(--iosbk-surface-subtle)}
-  .menu-item-icon{width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius-sm);display:flex;align-items:center;justify-content:center;background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
-  .menu-item-icon.neutral{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-secondary)}
-  .menu-item-icon.warning{background:var(--iosbk-warning-soft);color:var(--iosbk-warning)}
-  .menu-item-icon.danger{background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
-  .menu-item-copy{min-width:0;flex:1}
-  .menu-item-title{font-size:var(--iosbk-text-sm);font-weight:600;display:block;line-height:1.35;color:var(--iosbk-ink)}
-  .menu-item-hint{font-size:var(--iosbk-text-2xs);color:var(--iosbk-ink-muted);line-height:1.45;display:block;margin-top:2px}
-  .menu-count{min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;margin-left:auto;padding:0 7px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-size:var(--iosbk-text-2xs);font-weight:700}
   /* 已移除设备抽屉（与 .console-drawer 统一 580px / 34px关闭钮 / 18px 22px 头部） */
   .removed-devices-overlay{position:fixed;inset:0;z-index:72;display:flex;justify-content:flex-end;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
   .removed-devices-sheet{width:min(100%,580px);height:100%;display:flex;flex-direction:column;border-left:1px solid var(--iosbk-border);background:var(--iosbk-surface);box-shadow:-20px 0 60px rgba(23,40,59,.22);animation:iosbksheetin var(--iosbk-settle) var(--iosbk-ease)}
@@ -257,13 +245,17 @@
         </div>
       </div>
       <div class="iosbk-topbar-actions">
-        <div class="language-switch" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
-          <button class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
-          <button class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
-        </div>
-        <div style="position:relative">
-          <button id="menuBtn" type="button" class="toolbar-icon-btn" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
+        <div class="menu-wrap">
+          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
           <div id="menuDropdown" class="hidden menu-dropdown">
+            <div class="menu-lang-row">
+              <span class="menu-lang-label">Language · 语言</span>
+              <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
+                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="event.stopPropagation();setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="event.stopPropagation();setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+              </div>
+            </div>
+            <div class="menu-sep"></div>
             {{if .ConnectorEnabled}}
             <button id="addDeviceMenuItem" type="button" onclick="openConnectorModal()" class="menu-item">
               <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
@@ -275,6 +267,7 @@
               <span class="menu-item-copy"><span class="menu-item-title" data-i18n="removed.title">{{t $.Locale "removed.title"}}</span><span class="menu-item-hint" data-i18n="removed.menuHint">{{t $.Locale "removed.menuHint"}}</span></span>
               <span id="removedDeviceCountBadge" class="menu-count hidden">0</span>
             </button>
+            <div class="menu-sep"></div>
             <a href="/onboarding" class="menu-item">
               <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-guide"></use></svg></span>
               <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.onboarding">{{t $.Locale "menu.onboarding"}}</span><span class="menu-item-hint" data-i18n="menu.onboardingHint">{{t $.Locale "menu.onboardingHint"}}</span></span>
@@ -283,6 +276,7 @@
               <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-bell"></use></svg></span>
               <span class="menu-item-copy"><span class="menu-item-title" data-i18n="header.notifications">{{t $.Locale "header.notifications"}}</span><span class="menu-item-hint" data-i18n="menu.notifHint">{{t $.Locale "menu.notifHint"}}</span></span>
             </a>
+            <div class="menu-sep"></div>
             <button type="button" onclick="refreshDevices();closeMenu()" class="menu-item">
               <span class="menu-item-icon neutral"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg></span>
               <span class="menu-item-copy"><span class="menu-item-title" data-i18n="header.refresh">{{t $.Locale "header.refresh"}}</span><span class="menu-item-hint" data-i18n="menu.refreshHint">{{t $.Locale "menu.refreshHint"}}</span></span>
@@ -297,14 +291,22 @@
               <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.logout">{{t $.Locale "menu.logout"}}</span><span class="menu-item-hint" data-i18n="menu.logoutHint">{{t $.Locale "menu.logoutHint"}}</span></span>
             </button>
             {{end}}
+            <div class="menu-sep"></div>
+            <div class="menu-meta-row">
+              <span data-i18n="term.deployment_tz.title">{{t $.Locale "term.deployment_tz.title"}}</span>
+              <span class="menu-meta-value"><span>{{.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span>
+            </div>
           </div>
         </div>
       </div>
     </div>
     <div class="iosbk-topbar-meta">
-      <span style="display:inline-flex;align-items:center;gap:7px"><span id="autoDot" style="width:8px;height:8px;border-radius:50%;background:var(--iosbk-success);animation:iosbkpulse 1.6s ease-in-out infinite"></span><span id="autoText">{{t $.Locale "header.autoOn"}}</span><button id="autoToggle" type="button" onclick="toggleAutoRefresh()" style="background:none;border:0;color:var(--iosbk-brand);font-weight:600;cursor:pointer;font-size:var(--iosbk-text-xs);font-family:inherit;padding:0 0 0 2px">{{t $.Locale "header.pauseAuto"}}</button></span>
-      <span style="display:inline-flex;align-items:center;gap:6px"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span>
-      <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
+      <div class="iosbk-row2-left">
+        <span class="iosbk-meta-status"><span id="autoDot" style="width:8px;height:8px;border-radius:50%;background:var(--iosbk-success);animation:iosbkpulse 1.6s ease-in-out infinite"></span><span id="autoText">{{t $.Locale "header.autoOn"}}</span><button id="autoToggle" type="button" onclick="toggleAutoRefresh()" style="background:none;border:0;color:var(--iosbk-brand);font-weight:600;cursor:pointer;font-size:var(--iosbk-text-xs);font-family:inherit;padding:0 0 0 2px">{{t $.Locale "header.pauseAuto"}}</button></span>
+      </div>
+      <div class="iosbk-row2-right">
+        <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
+      </div>
     </div>
   </header>
 
@@ -2034,12 +2036,13 @@ function logoutSession(){
 }
 
 /* ============== top-bar 菜单(⚙) ============== */
-function toggleMenu(e){ e.stopPropagation(); document.getElementById('menuDropdown').classList.toggle('hidden'); }
-function closeMenu(){ var d=document.getElementById('menuDropdown'); if(d) d.classList.add('hidden'); }
+function toggleMenu(e){ e.stopPropagation(); var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn'); if(!d) return; var open=d.classList.toggle('hidden')===false; if(btn) btn.setAttribute('aria-expanded',String(open)); }
+function closeMenu(){ var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn'); if(d) d.classList.add('hidden'); if(btn) btn.setAttribute('aria-expanded','false'); }
 document.addEventListener('click', function(e){
   var btn=document.getElementById('menuBtn'), d=document.getElementById('menuDropdown');
-  if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) d.classList.add('hidden');
+  if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
 });
+document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeMenu(); });
 
 /* ============== backup settings ============== */
 var connectionChecks={};

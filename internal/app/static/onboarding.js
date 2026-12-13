@@ -19,10 +19,10 @@
   function tr(key,params){return IOSBKI18n.t(key,params);}
   function renderConnectionCopy() {
     var badge = document.getElementById('connectionBadge');
-    var label = t().connecting;
-    if (badge.classList.contains('online')) label = t().online;
-    if (badge.classList.contains('offline')) label = t().offline;
-    badge.querySelector('span').textContent = label;
+    if (!badge) return;
+    var offline = badge.classList.contains('offline');
+    var label = offline ? t().offline : (badge.classList.contains('online') ? t().online : t().connecting);
+    badge.classList.toggle('hidden', !offline);
     text('liveText', label);
   }
   function renderToast() {
@@ -216,19 +216,42 @@
     eventSource = new EventSource('/api/events');
     eventSource.onopen = function () {
       var badge = document.getElementById('connectionBadge');
-      badge.className = 'connection-badge online'; renderConnectionCopy();
+      if (badge) badge.className = 'connection-badge online hidden';
+      renderConnectionCopy();
     };
     eventSource.onmessage = function (event) {
       try { snapshot = JSON.parse(event.data); IOSBKI18n.setTimezone(snapshot.timezone); render(); } catch (_) { showToast('guide.invalidStatus'); }
     };
     eventSource.onerror = function () {
       var badge = document.getElementById('connectionBadge');
-      badge.className = 'connection-badge offline'; renderConnectionCopy();
+      if (badge) badge.className = 'connection-badge offline';
+      renderConnectionCopy();
       eventSource.close(); reconnectTimer = window.setTimeout(connectEvents, 2500);
     };
   }
 
-  document.querySelectorAll('[data-lang]').forEach(function(button){ button.addEventListener('click',function(){IOSBKI18n.setLocale(button.dataset.lang);}); });
+  function closeMenu() {
+    var d = document.getElementById('menuDropdown'), btn = document.getElementById('menuBtn');
+    if (d) d.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+  var menuBtn = document.getElementById('menuBtn');
+  if (menuBtn) {
+    menuBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var d = document.getElementById('menuDropdown');
+      if (!d) return;
+      var open = d.classList.toggle('hidden') === false;
+      menuBtn.setAttribute('aria-expanded', String(open));
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var btn = document.getElementById('menuBtn'), d = document.getElementById('menuDropdown');
+    if (d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
+
+  document.querySelectorAll('[data-lang]').forEach(function(button){ button.addEventListener('click',function(e){ e.stopPropagation(); IOSBKI18n.setLocale(button.dataset.lang); }); });
   window.addEventListener('iosbk:localechange',function(){applyLanguage();render();renderToast();});
   document.querySelectorAll('[data-platform]').forEach(function (button) { button.addEventListener('click', function () { platform = button.dataset.platform; document.querySelectorAll('[data-platform]').forEach(function (item) { item.classList.toggle('active', item === button); }); renderInstructions(); }); });
   document.querySelectorAll('[data-back]').forEach(function (button) { button.addEventListener('click', function () { setActive(Number(button.dataset.back)); }); });

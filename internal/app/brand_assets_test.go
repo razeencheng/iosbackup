@@ -342,24 +342,32 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 		}
 	}
 
-	// 三个内页共享统一的 1120px 页面骨架、顶栏、页脚、Toast 与时区说明提示。
+	// 三个内页共享统一的 1120px 页面骨架、顶栏、齿轮设置菜单（含语言与底部时区说明）、页脚与 Toast。
 	for _, name := range []string{"index.html", "notifications.html", "onboarding.html"} {
 		markup := readEmbeddedPage(t, name)
-		for _, className := range []string{`iosbk-page`, `iosbk-container`, `iosbk-topbar`, `iosbk-brand-logo`, `iosbk-footer`, `iosbk-toast`, `/static/term-hints.js`, `data-term="deployment_tz"`} {
+		for _, className := range []string{`iosbk-page`, `iosbk-container`, `iosbk-topbar`, `iosbk-brand-logo`, `id="menuBtn"`, `id="menuDropdown"`, `iosbk-lang-compact`, `iosbk-footer`, `iosbk-toast`, `/static/term-hints.js`, `data-term="deployment_tz"`} {
 			if !strings.Contains(markup, className) {
-				t.Errorf("%s 缺少共享页面骨架或时区提示 %q", name, className)
+				t.Errorf("%s 缺少共享页面骨架或设置菜单项 %q", name, className)
 			}
+		}
+		// 品牌 Logo 必须始终位于顶栏第一行最左侧（菜单与语言切换均位于其后）。
+		mainPos := strings.Index(markup, `iosbk-topbar-main`)
+		brandPos := strings.Index(markup, `class="iosbk-brand`)
+		menuPos := strings.Index(markup, `id="menuBtn"`)
+		tzPos := strings.Index(markup, `data-term="deployment_tz"`)
+		if mainPos < 0 || brandPos < 0 || menuPos < 0 || tzPos < 0 || !(mainPos < brandPos && brandPos < menuPos && menuPos < tzPos) {
+			t.Errorf("%s 顶栏结构应固定为左侧品牌 Logo、右侧设置齿轮，且部署时区放在设置菜单底部", name)
 		}
 	}
 
-	// 子页返回按钮必须固定位于顶栏最左侧（品牌 Logo 之前）。
+	// 子页返回链接必须固定位于顶栏第二行左侧，且版本号展示在次行外部。
 	for _, name := range []string{"notifications.html", "onboarding.html"} {
 		markup := readEmbeddedPage(t, name)
-		leadPos := strings.Index(markup, `iosbk-topbar-leading`)
+		metaPos := strings.Index(markup, `iosbk-topbar-meta`)
 		backPos := strings.Index(markup, `data-back-control`)
-		brandPos := strings.Index(markup, `class="iosbk-brand`)
-		if leadPos < 0 || backPos < 0 || brandPos < 0 || !(leadPos < backPos && backPos < brandPos) {
-			t.Errorf("%s 返回按钮必须固定放在顶栏最左侧（品牌 Logo 之前）", name)
+		verPos := strings.Index(markup, `iosbk-version`)
+		if metaPos < 0 || backPos < 0 || verPos < 0 || !(metaPos < backPos && backPos < verPos) {
+			t.Errorf("%s 返回链接应位于顶栏次行左侧且版本号位于次行外部", name)
 		}
 	}
 

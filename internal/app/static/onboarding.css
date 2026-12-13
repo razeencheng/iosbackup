@@ -18,11 +18,8 @@
 }
 
 .hero,.wizard,.wifi-section{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-bar)}
-.meta-tz{display:inline-flex;align-items:center;gap:6px}
-.connection-badge{height:var(--iosbk-topbar-ctrl-h);display:inline-flex;align-items:center;gap:8px;padding:0 12px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);font-weight:600;white-space:nowrap}
-.connection-badge i,.live-state i{width:8px;height:8px;border-radius:50%;background:#D59542;box-shadow:0 0 0 3px #F8EAD5;flex:none}
-.connection-badge.online i{background:var(--iosbk-success);box-shadow:0 0 0 3px #E1F1EB}
-.connection-badge.offline i{background:var(--iosbk-danger);box-shadow:0 0 0 3px #F9E1DF}
+.connection-badge{display:inline-flex;align-items:center;gap:7px;color:var(--iosbk-danger-ink);font-size:var(--iosbk-text-xs);font-weight:600;white-space:nowrap}
+.live-state i{width:8px;height:8px;border-radius:50%;background:#D59542;box-shadow:0 0 0 3px #F8EAD5;flex:none}
 .toast-icon{color:#7FB0FF}
 
 .hero{padding:24px 28px 18px;margin-bottom:16px}
