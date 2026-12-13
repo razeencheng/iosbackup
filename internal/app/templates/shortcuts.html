@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="{{.Locale}}" data-timezone="{{.Timezone}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="iosbk-csrf" content="{{.CSRFToken}}">
+<meta name="iosbk-hook-token" content="{{.HookToken}}">
+<title data-i18n="page.shortcuts">{{t $.Locale "page.shortcuts"}}</title>
+<link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
+<link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
+<style>
+  :root{--iosbk-radius:9px}
+  .sc-card{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-bar);padding:18px 20px;margin-bottom:14px}
+  .sc-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .sc-card-title{margin:0;font-size:var(--iosbk-text-md);font-weight:600;color:var(--iosbk-ink);line-height:1.4}
+  .sc-card-sub{margin:3px 0 0;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.55}
+  .sc-head-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+  .sc-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .sc-mono{font-family:var(--iosbk-font-mono);font-size:var(--iosbk-text-xs);word-break:break-all;line-height:1.6}
+  .sc-notice{display:flex;gap:9px;align-items:flex-start;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:11px 13px;font-size:var(--iosbk-text-xs);color:var(--iosbk-warning-ink);line-height:1.55;margin-top:12px}
+  .sc-notice .ui-icon{margin-top:2px}
+  .sc-link-list{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+  .sc-link-row{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:14px 16px;background:var(--iosbk-surface-muted)}
+  .sc-link-main{flex:1;min-width:0}
+  .sc-link-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--iosbk-text-md);font-weight:600;color:var(--iosbk-ink)}
+  .sc-id-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
+  .sc-id-line .iosbk-code{word-break:break-all}
+  .sc-url-text{margin-top:8px;padding:8px 10px;background:var(--iosbk-surface);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius-sm);color:var(--iosbk-ink-secondary)}
+  .sc-url-box{background:var(--iosbk-surface-muted);border:1px dashed var(--iosbk-border-strong);border-radius:var(--iosbk-radius);padding:14px 16px;margin-top:14px}
+  .qrcell{flex:none;background:var(--iosbk-surface);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:6px}
+  .qrcell svg{display:block;width:124px;height:124px}
+  .sc-hint{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:10px;line-height:1.55}
+  .sc-footer-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--iosbk-border-subtle)}
+  .sc-meta-text{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
+  .sc-scope-note{display:flex;align-items:flex-start;gap:7px;margin-top:12px;padding-top:10px;border-top:1px solid var(--iosbk-border-subtle);font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.55}
+  .sc-scope-note .ui-icon{margin-top:2px;color:var(--iosbk-brand-text)}
+  #result{margin-top:12px;font-size:var(--iosbk-text-xs);line-height:1.55;white-space:pre-wrap;word-break:break-word}
+  #result.ok{color:var(--iosbk-teal)}
+  #result.bad{color:var(--iosbk-danger-ink)}
+  #result.info{color:var(--iosbk-ink-secondary)}
+  #manualCopyBox{margin-top:8px}
+  #manualCopyInput{width:100%}
+  .sc-steps{margin:10px 0 0;padding-left:20px;font-size:var(--iosbk-text-sm);line-height:1.8;color:var(--iosbk-ink-secondary)}
+  .sc-table{width:100%;border-collapse:collapse;margin-top:10px;font-size:var(--iosbk-text-xs)}
+  .sc-table th,.sc-table td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--iosbk-border-subtle);vertical-align:top;line-height:1.55}
+  .sc-table th{color:var(--iosbk-ink-muted);font-weight:600}
+  .sc-table tr:last-child td{border-bottom:0}
+  .sc-details summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;user-select:none}
+  .sc-details summary::-webkit-details-marker{display:none}
+  .sc-details-chevron{color:var(--iosbk-ink-muted);transition:transform var(--iosbk-quick) var(--iosbk-ease-soft)}
+  .sc-details[open] .sc-details-chevron{transform:rotate(180deg)}
+  .sc-details-body{margin-top:14px;padding-top:14px;border-top:1px solid var(--iosbk-border-subtle);display:flex;flex-direction:column;gap:16px}
+  .sc-sub-title{margin:0 0 4px;font-size:var(--iosbk-text-sm);font-weight:600;color:var(--iosbk-ink)}
+  .sc-code-block{background:var(--iosbk-surface-muted);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:12px 14px;display:flex;flex-direction:column;gap:8px;margin-top:8px}
+  @media(max-width:600px){
+    .sc-card{padding:16px}
+    .sc-link-row{flex-direction:column-reverse;padding:12px 14px}
+    .qrcell{align-self:center}
+  }
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+</style>
+<script src="/static/i18n.js?v={{.Version}}"></script>
+<script src="/static/ui-messages.js?v={{.Version}}"></script>
+<script src="/static/api-messages.js?v={{.Version}}"></script>
+<script src="/static/term-hints.js?v={{.Version}}"></script>
+</head>
+<body>
+<div class="iosbk-page">
+<div class="iosbk-container">
+
+  <!-- header -->
+  <header class="iosbk-topbar">
+    <div class="iosbk-topbar-main">
+      <div class="iosbk-brand">
+        <a class="iosbk-brand-logo" href="/" data-i18n-aria="common.console" aria-label="{{t $.Locale "common.console"}}"><img src="/static/logo-mark.png" alt=""></a>
+        <div class="iosbk-brand-copy">
+          <div class="iosbk-title-line">
+            <div class="iosbk-brand-title" data-i18n="shortcuts.title">{{t $.Locale "shortcuts.title"}}</div>
+          </div>
+          <div class="iosbk-brand-sub" data-i18n="shortcuts.subtitle">{{t $.Locale "shortcuts.subtitle"}}</div>
+        </div>
+      </div>
+      <div class="iosbk-topbar-actions">
+        <div class="menu-wrap">
+          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-controls="menuDropdown" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
+          <div id="menuDropdown" class="hidden menu-dropdown">
+            <div class="menu-lang-row">
+              <span class="menu-lang-label">Language · 语言</span>
+              <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
+                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+              </div>
+            </div>
+            <div class="menu-sep"></div>
+            <a href="/" class="menu-item">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-phone"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.console">{{t $.Locale "menu.console"}}</span><span class="menu-item-hint" data-i18n="menu.consoleHint">{{t $.Locale "menu.consoleHint"}}</span></span>
+            </a>
+            <a href="/onboarding" class="menu-item">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-guide"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.onboarding">{{t $.Locale "menu.onboarding"}}</span><span class="menu-item-hint" data-i18n="menu.onboardingHint">{{t $.Locale "menu.onboardingHint"}}</span></span>
+            </a>
+            <a href="/notifications" class="menu-item">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-bell"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="header.notifications">{{t $.Locale "header.notifications"}}</span><span class="menu-item-hint" data-i18n="menu.notifHint">{{t $.Locale "menu.notifHint"}}</span></span>
+            </a>
+            <a href="/shortcuts" class="menu-item" aria-current="page">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.shortcuts">{{t $.Locale "menu.shortcuts"}}</span><span class="menu-item-hint" data-i18n="menu.shortcutsHint">{{t $.Locale "menu.shortcutsHint"}}</span></span>
+              <span class="menu-check" aria-hidden="true"><svg class="ui-icon" style="width:14px;height:14px"><use href="/static/ui-icons.svg#icon-check"></use></svg></span>
+            </a>
+            <div class="menu-sep"></div>
+            <div class="menu-meta-row">
+              <span data-i18n="term.deployment_tz.title">{{t $.Locale "term.deployment_tz.title"}}</span>
+              <span class="menu-meta-value"><span>{{.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="iosbk-topbar-meta">
+      <div class="iosbk-row2-left">
+        <a data-back-control href="/" class="iosbk-back-link"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="shortcuts.back">{{t $.Locale "shortcuts.back"}}</span></a>
+      </div>
+      <div class="iosbk-row2-right">
+        <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- trigger URLs & devices (SHA-1) -->
+  <section class="sc-card">
+    <div class="sc-card-head">
+      <div>
+        <h2 class="sc-card-title" data-i18n="shortcuts.urlTitle">{{t $.Locale "shortcuts.urlTitle"}}</h2>
+        <p class="sc-card-sub" data-i18n="shortcuts.urlBody">{{t $.Locale "shortcuts.urlBody"}}</p>
+      </div>
+      <div class="sc-head-meta">
+        {{if .Devices}}
+          <span class="iosbk-badge iosbk-badge-neutral" id="onlineCount" data-online="{{.OnlineCount}}" data-total="{{len .Devices}}">{{t $.Locale "shortcuts.onlineCount" "online" .OnlineCount "total" (len .Devices)}}</span>
+        {{end}}
+        {{if not .Available}}
+          <span class="iosbk-badge iosbk-badge-amber" data-i18n="shortcuts.statusUnavailable">{{t $.Locale "shortcuts.statusUnavailable"}}</span>
+        {{else if .Corrupt}}
+          <span class="iosbk-badge iosbk-badge-amber" data-i18n="shortcuts.statusCorrupt">{{t $.Locale "shortcuts.statusCorrupt"}}</span>
+        {{else if .Enabled}}
+          <span class="iosbk-badge iosbk-badge-teal" data-i18n="shortcuts.statusOn">{{t $.Locale "shortcuts.statusOn"}}</span>
+        {{else}}
+          <span class="iosbk-badge iosbk-badge-neutral" data-i18n="shortcuts.statusOff">{{t $.Locale "shortcuts.statusOff"}}</span>
+        {{end}}
+      </div>
+    </div>
+
+    {{if not .Available}}
+    <div class="sc-notice">
+      <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg>
+      <span><b data-i18n="shortcuts.unavailableTitle">{{t $.Locale "shortcuts.unavailableTitle"}}</b><br><span data-i18n="shortcuts.unavailableBody">{{t $.Locale "shortcuts.unavailableBody"}}</span></span>
+    </div>
+    {{else if .Corrupt}}
+    <div class="sc-notice">
+      <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg>
+      <span><b data-i18n="shortcuts.corruptTitle">{{t $.Locale "shortcuts.corruptTitle"}}</b><br><span data-i18n="shortcuts.corruptBody">{{t $.Locale "shortcuts.corruptBody"}}</span></span>
+    </div>
+    <div class="sc-row" style="margin-top:12px">
+      <button type="button" class="iosbk-btn iosbk-btn-sm iosbk-btn-primary" onclick="act('rotate', this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="shortcuts.rotate">{{t $.Locale "shortcuts.rotate"}}</span></button>
+      <button type="button" class="iosbk-btn iosbk-btn-sm iosbk-btn-danger-outline" onclick="act('disable', this)"><span data-i18n="shortcuts.disable">{{t $.Locale "shortcuts.disable"}}</span></button>
+    </div>
+    {{else if .Enabled}}
+
+      {{if .LoopbackHost}}
+      <div class="sc-notice">
+        <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg>
+        <span id="loopbackWarn" data-host="{{.RequestHost}}">{{t $.Locale "shortcuts.loopbackWarn" "host" .RequestHost}}</span>
+      </div>
+      {{end}}
+
+      {{if .DeviceLinks}}
+      <div class="sc-link-list">
+        {{range .DeviceLinks}}
+        <div class="sc-link-row">
+          <div class="sc-link-main">
+            <div class="sc-link-head">
+              <span>{{.Display}}</span>
+              {{if .Online}}<span class="iosbk-badge iosbk-badge-teal" data-i18n="shortcuts.deviceOnline">{{t $.Locale "shortcuts.deviceOnline"}}</span>{{else}}<span class="iosbk-badge iosbk-badge-neutral" data-i18n="shortcuts.deviceOffline">{{t $.Locale "shortcuts.deviceOffline"}}</span>{{end}}
+            </div>
+            <div class="sc-id-line">
+              <span data-i18n="shortcuts.deviceIdLabel">{{t $.Locale "shortcuts.deviceIdLabel"}}</span>
+              <code class="iosbk-code">{{.DeviceID}}</code>
+            </div>
+            <div class="sc-mono sc-url-text" id="hookUrl-{{.DeviceID}}">{{.URL}}</div>
+            <div class="sc-row" style="margin-top:10px">
+              <button type="button" class="iosbk-btn iosbk-btn-sm iosbk-btn-primary" data-url="{{.URL}}" data-device-name="{{.Display}}" data-aria-key="shortcuts.copyDeviceAria" aria-label="{{t $.Locale "shortcuts.copyDeviceAria" "name" .Display}}" onclick="copyUrl(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="shortcuts.copy">{{t $.Locale "shortcuts.copy"}}</span></button>
+              <button type="button" class="iosbk-btn iosbk-btn-sm" data-path="{{.PostPath}}" data-device-name="{{.Display}}" data-aria-key="shortcuts.testDeviceAria" aria-label="{{t $.Locale "shortcuts.testDeviceAria" "name" .Display}}" onclick="testNow(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.test">{{t $.Locale "shortcuts.test"}}</span></button>
+            </div>
+            {{if not .QRCode}}<div class="sc-hint" data-i18n="shortcuts.qrUnavailable">{{t $.Locale "shortcuts.qrUnavailable"}}</div>{{end}}
+          </div>
+          {{if .QRCode}}<div class="qrcell" role="img" aria-label="{{t $.Locale "shortcuts.qrAlt"}}" data-i18n-aria="shortcuts.qrAlt">{{.QRCode}}</div>{{end}}
+        </div>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="sc-url-box">
+        <div style="display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
+          <div style="flex:1;min-width:0">
+            <div class="sc-mono" id="hookUrl">{{.HookURL}}</div>
+            <div class="sc-hint" data-i18n="shortcuts.genericBody">{{t $.Locale "shortcuts.genericBody"}}</div>
+            <div class="sc-hint" data-i18n="shortcuts.devicesEmpty">{{t $.Locale "shortcuts.devicesEmpty"}}</div>
+            {{if not .HookQR}}<div class="sc-hint" data-i18n="shortcuts.qrUnavailable">{{t $.Locale "shortcuts.qrUnavailable"}}</div>{{end}}
+          </div>
+          {{if .HookQR}}<div class="qrcell" role="img" aria-label="{{t $.Locale "shortcuts.qrAlt"}}" data-i18n-aria="shortcuts.qrAlt">{{.HookQR}}</div>{{end}}
+        </div>
+        <div class="sc-row" style="margin-top:10px">
+          <button type="button" class="iosbk-btn iosbk-btn-sm iosbk-btn-primary" data-url="{{.HookURL}}" onclick="copyUrl(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="shortcuts.copy">{{t $.Locale "shortcuts.copy"}}</span></button>
+          <button type="button" class="iosbk-btn iosbk-btn-sm" data-path="{{.HookPath}}" onclick="testNow(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.test">{{t $.Locale "shortcuts.test"}}</span></button>
+        </div>
+      </div>
+      {{end}}
+
+      <div class="sc-hint" data-i18n="shortcuts.scanHint">{{t $.Locale "shortcuts.scanHint"}}</div>
+
+      <div class="sc-footer-bar">
+        <div class="sc-row">
+          <button type="button" class="iosbk-btn iosbk-btn-sm" onclick="act('rotate', this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="shortcuts.rotate">{{t $.Locale "shortcuts.rotate"}}</span></button>
+          <button type="button" class="iosbk-btn iosbk-btn-sm iosbk-btn-danger-outline" onclick="act('disable', this)"><span data-i18n="shortcuts.disable">{{t $.Locale "shortcuts.disable"}}</span></button>
+        </div>
+        <div class="sc-meta-text">
+          <span data-i18n="shortcuts.createdAt">{{t $.Locale "shortcuts.createdAt"}}</span>: {{.CreatedAt}}
+          {{if .Rotated}} · <span id="rotatedCount" data-count="{{.Rotated}}">{{t $.Locale "shortcuts.rotatedCount" "count" .Rotated}}</span>{{end}}
+        </div>
+      </div>
+    {{else}}
+    <div class="sc-url-box">
+      <p class="sc-card-sub" style="margin:0" data-i18n="shortcuts.emptyBody">{{t $.Locale "shortcuts.emptyBody"}}</p>
+      <div class="sc-row" style="margin-top:12px">
+        <button type="button" class="iosbk-btn iosbk-btn-primary" onclick="act('enable', this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-key"></use></svg><span data-i18n="shortcuts.enable">{{t $.Locale "shortcuts.enable"}}</span></button>
+      </div>
+    </div>
+    {{if .Devices}}
+    <table class="sc-table">
+      <thead><tr><th data-i18n="shortcuts.devicesTitle">{{t $.Locale "shortcuts.devicesTitle"}}</th><th data-i18n="shortcuts.deviceIdLabel">{{t $.Locale "shortcuts.deviceIdLabel"}}</th><th data-i18n="shortcuts.deviceState">{{t $.Locale "shortcuts.deviceState"}}</th></tr></thead>
+      <tbody>
+      {{range .Devices}}
+        <tr>
+          <td>{{if .Name}}{{.Name}}{{else}}{{.DeviceID}}{{end}}</td>
+          <td><code class="iosbk-code">{{.DeviceID}}</code></td>
+          <td>{{if .Online}}<span class="iosbk-badge iosbk-badge-teal" data-i18n="shortcuts.deviceOnline">{{t $.Locale "shortcuts.deviceOnline"}}</span>{{else}}<span class="iosbk-badge iosbk-badge-neutral" data-i18n="shortcuts.deviceOffline">{{t $.Locale "shortcuts.deviceOffline"}}</span>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{end}}
+    {{end}}
+
+    <div id="result" class="hidden" role="status" aria-live="polite"></div>
+    <div id="manualCopyBox" class="hidden">
+      <input id="manualCopyInput" class="iosbk-in iosbk-in-mono" type="text" readonly aria-label="{{t $.Locale "shortcuts.urlTitle"}}" data-i18n-aria="shortcuts.urlTitle">
+    </div>
+
+    <div class="sc-scope-note">
+      <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-shield"></use></svg>
+      <span data-i18n="shortcuts.scopeNote">{{t $.Locale "shortcuts.scopeNote"}}</span>
+    </div>
+  </section>
+
+  <!-- steps -->
+  <section class="sc-card">
+    <h2 class="sc-card-title" data-i18n="shortcuts.stepsTitle">{{t $.Locale "shortcuts.stepsTitle"}}</h2>
+    <ol class="sc-steps">
+      <li data-i18n="shortcuts.step1">{{t $.Locale "shortcuts.step1"}}</li>
+      <li data-i18n="shortcuts.step2">{{t $.Locale "shortcuts.step2"}}</li>
+      <li data-i18n="shortcuts.step3">{{t $.Locale "shortcuts.step3"}}</li>
+    </ol>
+  </section>
+
+  <!-- API & advanced usage -->
+  <section class="sc-card">
+    <details class="sc-details">
+      <summary>
+        <div>
+          <div class="sc-card-title" data-i18n="shortcuts.advancedTitle">{{t $.Locale "shortcuts.advancedTitle"}}</div>
+          <div class="sc-card-sub" data-i18n="shortcuts.advancedHint">{{t $.Locale "shortcuts.advancedHint"}}</div>
+        </div>
+        <svg class="ui-icon sc-details-chevron" aria-hidden="true"><use href="/static/ui-icons.svg#icon-chevron-down"></use></svg>
+      </summary>
+      <div class="sc-details-body">
+        <div>
+          <h3 class="sc-sub-title" data-i18n="shortcuts.paramsTitle">{{t $.Locale "shortcuts.paramsTitle"}}</h3>
+          <table class="sc-table">
+            <thead><tr><th data-i18n="shortcuts.paramName">{{t $.Locale "shortcuts.paramName"}}</th><th data-i18n="shortcuts.paramMeaning">{{t $.Locale "shortcuts.paramMeaning"}}</th></tr></thead>
+            <tbody>
+              <tr><td><code class="iosbk-code">device</code></td><td data-i18n="shortcuts.paramDevice">{{t $.Locale "shortcuts.paramDevice"}}</td></tr>
+              <tr><td><code class="iosbk-code">mode</code></td><td data-i18n="shortcuts.paramMode">{{t $.Locale "shortcuts.paramMode"}}</td></tr>
+              <tr><td><code class="iosbk-code">format</code></td><td data-i18n="shortcuts.paramFormat">{{t $.Locale "shortcuts.paramFormat"}}</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        {{if .Enabled}}
+        <div>
+          <h3 class="sc-sub-title" data-i18n="shortcuts.statusTitle">{{t $.Locale "shortcuts.statusTitle"}}</h3>
+          <p class="sc-card-sub" data-i18n="shortcuts.statusBody">{{t $.Locale "shortcuts.statusBody"}}</p>
+          <div class="sc-code-block">
+            {{if .DeviceLinks}}
+              {{range .DeviceLinks}}<div class="sc-mono">{{if .Name}}{{.Name}}: {{end}}{{.StatusURL}}</div>{{end}}
+            {{else}}
+              <div class="sc-mono">{{.StatusURL}}</div>
+            {{end}}
+          </div>
+        </div>
+        {{end}}
+
+        <div>
+          <h3 class="sc-sub-title" data-i18n="shortcuts.curlTitle">{{t $.Locale "shortcuts.curlTitle"}}</h3>
+          <div class="sc-code-block">
+            <div class="sc-mono">curl -s -X POST -H "Authorization: Bearer {{if .Enabled}}{{.HookToken}}{{else}}&lt;token&gt;{{end}}" "{{if .Enabled}}{{.CurlBackupURL}}{{else}}http://&lt;host&gt;:9000/hooks/backup/&lt;device_id&gt;{{end}}"</div>
+            <div class="sc-mono">curl -s -H "Authorization: Bearer {{if .Enabled}}{{.HookToken}}{{else}}&lt;token&gt;{{end}}" "{{if .Enabled}}{{.CurlStatusURL}}{{else}}http://&lt;host&gt;:9000/hooks/status/&lt;device_id&gt;{{end}}"</div>
+          </div>
+        </div>
+      </div>
+    </details>
+  </section>
+
+</div>
+<footer class="iosbk-footer">
+  iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
+</footer>
+</div>
+
+<div id="toast" class="hidden iosbk-toast" role="status" aria-live="polite">
+  <svg id="toastIcon" class="ui-icon" style="color:#5FD0A0" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check-circle"></use></svg><span id="toastMsg"></span>
+</div>
+
+<script>
+function tr(key, params){ return IOSBKI18n.t(key, params); }
+function setLang(l){ IOSBKI18n.setLocale(l); }
+function toggleMenu(){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  if(!d) return;
+  var open=d.classList.toggle('hidden')===false;
+  if(btn) btn.setAttribute('aria-expanded',String(open));
+  if(!open && window.IOSBKTermHints) window.IOSBKTermHints.close(d);
+}
+function closeMenu(restoreFocus){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  var wasOpen=!!(d && !d.classList.contains('hidden'));
+  if(d) d.classList.add('hidden');
+  if(btn) btn.setAttribute('aria-expanded','false');
+  if(window.IOSBKTermHints) window.IOSBKTermHints.close(d);
+  if(restoreFocus && wasOpen && btn) btn.focus();
+}
+document.addEventListener('click', function(e){
+  var btn=document.getElementById('menuBtn'), d=document.getElementById('menuDropdown');
+  if(window.IOSBKTermHints && window.IOSBKTermHints.isTooltipTarget && window.IOSBKTermHints.isTooltipTarget(e.target)) return;
+  if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
+});
+document.addEventListener('keydown', function(e){
+  if(e.key==='Escape' && !e.defaultPrevented){
+    var d=document.getElementById('menuDropdown');
+    if(d && !d.classList.contains('hidden')){ e.preventDefault(); closeMenu(true); }
+  }
+});
+
+var csrfMeta = document.querySelector('meta[name="iosbk-csrf"]');
+var csrf = csrfMeta ? csrfMeta.content : '';
+var tokenMeta = document.querySelector('meta[name="iosbk-hook-token"]');
+var hookToken = tokenMeta ? tokenMeta.content : '';
+var lastFeedback = null;
+var toastTimer = null, toastState = null, toastSequence = 0;
+
+function renderToast(){
+  var box = document.getElementById('toast'), msg = document.getElementById('toastMsg');
+  if(!box || !msg){ return; }
+  if(!toastState || Date.now() >= toastState.expiresAt){ box.classList.add('hidden'); return; }
+  var text = toastState.payload ? IOSBKI18n.message(toastState.payload, toastState.fallbackKey) : tr(toastState.key, toastState.params);
+  if(toastState.prefix){ text = toastState.prefix + ' · ' + text; }
+  msg.textContent = text;
+  var icon = document.getElementById('toastIcon');
+  if(icon){
+    var use = typeof icon.querySelector === 'function' ? icon.querySelector('use') : null;
+    if(use){ use.setAttribute('href', '/static/ui-icons.svg#icon-' + (toastState.isError ? 'alert' : 'check-circle')); }
+    if(icon.style){ icon.style.color = toastState.isError ? '#FF8A80' : '#5FD0A0'; }
+  }
+  box.classList.remove('hidden');
+}
+
+function showToast(opts, isErr){
+  var box = document.getElementById('toast');
+  if(!box){ return; }
+  var sequence = ++toastSequence;
+  toastState = Object.assign({fallbackKey: 'shortcuts.actionFailed', isError: !!isErr, expiresAt: Date.now() + 2600, sequence: sequence}, opts || {});
+  renderToast();
+  if(box.style){ box.style.animation = 'iosbktoast .24s var(--iosbk-ease)'; }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ if(toastState && toastState.sequence === sequence){ toastState = null; box.classList.add('hidden'); } }, 2600);
+}
+
+function renderFeedback(){
+  var box = document.getElementById('result');
+  if(!box || !lastFeedback){ return; }
+  box.classList.remove('hidden');
+  box.classList.toggle('ok', lastFeedback.tone === 'ok');
+  box.classList.toggle('bad', lastFeedback.tone === 'bad');
+  box.classList.toggle('info', lastFeedback.tone === 'info');
+  var text = lastFeedback.raw || '';
+  if(lastFeedback.payload){
+    text = IOSBKI18n.message(lastFeedback.payload, lastFeedback.fallbackKey || 'shortcuts.actionFailed');
+  } else if(lastFeedback.key){
+    text = tr(lastFeedback.key, lastFeedback.params);
+  }
+  if(lastFeedback.prefix){ text = lastFeedback.prefix + ' · ' + text; }
+  box.textContent = text;
+}
+
+function showResult(tone, opts){
+  var resolvedTone = tone === true ? 'ok' : (tone === false ? 'bad' : tone);
+  lastFeedback = Object.assign({tone: resolvedTone}, opts || {});
+  renderFeedback();
+  if(resolvedTone === 'ok' || resolvedTone === 'bad'){ showToast(opts, resolvedTone === 'bad'); }
+}
+
+function hideManualCopy(){
+  var box = document.getElementById('manualCopyBox');
+  if(box){ box.classList.add('hidden'); }
+}
+
+function showManualCopy(text){
+  var box = document.getElementById('manualCopyBox');
+  var input = document.getElementById('manualCopyInput');
+  if(box && input){
+    input.value = text;
+    box.classList.remove('hidden');
+    if(typeof input.focus === 'function'){ input.focus(); }
+    if(typeof input.select === 'function'){ input.select(); }
+  }
+  showResult('info', {key: 'shortcuts.copyManual'});
+}
+
+function renderLocale(){
+  IOSBKI18n.apply();
+  var rotated = document.getElementById('rotatedCount');
+  if(rotated && rotated.dataset && rotated.dataset.count != null){
+    rotated.textContent = tr('shortcuts.rotatedCount', {count: rotated.dataset.count});
+  }
+  var online = document.getElementById('onlineCount');
+  if(online && online.dataset && online.dataset.online != null){
+    online.textContent = tr('shortcuts.onlineCount', {online: online.dataset.online, total: online.dataset.total});
+  }
+  var loopback = document.getElementById('loopbackWarn');
+  if(loopback && loopback.dataset && loopback.dataset.host){
+    loopback.textContent = tr('shortcuts.loopbackWarn', {host: loopback.dataset.host});
+  }
+  document.querySelectorAll('[data-aria-key]').forEach(function(node){
+    node.setAttribute('aria-label', tr(node.dataset.ariaKey, {name: node.dataset.deviceName || ''}));
+  });
+  renderFeedback();
+  renderToast();
+}
+
+window.addEventListener('iosbk:localechange', renderLocale);
+window.addEventListener('DOMContentLoaded', renderLocale);
+
+async function parseJSONSafe(res){
+  try {
+    var raw = await res.text();
+    if(!raw){ return null; }
+    return JSON.parse(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+function urlOf(el){
+  if(el && el.dataset && el.dataset.url){ return el.dataset.url; }
+  var box = document.getElementById('hookUrl');
+  return box ? box.textContent.trim() : '';
+}
+
+async function act(action, el){
+  if(action === 'disable' && !confirm(tr('shortcuts.disableConfirm'))){ return; }
+  hideManualCopy();
+  if(el){ el.disabled = true; }
+  try {
+    var res = await IOSBKI18n.fetch('/api/hook', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-IOSBK-CSRF': csrf},
+      body: JSON.stringify({action: action})
+    });
+    var data = await parseJSONSafe(res);
+    if(!res.ok){
+      showResult('bad', data ? {payload: data, fallbackKey: 'shortcuts.actionFailed'} : {key: 'shortcuts.actionFailed'});
+      return;
+    }
+    window.location.reload();
+  } catch (_) {
+    showResult('bad', {key: 'shortcuts.actionFailed'});
+  } finally {
+    if(el){ el.disabled = false; }
+  }
+}
+
+function fallbackExecCopy(text){
+  if(typeof document.execCommand !== 'function'){ return false; }
+  var field = document.createElement('textarea');
+  var previous = document.activeElement;
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.style.cssText = 'position:fixed;left:0;top:0;opacity:0;width:1px;height:1px';
+  document.body.appendChild(field);
+  field.select();
+  var copied = false;
+  try { copied = !!document.execCommand('copy'); } catch (_) { copied = false; }
+  field.remove();
+  if(previous && previous.isConnected && typeof previous.focus === 'function'){ previous.focus(); }
+  return copied;
+}
+
+function copyUrl(el){
+  var text = urlOf(el);
+  if(!text){ return; }
+  hideManualCopy();
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){
+      showResult('ok', {key: 'shortcuts.copied'});
+    }, function(){
+      if(fallbackExecCopy(text)){ showResult('ok', {key: 'shortcuts.copied'}); return; }
+      showManualCopy(text);
+    });
+    return;
+  }
+  if(fallbackExecCopy(text)){
+    showResult('ok', {key: 'shortcuts.copied'});
+    return;
+  }
+  showManualCopy(text);
+}
+
+async function testNow(el){
+  hideManualCopy();
+  var targetPath = (el && el.dataset && el.dataset.path) ? el.dataset.path : '/hooks/backup';
+  if(el){ el.disabled = true; }
+  try {
+    var headers = {'Accept': 'application/json'};
+    if(hookToken){ headers['X-IOSBK-Hook-Token'] = hookToken; }
+    var res = await IOSBKI18n.fetch(targetPath, {method: 'POST', headers: headers});
+    var data = await parseJSONSafe(res);
+    var prefix = data && data.device && data.device.name ? data.device.name : '';
+    showResult(res.ok ? 'ok' : 'bad', data ? {payload: data, fallbackKey: 'shortcuts.actionFailed', prefix: prefix} : {key: 'shortcuts.actionFailed'});
+  } catch (_) {
+    showResult('bad', {key: 'shortcuts.actionFailed'});
+  } finally {
+    if(el){ el.disabled = false; }
+  }
+}
+</script>
+</body>
+</html>

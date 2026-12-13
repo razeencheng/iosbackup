@@ -152,7 +152,7 @@ accessible.api.setLocale('zh-CN');accessible.api.apply();
 assert.equal(image.getAttribute('alt'),catalogs['zh-CN']['guide.wifiAlt']);
 assert.equal(languageButton.getAttribute('aria-pressed'),'false');
 assert.equal(accessible.api.tree('guide').stepTitles[0],catalogs['zh-CN']['guide.stepTitles.0']);
-for(const filename of ['index.html','notifications.html','login.html','onboarding.html']) {
+for(const filename of ['index.html','notifications.html','login.html','onboarding.html','shortcuts.html','hook_confirm.html']) {
  const source=fs.readFileSync(path.join(root,'templates',filename),'utf8');
  for(const match of source.matchAll(/(?:data-i18n(?:-ph|-aria|-alt|-title|-href)?="|\btr\(')([a-zA-Z][\w.]*)(?:"|')/g)) {
   assert.ok(catalogs.en[match[1]],filename+' uses missing key '+match[1]);
@@ -273,5 +273,6 @@ async function runAllBehaviorChecks(){
  require('./locale-preferences.test');
  require('./console-i18n.test');
  await require('./notifications-i18n.test')();
+ await require('./shortcuts-i18n.test')();
 }
 runAllBehaviorChecks().catch(error=>{console.error(error);process.exitCode=1;});

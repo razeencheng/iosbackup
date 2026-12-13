@@ -71,7 +71,7 @@ func assertExperimentalDisabledResponse(t *testing.T, rr *httptest.ResponseRecor
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("disabled experimental operation status=%d, want 403; body=%s", rr.Code, rr.Body.String())
 	}
-	if got := rr.Header().Get("Content-Type"); got != "application/json" {
+	if got := rr.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
 		t.Fatalf("Content-Type=%q, want application/json", got)
 	}
 	var response struct {

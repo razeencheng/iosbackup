@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="{{.Locale}}" data-timezone="{{.Timezone}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="iosbk-hook-token" content="{{.Token}}">
+<title data-i18n="shortcuts.confirmTitle">{{t $.Locale "shortcuts.confirmTitle"}}</title>
+<link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
+<link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
+<style>
+  :root{--iosbk-radius:9px}
+  .hc-wrap{width:min(480px,100%);margin:0 auto}
+  .hc-card{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-bar);padding:18px 20px;margin-bottom:14px}
+  .hc-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .hc-brand{display:flex;align-items:center;gap:12px;min-width:0}
+  .hc-title{font-size:var(--iosbk-text-lg);font-weight:700;color:var(--iosbk-ink);line-height:1.25}
+  .hc-sub{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.55;margin-top:3px}
+  .hc-head-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .hc-device-name{font-size:var(--iosbk-text-md);font-weight:600;color:var(--iosbk-ink)}
+  .hc-id-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
+  .hc-id-line .iosbk-code{word-break:break-all}
+  .hc-notice{background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:11px 13px;font-size:var(--iosbk-text-xs);color:var(--iosbk-warning-ink);line-height:1.55;margin-top:12px}
+  .hc-device-row{border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:12px 14px;margin-top:10px;background:var(--iosbk-surface-muted)}
+  .hc-btn-block{width:100%}
+  #confirmResult{margin-top:14px;font-size:var(--iosbk-text-sm);line-height:1.55;white-space:pre-wrap;word-break:break-word}
+  #confirmResult.ok{color:var(--iosbk-teal)}
+  #confirmResult.bad{color:var(--iosbk-danger-ink)}
+  @media(max-width:600px){
+    .hc-card{padding:16px}
+  }
+</style>
+<script src="/static/i18n.js?v={{.Version}}"></script>
+<script src="/static/ui-messages.js?v={{.Version}}"></script>
+<script src="/static/api-messages.js?v={{.Version}}"></script>
+</head>
+<body>
+<div class="iosbk-page">
+<div class="hc-wrap">
+  <header class="hc-card hc-header">
+    <div class="hc-brand">
+      <span class="iosbk-brand-logo"><img src="/static/logo-mark.png" alt=""></span>
+      <div style="min-width:0">
+        <div class="hc-title" data-i18n="shortcuts.confirmTitle">{{t $.Locale "shortcuts.confirmTitle"}}</div>
+        <div class="hc-sub" data-i18n="shortcuts.confirmSubtitle">{{t $.Locale "shortcuts.confirmSubtitle"}}</div>
+      </div>
+    </div>
+    <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
+      <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+      <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+    </div>
+  </header>
+
+  <main class="hc-card">
+    {{if .Target}}
+    <div class="hc-head-row">
+      <strong class="hc-device-name">{{if .Target.Name}}{{.Target.Name}}{{else}}{{.Target.DeviceID}}{{end}}</strong>
+      {{if .Target.Online}}<span class="iosbk-badge iosbk-badge-teal" data-i18n="shortcuts.deviceOnline">{{t $.Locale "shortcuts.deviceOnline"}}</span>{{else}}<span class="iosbk-badge iosbk-badge-neutral" data-i18n="shortcuts.deviceOffline">{{t $.Locale "shortcuts.deviceOffline"}}</span>{{end}}
+    </div>
+    <div class="hc-id-line">
+      <span data-i18n="shortcuts.deviceIdLabel">{{t $.Locale "shortcuts.deviceIdLabel"}}</span>
+      <code class="iosbk-code">{{.Target.DeviceID}}</code>
+    </div>
+    <div class="hc-sub" style="margin-top:8px"><span data-i18n="shortcuts.confirmMode">{{t $.Locale "shortcuts.confirmMode"}}</span>: <code class="iosbk-code">{{.Mode}}</code></div>
+    {{if .GateMessage}}
+    <div class="hc-notice">{{.GateMessage}}</div>
+    {{end}}
+    <div style="margin-top:14px">
+      <button type="button" id="confirmStartBtn" class="iosbk-btn iosbk-btn-lg iosbk-btn-primary hc-btn-block" data-path="{{.PostPath}}" data-status-path="{{.StatusPath}}" onclick="triggerBackup(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.confirmAction">{{t $.Locale "shortcuts.confirmAction"}}</span></button>
+    </div>
+    {{else if .Candidates}}
+    <div class="hc-sub" data-i18n="shortcuts.confirmChooseDevice">{{t $.Locale "shortcuts.confirmChooseDevice"}}</div>
+    {{range .Candidates}}
+    <div class="hc-device-row">
+      <div class="hc-head-row">
+        <strong class="hc-device-name">{{if .Name}}{{.Name}}{{else}}{{.DeviceID}}{{end}}</strong>
+        {{if .Online}}<span class="iosbk-badge iosbk-badge-teal" data-i18n="shortcuts.deviceOnline">{{t $.Locale "shortcuts.deviceOnline"}}</span>{{else}}<span class="iosbk-badge iosbk-badge-neutral" data-i18n="shortcuts.deviceOffline">{{t $.Locale "shortcuts.deviceOffline"}}</span>{{end}}
+      </div>
+      <div class="hc-id-line" style="margin-bottom:10px">
+        <span data-i18n="shortcuts.deviceIdLabel">{{t $.Locale "shortcuts.deviceIdLabel"}}</span>
+        <code class="iosbk-code">{{.DeviceID}}</code>
+      </div>
+      <button type="button" class="iosbk-btn iosbk-btn-primary hc-btn-block" data-path="{{.PostPath}}" data-status-path="{{.StatusPath}}" onclick="triggerBackup(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.confirmAction">{{t $.Locale "shortcuts.confirmAction"}}</span></button>
+    </div>
+    {{end}}
+    {{else if .ErrorText}}
+    <div class="hc-notice" style="margin-top:0">{{.ErrorText}}</div>
+    {{end}}
+
+    <div id="confirmResult" class="hidden" role="status" aria-live="polite"></div>
+    <div id="statusActionWrap" class="hidden" style="margin-top:12px">
+      <button type="button" id="checkStatusBtn" class="iosbk-btn hc-btn-block" onclick="checkStatus()"><span data-i18n="shortcuts.confirmCheckStatus">{{t $.Locale "shortcuts.confirmCheckStatus"}}</span></button>
+    </div>
+  </main>
+
+  <footer class="iosbk-footer">
+    iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
+  </footer>
+</div>
+</div>
+
+<script>
+function tr(key, params){ return IOSBKI18n.t(key, params); }
+function setLang(l){ IOSBKI18n.setLocale(l); }
+var tokenMeta = document.querySelector('meta[name="iosbk-hook-token"]');
+var hookToken = tokenMeta ? tokenMeta.content : '';
+var activeStatusPath = '';
+var lastConfirmFeedback = null;
+
+function renderConfirmFeedback(){
+  var box = document.getElementById('confirmResult');
+  if(!box || !lastConfirmFeedback){ return; }
+  box.classList.remove('hidden');
+  box.classList.toggle('ok', !!lastConfirmFeedback.ok);
+  box.classList.toggle('bad', !lastConfirmFeedback.ok);
+  var text = lastConfirmFeedback.raw || '';
+  if(lastConfirmFeedback.payload){
+    text = IOSBKI18n.message(lastConfirmFeedback.payload, 'shortcuts.actionFailed');
+  } else if(lastConfirmFeedback.key){
+    text = tr(lastConfirmFeedback.key);
+  }
+  if(lastConfirmFeedback.prefix){ text = lastConfirmFeedback.prefix + ' · ' + text; }
+  if(lastConfirmFeedback.jobId){ text += ' (' + lastConfirmFeedback.jobId + ')'; }
+  box.textContent = text;
+}
+
+function renderLocale(){
+  IOSBKI18n.apply();
+  renderConfirmFeedback();
+}
+window.addEventListener('iosbk:localechange', renderLocale);
+window.addEventListener('DOMContentLoaded', renderLocale);
+
+async function parseJSONSafe(res){
+  try {
+    var raw = await res.text();
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function triggerBackup(el){
+  if(!el){ return; }
+  var postPath = el.dataset.path || '/hooks/backup';
+  activeStatusPath = el.dataset.statusPath || '/hooks/status';
+  el.disabled = true;
+  lastConfirmFeedback = {ok: true, key: 'shortcuts.confirmStarting'};
+  renderConfirmFeedback();
+  try {
+    var headers = {'Accept': 'application/json'};
+    if(hookToken){ headers['X-IOSBK-Hook-Token'] = hookToken; }
+    var res = await IOSBKI18n.fetch(postPath, {method: 'POST', headers: headers});
+    var data = await parseJSONSafe(res);
+    var prefix = data && data.device && data.device.name ? data.device.name : '';
+    var jobId = data && data.backup_job_id ? data.backup_job_id : '';
+    lastConfirmFeedback = data ? {ok: res.ok, payload: data, prefix: prefix, jobId: jobId} : {ok: false, key: 'shortcuts.actionFailed'};
+    renderConfirmFeedback();
+    if(res.ok){
+      var wrap = document.getElementById('statusActionWrap');
+      if(wrap){ wrap.classList.remove('hidden'); }
+    }
+  } catch (_) {
+    lastConfirmFeedback = {ok: false, key: 'shortcuts.actionFailed'};
+    renderConfirmFeedback();
+  } finally {
+    el.disabled = false;
+  }
+}
+
+async function checkStatus(){
+  if(!activeStatusPath){ return; }
+  var btn = document.getElementById('checkStatusBtn');
+  if(btn){ btn.disabled = true; }
+  try {
+    var headers = {'Accept': 'application/json'};
+    if(hookToken){ headers['X-IOSBK-Hook-Token'] = hookToken; }
+    var res = await IOSBKI18n.fetch(activeStatusPath, {method: 'GET', headers: headers});
+    var data = await parseJSONSafe(res);
+    if(res.ok && data && data.message){
+      lastConfirmFeedback = {ok: true, raw: data.message};
+    } else if(data){
+      lastConfirmFeedback = {ok: res.ok, payload: data};
+    } else {
+      lastConfirmFeedback = {ok: false, key: 'shortcuts.actionFailed'};
+    }
+    renderConfirmFeedback();
+  } catch (_) {
+    lastConfirmFeedback = {ok: false, key: 'shortcuts.actionFailed'};
+    renderConfirmFeedback();
+  } finally {
+    if(btn){ btn.disabled = false; }
+  }
+}
+</script>
+</body>
+</html>

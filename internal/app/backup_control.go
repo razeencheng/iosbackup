@@ -44,13 +44,55 @@ func (job *backupJob) storageMode() string {
 	return "in_place"
 }
 
+type backupJobOptions struct {
+	automatic      bool
+	source         string
+	resumeHold     bool
+	checkBusyProbe bool
+	request        backupRequest
+}
+
 func (app *application) beginBackupJob(udid, connection, sessionID string, automatic bool, requests ...backupRequest) (*backupJob, error) {
 	request := backupRequest{Mode: "auto"}
 	if len(requests) > 0 {
-		var err error
-		request, err = requests[0].normalized()
-		if err != nil {
-			return nil, err
+		request = requests[0]
+	}
+	opts := backupJobOptions{
+		automatic:      automatic,
+		source:         "manual",
+		resumeHold:     !automatic,
+		checkBusyProbe: !automatic,
+		request:        request,
+	}
+	if automatic {
+		opts.source = "automatic"
+	}
+	return app.beginBackupJobWithOptions(udid, connection, sessionID, opts)
+}
+
+// beginShortcutBackupJob 以独立来源“shortcut”登记备份任务。
+// 与控制台手动触发不同，它不会解除管理员暂停的自动备份计划，并排斥正在进行的调度检查。
+func (app *application) beginShortcutBackupJob(udid string, request backupRequest) (*backupJob, error) {
+	return app.beginBackupJobWithOptions(udid, "", "", backupJobOptions{
+		automatic:      false,
+		source:         "shortcut",
+		resumeHold:     false,
+		checkBusyProbe: true,
+		request:        request,
+	})
+}
+
+func (app *application) beginBackupJobWithOptions(udid, connection, sessionID string, opts backupJobOptions) (*backupJob, error) {
+	request, err := opts.request.normalized()
+	if err != nil {
+		return nil, err
+	}
+	automatic := opts.automatic
+	source := opts.source
+	if source == "" {
+		source = "manual"
+		if automatic {
+			source = "automatic"
 		}
 	}
 	app.mu.Lock()
@@ -89,7 +131,7 @@ func (app *application) beginBackupJob(udid, connection, sessionID string, autom
 	if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
 		return nil, err
 	}
-	if app.backupInProgress[udid] {
+	if app.backupInProgress[udid] || (opts.checkBusyProbe && app.checkInProgress[udid]) {
 		return nil, errDeviceBusy
 	}
 	if err := app.connectionAdmissionUnsafe(d); err != nil {
@@ -110,7 +152,7 @@ func (app *application) beginBackupJob(udid, connection, sessionID string, autom
 	}
 	ctx, cancel := context.WithCancelCause(app.rootCtx)
 	job := &backupJob{request: request, startedAt: app.nowTime(), id: sessionID, udid: udid, automatic: automatic, ctx: ctx, cancel: cancel, device: d, config: cfg, release: release}
-	if hold := app.backupHoldUnsafe(udid); !automatic && hold.Held {
+	if hold := app.backupHoldUnsafe(udid); opts.resumeHold && hold.Held {
 		job.resumeHoldVersion = hold.Version
 	}
 	if app.backupJobs == nil {
@@ -118,10 +160,6 @@ func (app *application) beginBackupJob(udid, connection, sessionID string, autom
 	}
 	app.backupJobs[udid] = job
 	if app.backupJobRecords != nil {
-		source := "manual"
-		if automatic {
-			source = "automatic"
-		}
 		app.backupJobRecords.start(&backupJobSeed{ID: job.id, UDID: udid, DeviceName: d.Name, Source: source, RequestedMode: request.Mode, StartedAt: job.startedAt})
 	}
 	app.backupInProgress[udid] = true
