@@ -4,4 +4,4 @@
 
 /* 动效：文件行与翻页按钮补状态过渡。 */
 .backup-file-row,.backup-page-controls button,.backup-browser-link{transition:background-color var(--iosbk-quick,.14s) linear,color var(--iosbk-quick,.14s) linear,border-color var(--iosbk-quick,.14s) linear}
-@media(prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}

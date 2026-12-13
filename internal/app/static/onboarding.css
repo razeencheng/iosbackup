@@ -6,4 +6,4 @@
 
 /* Keep intrinsic image dimensions inside each fixed-height illustration. */
 .step-intro figure,.wifi-summary figure{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.step-intro img,.wifi-summary img{min-width:0;min-height:0}
-@media(prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;transition-duration:.001ms!important}}
+@media(prefers-reduced-motion:reduce){.indeterminate i{animation:none!important;transform:translateX(95%)}*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
