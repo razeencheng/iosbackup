@@ -18,25 +18,26 @@ var errBackupStalled = errors.New("backup stalled and was stopped; check device 
 // backupActivity 只属于一次命令。设备发现、防休眠续租、普通日志都不能续期。
 // 配套工具报告实际协议字节/消息计数；旧工具仅以可确认的输出进度变化为后备。
 type backupActivity struct {
-	mu           sync.Mutex
-	last         time.Time
-	phase        string
-	phaseStarted time.Time
-	native       bool
-	sequence     uint64
-	lastFile     string
-	lastProgress backupProgressUpdate
-	success      bool
-	deviceLocked bool
-	// awaitingAuth 表示本次会话「仍在等设备授权」。它只在授权提示出现后成立，
-	// 一旦观察到真正的传输活动就失效：这样传输中途掉线报出的 (-256) 不会被误判成锁屏。
+	mu              sync.Mutex
+	last            time.Time
+	phase           string
+	phaseStarted    time.Time
+	native          bool
+	sequence        uint64
+	lastFile        string
+	lastProgress    backupProgressUpdate
+	success         bool
+	deviceLocked    bool
+	sawUnknownError bool
+	// awaitingAuth 仅在非原生（无 IOSBK_ACTIVITY）模式下跟踪是否仍停在授权等待阶段；
+	// 原生模式以 stderr 的权威协议阶段 a.phase 为准，不受延迟到达的 stdout 文本影响。
 	awaitingAuth bool
 }
 
-// mobilebackup2UnknownErrorLine 是设备在未发送 DLMessageProcessMessage 的情况下中止会话时
-// 工具打印的整行。上游 idevicebackup2.c 本身会打印 ErrorCode %d（含 208），只有设备直接
-// 关闭通道时才落到 MOBILEBACKUP2_E_UNKNOWN_ERROR(-256)，所以这一行不携带根因，必须结合
-// 会话是否停在授权等待来判断。整行匹配，避免备份内容伪造诊断。
+// mobilebackup2UnknownErrorLine 是设备未发送 DLMessageProcessMessage（例如直接关闭通道/EOF）
+// 时，libimobiledevice 可能打印的未知接收错误行。上游 idevicebackup2.c 本身会打印 ErrorCode %d
+// （含 208），而 (-256) 本身不携带具体根因，必须结合最终阶段是否仍停在授权等待来判断。
+// 整行匹配，避免备份内容伪造诊断。
 const mobilebackup2UnknownErrorLine = "ERROR: Could not receive from mobilebackup2 (-256)"
 
 // isAuthorizationPromptLine 只认工具打印的授权提示。文件传输行里出现同样的文字属于备份
@@ -48,6 +49,24 @@ func isAuthorizationPromptLine(line string) bool {
 	return strings.Contains(line, "Waiting for passcode") || strings.Contains(line, "entering the passcode on the device")
 }
 
+// diagnosedDeviceLocked 在 stdout/stderr 两个读取协程均结束后（readers.Wait 之后）汇总诊断，
+// 避免跨流读取顺序影响锁屏判定：明确的 ErrorCode 208 始终优先；(-256) 仅在最终阶段仍停在
+// 授权等待时才归为设备锁定。
+func (a *backupActivity) diagnosedDeviceLocked() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.deviceLocked {
+		return true
+	}
+	if !a.sawUnknownError {
+		return false
+	}
+	if a.native {
+		return a.phase == "waiting_authorization"
+	}
+	return a.awaitingAuth
+}
+
 func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgressUpdate, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -56,15 +75,8 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 	if line == "ErrorCode 208: Device locked (MBErrorDomain/208)" {
 		a.deviceLocked = true
 	}
-	// 随镜像分发的 libimobiledevice 工具没有 ErrorCode 208：设备在授权请求后中止会话时
-	// 只报 mobilebackup2 (-256)（MOBILEBACKUP2_E_UNKNOWN_ERROR，本就不是具体根因）。
-	// 只有会话仍停在授权等待时出现这一行，才说明设备没完成授权；一旦传输已经真正开始，
-	// 后续的 (-256) 属于通道/传输失败，仍按通用失败处理。
-	if isAuthorizationPromptLine(line) {
-		a.awaitingAuth = true
-	}
-	if a.awaitingAuth && line == mobilebackup2UnknownErrorLine {
-		a.deviceLocked = true
+	if line == mobilebackup2UnknownErrorLine {
+		a.sawUnknownError = true
 	}
 	if stream == "STDERR" && strings.HasPrefix(line, "IOSBK_ACTIVITY ") {
 		parts := strings.Fields(line)
@@ -84,9 +96,6 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			return backupProgressUpdate{}, true
 		}
 		a.native = true
-		// 协议阶段是权威信号：停在 waiting_authorization 才可能在授权上失败，
-		// 一旦进入 waiting_device / sending / receiving，授权就已经完成。
-		a.awaitingAuth = parts[2] == "waiting_authorization"
 		if a.phase != parts[2] {
 			a.phaseStarted = at
 		}
@@ -111,6 +120,7 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		return update, false
 	}
 	if isAuthorizationPromptLine(line) {
+		a.awaitingAuth = true
 		update.Phase = "waiting_authorization"
 		ok = true
 	} else if update.Phase == "sending" || update.Phase == "receiving" || update.OverallPercent != nil || update.CurrentBytes != nil {
@@ -309,7 +319,7 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 	readers.Wait() // 旧输出必须在终态与下一任务前全部收束。
 	if commandErr != nil {
 		var exitErr *exec.ExitError
-		if activity.deviceLocked && errors.As(commandErr, &exitErr) {
+		if activity.diagnosedDeviceLocked() && errors.As(commandErr, &exitErr) {
 			return fmt.Errorf("device locked: %w", commandErr)
 		}
 		return commandErr
