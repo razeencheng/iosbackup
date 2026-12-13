@@ -197,56 +197,92 @@ func (m *backupStorage) create(ctx context.Context, backupRoot, udid string) (st
 	if err != nil {
 		return "", err
 	}
-	// 先登记身份。即使 rename 后返回错误，也不创建或自动重新认领存储。
-	m.locations.Stores = append(m.locations.Stores, historyLocation{ID: id, UDID: udid, Path: path})
+	// 先登记身份。即使创建后返回错误，若存储目录已存在也不自动重新认领。
+	addedLoc := historyLocation{ID: id, UDID: udid, Path: path}
+	m.locations.Stores = append(m.locations.Stores, addedLoc)
 	if err = m.save(); err != nil {
+		// 若注册表文件尚未写入该条目（例如原子替换前失败），回滚内存登记以便恢复后重试。
+		if data, readErr := os.ReadFile(m.registry); errors.Is(readErr, os.ErrNotExist) {
+			m.locations.Stores = m.locations.Stores[:len(m.locations.Stores)-1]
+			return "", err
+		} else if readErr == nil {
+			var persisted historyLocations
+			if decodeStrictJSON(data, &persisted) == nil {
+				found := false
+				for _, loc := range persisted.Stores {
+					if loc.ID == id {
+						found = true
+						break
+					}
+				}
+				if !found {
+					m.locations.Stores = m.locations.Stores[:len(m.locations.Stores)-1]
+					return "", err
+				}
+			}
+		}
 		m.unavailable[id] = err
 		return "", err
 	}
+	failCreate := func(cause error) (string, error) {
+		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			// 目标存储目录尚未建立，尝试回滚登记以便后续重试，避免新设备卡死。
+			prevStores := m.locations.Stores
+			filtered := make([]historyLocation, 0, len(prevStores))
+			for _, loc := range prevStores {
+				if loc.ID != id {
+					filtered = append(filtered, loc)
+				}
+			}
+			m.locations.Stores = filtered
+			if saveErr := m.save(); saveErr == nil {
+				delete(m.unavailable, id)
+				return "", cause
+			}
+			m.locations.Stores = prevStores
+			m.uncertain = true
+		}
+		m.unavailable[id] = cause
+		return "", cause
+	}
 	root, err := os.OpenRoot(canonical)
 	if err != nil {
-		m.unavailable[id] = err
-		return "", err
+		return failCreate(err)
 	}
 	defer root.Close()
 	for _, dir := range []string{".iosbackup-history", filepath.Join(".iosbackup-history", "v1")} {
 		if err = root.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-			m.unavailable[id] = err
-			return "", err
+			return failCreate(err)
 		}
 		info, e := root.Lstat(dir)
 		if e != nil || !info.IsDir() {
-			m.unavailable[id] = backupstore.ErrUnsafe
-			return "", backupstore.ErrUnsafe
+			return failCreate(backupstore.ErrUnsafe)
 		}
 		f, e := root.Open(dir)
 		if e != nil {
-			m.unavailable[id] = e
-			return "", e
+			return failCreate(e)
 		}
 		e = f.Sync()
 		f.Close()
 		if e != nil {
-			m.unavailable[id] = e
-			return "", e
+			return failCreate(e)
 		}
 	}
 	// 刷盘新建管理目录的父入口，避免重启只留下配置登记而目录未持久化。
 	for _, dir := range []string{".", ".iosbackup-history"} {
 		f, e := root.Open(dir)
 		if e != nil {
-			return "", e
+			return failCreate(e)
 		}
 		e = f.Sync()
 		f.Close()
 		if e != nil {
-			return "", e
+			return failCreate(e)
 		}
 	}
 	store, err := backupstore.Create(path, udid, id, time.Now().UTC())
 	if err != nil {
-		m.unavailable[id] = err
-		return "", err
+		return failCreate(err)
 	}
 	m.stores[id] = store
 	return id, nil

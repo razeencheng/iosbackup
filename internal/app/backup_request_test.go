@@ -27,7 +27,7 @@ func TestBackupHTTPModeAndTaskIdentity(t *testing.T) {
 			app := timeZoneApp(t, "UTC")
 			t.Cleanup(app.closeBackupIndex)
 			app.devices["PHONE"] = &device{UDID: "PHONE", IsOnline: true, IsCharging: true, BatteryLevel: 90, Connection: connectionTypeDesc(connectTypeUSB)}
-			cfg := app.defaultBackupConfig("PHONE", "Phone")
+			cfg := inPlaceTestConfig(app.defaultBackupConfig("PHONE", "Phone"))
 			app.configs["PHONE"] = cfg
 			gotArgs := make(chan []string, 1)
 			release := make(chan struct{})

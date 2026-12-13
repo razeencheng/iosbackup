@@ -306,6 +306,7 @@ func (w *backupExportWriter) Write(data []byte) (int, error) {
 }
 
 func (app *application) closeHistoryHTTP() {
+	app.closeCurrentBackupSize()
 	app.mu.RLock()
 	service := app.historyHTTP
 	app.mu.RUnlock()

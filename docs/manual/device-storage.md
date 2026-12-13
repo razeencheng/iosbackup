@@ -53,7 +53,7 @@ Official Compose uses these mappings. The left column is relative to the host de
 | `./data/configs` | `/configs` | Device settings, authentication state, and encrypted secrets |
 | `./data/lockdown` | `/var/lib/lockdown` | Device pairing records |
 
-The device's **Save location** takes a **container path** . Its default is `/backups`; the device backup is normally under `/backups/<UDID>`, where `<UDID>` is a placeholder for that device's identifier. The current version incrementally updates that backup set. It does not automatically create a separately recoverable historical version for every job.
+The device's **Save location** takes a **container path** . Its default is `/backups`. Newly added devices enable [historical backups](backup-history.md) with two normal versions by default, storing managed points and working copies under `/backups/.iosbackup-history/v1/<UDID>` (and temporarily requiring up to 3x backup space during an active backup on filesystems without fast-clone). Existing configurations keep their saved setting; when history is turned off for a device, backups live under `/backups/<UDID>` (or in the managed current work copy after disabling) and update in place.
 
 Preserving a particular state requires a separate consistent copy or volume snapshot; see [Instance backup](instance-recovery.md). The last success timestamp and job records are not substitutes for such a copy.
 

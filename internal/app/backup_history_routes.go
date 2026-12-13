@@ -230,13 +230,17 @@ func (app *application) handleBackupHistory(w http.ResponseWriter, r *http.Reque
 		s, e := app.backupStorage.store(loc.ID)
 		if e != nil {
 			unavailable = append(unavailable, loc.ID)
-			allKnown = false
+			if st.EpochID != "" {
+				allKnown = false
+			}
 			continue
 		}
 		plan, e := s.PlanGC(backupstore.RetentionRequest{Policy: backupstore.Policy{Enabled: policy.Enabled && st.Phase == "active", Count: policy.Count}, EpochID: st.EpochID, GenerationID: generation, Now: app.nowTime()})
 		if e != nil {
 			unavailable = append(unavailable, loc.ID)
-			allKnown = false
+			if st.EpochID != "" {
+				allKnown = false
+			}
 			continue
 		}
 		c, e := s.Snapshot()
@@ -291,7 +295,13 @@ func (app *application) handleBackupHistory(w http.ResponseWriter, r *http.Reque
 		next = end
 	}
 	pending := cfg != nil && cfg.HistoryPolicyPending
-	writeJSON(w, 200, map[string]any{"udid": udid, "policy": policy, "policy_operation": app.historyPolicyStatus(udid, cfg), "phase": st.Phase, "points": points[offset:end], "total": total, "next_offset": next, "unavailable_stores": unavailable, "busy": busy, "can_retry_policy": pending && !busy && !removed, "can_edit_policy": !pending && !busy && !removed && len(unavailable) == 0, "logical_bytes": bytes, "bytes_known": allKnown, "legacy_bytes": st.LegacyBytes, "current_source": app.historyCurrentSource(r.Context(), udid, cfg), "storage": app.historyStorageStatus(cfg)})
+	currentSource, currentDir := app.historyCurrentSourceWithDir(r.Context(), udid, cfg)
+	// 没有恢复点时（如历史未开启或关闭后已删点），复用 current_source 定位到的真实当前集，避免 0 B 误读或错读旧目录。
+	currentBytes, currentBytesState := int64(0), currentBackupSizeNone
+	if total == 0 && (len(unavailable) == 0 || (st.EpochID == "" && !policy.Enabled)) && !removed && currentSource.Kind == "current" && currentSource.Available && currentDir != "" {
+		currentBytes, currentBytesState = app.currentBackupBytes(udid, currentDir, !busy)
+	}
+	writeJSON(w, 200, map[string]any{"udid": udid, "policy": policy, "policy_operation": app.historyPolicyStatus(udid, cfg), "phase": st.Phase, "points": points[offset:end], "total": total, "next_offset": next, "unavailable_stores": unavailable, "busy": busy, "can_retry_policy": pending && !busy && !removed, "can_edit_policy": !busy && !removed && ((!pending && len(unavailable) == 0) || st.EpochID == ""), "logical_bytes": bytes, "bytes_known": allKnown, "legacy_bytes": st.LegacyBytes, "current_bytes": currentBytes, "current_bytes_known": currentBytesState == currentBackupSizeKnown, "current_bytes_state": currentBytesState, "current_source": currentSource, "storage": app.historyStorageStatus(cfg)})
 }
 func (app *application) handleHistoryPolicy(w http.ResponseWriter, r *http.Request, udid, action string) {
 	if action != "policy-preview" && action != "policy" && action != "policy-retry" {
