@@ -37,13 +37,13 @@ environment:
   # IOSBK_CONNECTOR_DOWNLOAD_BASE_URL: "https://mirror.example.com/iosbk-connector"
 ```
 
-开启后，页面顶栏菜单和空状态引导卡片会出现 **添加设备** 入口；关闭时界面入口全部隐藏，所有连接器端点均返回 `403`。
+开启后，页面顶栏菜单和空状态引导卡片会出现 **添加远程设备** 入口；关闭时界面入口全部隐藏，所有连接器端点均返回 `403`。
 
 ## 配对与备份步骤
 
-![添加设备（远程 USB 连接器）弹窗，展示已连接的连接器与电脑平台选择](images/20-iosbk-connector-zh.png)
+![添加远程设备（远程 USB 连接器）弹窗，展示已连接的连接器与电脑平台选择](images/20-iosbk-connector-zh.png)
 
-1. **在 Web UI 中**，打开 **添加设备** 并选择电脑操作系统（Windows、macOS 或 Linux）。页面会创建会话并生成一行安装与连接命令。
+1. **在 Web UI 中**，打开 **添加远程设备** 并选择电脑操作系统（Windows、macOS 或 Linux）。页面会创建会话并生成一行安装与连接命令。
 2. **在桌面电脑上**，解锁 iPhone/iPad 并使用支持数据传输的 USB 线连接电脑，然后执行页面给出的命令：
    - Windows — 打开 **PowerShell**（5.1 及以上，不要在传统命令提示符 `cmd.exe` 中执行）：
      ```powershell
@@ -59,7 +59,7 @@ environment:
 
 ## 查看与断开已连接的连接器
 
-随时打开 **添加设备** 弹窗，可在顶部的 **已连接的连接器** 卡片中查看当前接入的远程电脑（主机名或平台、来源 IP、连接时间及已桥接的 USB 设备列表）。同一时刻仅支持一条连接器隧道；如需切换其他电脑，先点击卡片右侧的 **断开** 按钮（或在连接器终端按 `Ctrl+C` 停止进程）即可。
+随时打开 **添加远程设备** 弹窗，可在顶部的 **已连接的连接器** 卡片中查看当前接入的远程电脑（主机名或平台、来源 IP、连接时间及已桥接的 USB 设备列表）。同一时刻仅支持一条连接器隧道；如需切换其他电脑，先点击卡片右侧的 **断开** 按钮（或在连接器终端按 `Ctrl+C` 停止进程）即可。
 
 ## 前置条件与限制
 
@@ -67,7 +67,7 @@ environment:
 - Windows 需要监听 `127.0.0.1:27015` 的 Apple Mobile Device Service（AMDS）。从 Microsoft Store 安装 **Apple Devices**（`winget install 9NP83LWLPZ9K --source msstore` 或访问 `https://apps.microsoft.com/detail/9np83lwlpz9k`），或安装 **Windows 版 iTunes**（`https://www.apple.com/itunes/download/win64`），安装后打开一次确保 AMDS 服务已启动。
 - macOS 内置 `usbmuxd`；Linux 需要安装并启动 `usbmuxd`（如 `sudo apt install usbmuxd && sudo systemctl enable --now usbmuxd`）。
 - 自签名 HTTPS 部署可在可信局域网内附加 `--insecure`（Windows 为 `-Insecure`）。
-- 同一时刻仅允许一条活跃隧道；最多同时保留 8 个待配对会话；配对码 10 分钟过期且单次有效。打开 **添加设备** 弹窗顶部可直接查看当前已连接的连接器（主机名、平台、IP 及桥接设备），并支持一键断开后再切换其他电脑。
+- 同一时刻仅允许一条活跃隧道；最多同时保留 8 个待配对会话；配对码 10 分钟过期且单次有效。打开 **添加远程设备** 弹窗顶部可直接查看当前已连接的连接器（主机名、平台、IP 及桥接设备），并支持一键断开后再切换其他电脑。
 - 配对记录同步会优先通过本机 `usbmuxd` / AMDS 的 `ReadPairRecord` RPC 读取，在 macOS、Windows 与 Linux 上通常以普通用户权限即可完成（无需 `sudo` 或完全磁盘访问权限）。仅当本机 muxer 无法直接返回时才回退读取系统 lockdown 目录（macOS 的 `/var/db/lockdown` 受 root 与完全磁盘访问权限保护，回退失败时终端与页面会给出带 `sudo <iosbk-connector 路径> connect` 的提示）。
 - 若电脑无法直连 GitHub，可将 Release 中的连接器二进制与 `iosbk-connector-sha256sums.txt` 放到内网 HTTP(S) 服务中并配置 `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL`，或手动下载二进制后直接执行 `iosbk-connector connect --server <URL> --code <CODE>`。
 

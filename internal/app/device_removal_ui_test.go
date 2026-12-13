@@ -182,7 +182,7 @@ func TestRemovedDevicesDrawerHasCompleteStatesAndI18n(t *testing.T) {
 func TestRemovedDevicesDrawerKeepsMobileLayoutWithinViewport(t *testing.T) {
 	markup := readEmbeddedPage(t, "index.html")
 	for _, want := range []string{
-		`.removed-devices-sheet{width:min(100%,500px)`,
+		`.removed-devices-sheet{width:min(100%,580px)`,
 		`.removed-device-metadata{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))`,
 		`.removed-device-metadata{grid-template-columns:1fr}`,
 		`.removed-devices-sheet{width:100%;border-left:0}`,

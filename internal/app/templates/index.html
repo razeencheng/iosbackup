@@ -8,46 +8,27 @@
 {{if .ConnectorDownloadBaseURL}}<meta name="iosbk-connector-download-base" content="{{.ConnectorDownloadBaseURL}}">{{end}}
 <title data-i18n="page.console">{{t $.Locale "page.console"}}</title>
 <link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
+<link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
 <style>
   :root{--iosbk-radius:9px}
-  :root{--iosbk-ease:cubic-bezier(.32,.72,0,1);--iosbk-ease-soft:cubic-bezier(.22,.61,.36,1);--iosbk-quick:.14s;--iosbk-settle:.22s}
-  *{box-sizing:border-box}
-  html,body{margin:0}
-  body{background:#EDF2F6;color:#213041;font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
-  @keyframes iosbkpulse{0%,100%{opacity:1}50%{opacity:.35}}
-  @keyframes iosbkspin{to{transform:rotate(360deg)}}
-  @keyframes iosbkbar{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
-  @keyframes iosbkprogressscan{0%{transform:translateX(-115%)}100%{transform:translateX(310%)}}
-  @keyframes iosbktoast{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}
-  @keyframes iosbkfade{from{opacity:0}to{opacity:1}}
-  @keyframes iosbkdialogin{from{opacity:0;transform:translateY(8px) scale(.986)}to{opacity:1;transform:none}}
-  @keyframes iosbksheetin{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
-  .hidden{display:none !important}
-  .spin{animation:iosbkspin 1s linear infinite}
-  .ui-icon{width:16px;height:16px;display:inline-block;flex:none;vertical-align:-3px;overflow:visible;color:inherit}
-  .iosbk-brand-logo{position:relative;display:block;width:42px;height:42px;flex:none;overflow:hidden;border:1px solid #c5daf6;border-radius:var(--iosbk-radius);background:#eef5ff;box-shadow:0 6px 16px rgba(44,98,198,.16)}
-  .iosbk-brand-logo img{position:absolute;display:block;width:128%;height:128%;max-width:none;left:-14%;top:-14%;object-fit:contain}
-  .language-switch{height:46px;display:inline-flex;align-items:center;background:#F3F7FA;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:3px}
-  .toolbar-icon-btn{width:46px;height:46px;padding:0!important;justify-content:center}
-  .toolbar-icon-btn .ui-icon{width:19px;height:19px}
-  .device-icon-tile{width:54px;height:54px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center}
-  .device-icon-svg{width:28px;height:28px;display:block;overflow:visible}
+  .device-icon-tile{width:52px;height:52px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center}
+  .device-icon-svg{width:26px;height:26px;display:block;overflow:visible}
   .device-heading-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
   .device-name{display:block;max-width:min(46vw,520px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .device-battery{display:inline-flex;align-items:center;gap:5px;color:#6F7E8C;font-size:12px;font-weight:500;white-space:nowrap}
-  .last-ago{color:#718090}
+  .device-battery{display:inline-flex;align-items:center;gap:5px;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);font-weight:500;white-space:nowrap}
+  .last-ago{color:var(--iosbk-ink-muted)}
   .last-ago:not(:empty){margin-left:2px}
   .battery-icon{width:18px;height:10px;display:block;overflow:visible;flex:none}
-  .device-action-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .device-action-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .connection-badge,.backup-action{height:42px;border-radius:var(--iosbk-radius);box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
   .connection-icon{width:16px;height:16px;display:block;flex:none;overflow:visible}
-  .backup-progress-panel{padding:0 20px 18px;background:#FBFCFD;border-top:1px solid #E7EDF2}
-  .backup-progress-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;padding-top:17px}
+  .backup-progress-panel{padding:0 20px 18px;background:var(--iosbk-surface-muted);border-top:1px solid var(--iosbk-border-subtle)}
+  .backup-progress-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;padding-top:16px}
   .backup-progress-heading-copy{min-width:0}
-  .backup-progress-heading-copy strong{display:block;font-size:13.5px;line-height:1.4;color:#213041}
-  .backup-progress-heading-copy span{display:block;margin-top:3px;color:#718090;font-size:11.5px;line-height:1.5}
-  .backup-progress-value{flex:none;min-width:5ch;text-align:right;color:#2C62C6;font-size:20px;font-weight:750;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
-  .backup-overall-track{height:8px;margin-top:12px;border-radius:var(--iosbk-radius);background:#E4EBF2;overflow:hidden;position:relative}
+  .backup-progress-heading-copy strong{display:block;font-size:var(--iosbk-text-md);line-height:1.4;color:var(--iosbk-ink)}
+  .backup-progress-heading-copy span{display:block;margin-top:3px;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.5}
+  .backup-progress-value{flex:none;min-width:5ch;text-align:right;color:var(--iosbk-brand);font-size:20px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .backup-overall-track{height:8px;margin-top:12px;border-radius:var(--iosbk-radius-pill);background:#E4EBF2;overflow:hidden;position:relative}
   .backup-overall-track.empty{visibility:hidden}
   .backup-status-copy{display:grid}
   .backup-status-copy>div{grid-area:1/1;min-width:0}
@@ -55,169 +36,181 @@
   .backup-status-body{flex:1;min-width:0}
   .backup-overall-fill{height:100%;border-radius:inherit;background:#2C62C6;transition:width .45s var(--iosbk-ease-soft),background-color .3s linear}
   .backup-overall-track.indeterminate .backup-overall-fill{width:34%;background:#2C62C6 linear-gradient(90deg,#A8BDE5,#2C62C6,#A8BDE5);animation:iosbkprogressscan 1.45s ease-in-out infinite}
-  .backup-current-file{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:13px}
-  .backup-current-copy{display:flex;align-items:center;gap:9px;min-width:0;color:#718090;font-size:11.5px;line-height:1.45}
-  .backup-current-icon{width:28px;height:28px;display:grid;place-items:center;flex:none;border:1px solid #D4E1F6;border-radius:var(--iosbk-radius);background:#EEF4FF;color:#2C62C6}
+  .backup-current-file{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:12px}
+  .backup-current-copy{display:flex;align-items:center;gap:9px;min-width:0;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.45}
+  .backup-current-icon{width:28px;height:28px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand)}
   .backup-current-icon .ui-icon{width:15px;height:15px}
-  .backup-current-copy strong{color:#213041;font-weight:700}
-  .backup-current-value{line-height:1.5;color:#213041;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
-  .backup-status-message{display:flex;align-items:flex-start;gap:9px;margin-top:13px;padding:11px 12px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff;color:#607181;font-size:11.5px;line-height:1.55}
-  .backup-status-message .ui-icon{width:16px;height:16px;margin-top:1px;color:#2C62C6}
-  .backup-status-message strong{color:#213041}
-  .backup-status-message.warning{border-color:#F0DBB6;background:#FBF1E2;color:#835623}.backup-status-message.warning .ui-icon{color:#B45309}.backup-status-message.warning strong{color:#714514}
-  .backup-status-message.success{border-color:#B9E2DA;background:#F1FAF7;color:#52715F}.backup-status-message.success .ui-icon,.backup-status-message.success strong{color:#2E7D5B}
-  .backup-status-message.error{border-color:#F1C9C5;background:#FFF7F6;color:#89514D}.backup-status-message.error .ui-icon,.backup-status-message.error strong{color:#9F231C}
+  .backup-current-copy strong{color:var(--iosbk-ink);font-weight:600}
+  .backup-current-value{line-height:1.5;color:var(--iosbk-ink);font-size:var(--iosbk-text-xs);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .backup-status-message{display:flex;align-items:flex-start;gap:9px;margin-top:12px;padding:11px 13px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink-secondary);font-size:var(--iosbk-text-xs);line-height:1.55}
+  .backup-status-message .ui-icon{width:16px;height:16px;margin-top:1px;color:var(--iosbk-brand)}
+  .backup-status-message strong{color:var(--iosbk-ink)}
+  .backup-status-message.warning{border-color:var(--iosbk-warning-border);background:var(--iosbk-warning-soft);color:var(--iosbk-warning-ink)}.backup-status-message.warning .ui-icon{color:var(--iosbk-warning)}.backup-status-message.warning strong{color:#714514}
+  .backup-status-message.success{border-color:var(--iosbk-success-border);background:var(--iosbk-success-soft);color:#406B58}.backup-status-message.success .ui-icon,.backup-status-message.success strong{color:var(--iosbk-success)}
+  .backup-status-message.error{border-color:var(--iosbk-danger-border);background:var(--iosbk-danger-soft);color:#89514D}.backup-status-message.error .ui-icon,.backup-status-message.error strong{color:var(--iosbk-danger-ink)}
   .backup-progress-panel[data-progress-terminal="true"] .backup-status-measure,
   .backup-progress-panel[data-progress-terminal="true"] .backup-status-copy strong,
   .backup-progress-panel[data-progress-terminal="true"] .backup-status-copy [data-i18n="progress.separator"],
   .backup-progress-panel[data-progress-terminal="true"] .backup-overall-track.empty{display:none}
   .backup-progress-panel[data-progress-terminal="true"] .backup-overall-fill{transition:background-color .3s linear;background:#7B8798}
-  .backup-progress-panel[data-progress-terminal="true"] .backup-progress-value{color:#607181}
-  .backup-progress-panel[data-progress-mode="completed"] .backup-overall-fill{background:#2E7D5B}
-  .backup-progress-panel[data-progress-mode="completed"] .backup-progress-value{color:#2E7D5B}
-  .empty-device-icon{width:60px;height:60px;margin:0 auto 16px;border-radius:var(--iosbk-radius);background:#EAF1FC;border:1px solid #C5DAF6;display:flex;align-items:center;justify-content:center;color:#2C62C6}
-  .empty-device-icon img{width:54px;height:54px;display:block;object-fit:contain}
-  .iosbk-range{-webkit-appearance:none;appearance:none;width:100%;height:5px;border-radius:var(--iosbk-radius);background:#D8E2EA;outline:none}
-  .iosbk-range::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#2C62C6;border:2px solid #fff;box-shadow:0 1px 3px rgba(35,52,68,.25);cursor:pointer}
-  .iosbk-in{border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:14px;padding:9px 12px;font-family:inherit;color:#213041;background:#fff;outline:none}
-  .iosbk-in:focus{border-color:#2C62C6;box-shadow:0 0 0 3px rgba(44,98,198,.14)}
-  /* language pill */
-  .lang-btn{height:38px;border:none;border-radius:var(--iosbk-radius);padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:#718090}
-  .lang-btn.active{background:#fff;color:#213041;box-shadow:0 1px 2px rgba(35,52,68,.12)}
-  /* toggle */
-  .tgl{width:46px;height:26px;flex:none;border-radius:999px;border:none;cursor:pointer;padding:0;position:relative;transition:background-color var(--iosbk-settle) var(--iosbk-ease-soft);background:#CAD5DE}
-  .tgl .tgl-knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(35,52,68,.3);transition:transform var(--iosbk-settle) var(--iosbk-ease);transform:translateX(0)}
-  .tgl.on .tgl-knob{transform:translateX(20px)}
-  .tgl.on.g{background:#2E7D5B}
-  .tgl.on.b{background:#2C62C6}
+  .backup-progress-panel[data-progress-terminal="true"] .backup-progress-value{color:var(--iosbk-ink-secondary)}
+  .backup-progress-panel[data-progress-mode="completed"] .backup-overall-fill{background:var(--iosbk-success)}
+  .backup-progress-panel[data-progress-mode="completed"] .backup-progress-value{color:var(--iosbk-success)}
+  .empty-state-card{padding:36px 28px 32px}
+  .empty-state-head{text-align:center;max-width:560px;margin:0 auto}
+  #emptyConnectionGuide{margin-bottom:26px}
+  .empty-device-icon{width:58px;height:58px;margin:0 auto 14px;border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);border:1px solid var(--iosbk-brand-border);display:flex;align-items:center;justify-content:center;color:var(--iosbk-brand)}
+  .empty-device-icon img{width:50px;height:50px;display:block;object-fit:contain}
+  .empty-steps-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+  .empty-step-card{background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:18px;text-align:left}
+  .empty-step-icon{width:32px;height:32px;border-radius:var(--iosbk-radius);background:var(--iosbk-surface);border:1px solid var(--iosbk-border);display:flex;align-items:center;justify-content:center;color:var(--iosbk-brand);margin-bottom:11px}
+  .empty-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:24px}
+  .iosbk-range{-webkit-appearance:none;appearance:none;width:100%;height:5px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-border);outline:none}
+  .iosbk-range::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--iosbk-brand);border:2px solid #fff;box-shadow:0 1px 3px rgba(23,40,59,.25);cursor:pointer}
   /* section nav */
-  .snav{display:inline-flex;align-items:center;gap:7px;border:none;border-radius:var(--iosbk-radius) var(--iosbk-radius) 0 0;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:#718090}
-  .snav .ui-icon{width:17px;height:17px}
-  .snav.active{background:#fff;color:#2C62C6;box-shadow:0 -1px 0 inset #2C62C6}
-  .snav.active-danger{background:#FBEBE9;color:#9F231C;box-shadow:0 -1px 0 inset #BD2C24}
+  .snav{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:var(--iosbk-radius) var(--iosbk-radius) 0 0;padding:9px 14px;font-size:var(--iosbk-text-sm);font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:var(--iosbk-ink-muted)}
+  .snav .ui-icon{width:16px;height:16px}
+  .snav.active{background:var(--iosbk-surface);color:var(--iosbk-brand);box-shadow:0 -1px 0 inset var(--iosbk-brand)}
+  .snav.active-danger{background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink);box-shadow:0 -1px 0 inset var(--iosbk-danger)}
   .remove-tab{color:#92514C}
-  .remove-tab:hover{color:#9F231C;background:#FFF7F6}
+  .remove-tab:hover{color:var(--iosbk-danger-ink);background:var(--iosbk-danger-soft)}
   .removal-icon{width:17px;height:17px;display:block;flex:none;color:inherit}
-  .remove-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
-  .reversible-tag{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border:1px solid #B9E2DA;border-radius:var(--iosbk-radius);background:#E2F3EF;color:#0B7565;font-size:11px;font-weight:700;white-space:nowrap}
-  .removal-impact-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:18px}
-  .removal-impact-item{display:flex;align-items:flex-start;gap:10px;min-height:108px;padding:13px;border:1px solid #F1C9C5;border-radius:var(--iosbk-radius);background:#FFF7F6}
-  .removal-impact-item.safe{border-color:#B9E2DA;background:#F1FAF7}
-  .removal-impact-icon{width:30px;height:30px;display:grid;place-items:center;flex:none;border:1px solid #F1C9C5;border-radius:var(--iosbk-radius);background:#fff;color:#9F231C}
-  .removal-impact-item.safe .removal-impact-icon{border-color:#B9E2DA;color:#0B7565}
-  .removal-impact-item h3{margin:1px 0 0;font-size:12.5px;line-height:1.4;color:#213041}
-  .removal-impact-item p{margin:5px 0 0;font-size:11.5px;line-height:1.55;color:#715A58}
-  .removal-impact-item.safe p{color:#4F6F60}
-  .remove-panel-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:16px;padding-top:16px;border-top:1px solid #E7EDF2}
-  .remove-panel-note{display:flex;align-items:center;gap:8px;color:#6F7E8C;font-size:12px;line-height:1.5}
-  .remove-device-button{height:40px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 15px;border:1px solid #E2B8B3;border-radius:var(--iosbk-radius);background:#fff;color:#9F231C;font-family:inherit;font-size:13px;font-weight:700;white-space:nowrap;cursor:pointer}
-  .remove-device-button:hover{background:#FFF7F6;border-color:#D69C96}
-  .remove-device-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(27,42,58,.38);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
-  .remove-device-dialog{width:min(100%,520px);max-height:92vh;overflow:auto;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff;box-shadow:0 28px 75px rgba(31,47,64,.28);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
-  .remove-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:20px 20px 0}
+  .remove-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+  .reversible-tag{height:24px;display:inline-flex;align-items:center;gap:6px;padding:0 9px;border:1px solid var(--iosbk-success-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-teal-soft);color:var(--iosbk-teal);font-size:var(--iosbk-text-2xs);font-weight:600;white-space:nowrap}
+  .reversible-tag .removal-icon{width:14px;height:14px}
+  .removal-impact-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px}
+  .removal-impact-item{display:flex;align-items:flex-start;gap:10px;min-height:100px;padding:13px;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);background:var(--iosbk-danger-soft)}
+  .removal-impact-item.safe{border-color:var(--iosbk-success-border);background:var(--iosbk-success-soft)}
+  .removal-impact-icon{width:30px;height:30px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-surface);color:var(--iosbk-danger-ink)}
+  .removal-impact-item.safe .removal-impact-icon{border-color:var(--iosbk-success-border);color:var(--iosbk-teal)}
+  .removal-impact-item h3{margin:1px 0 0;font-size:var(--iosbk-text-sm);font-weight:600;line-height:1.4;color:var(--iosbk-ink)}
+  .removal-impact-item p{margin:4px 0 0;font-size:var(--iosbk-text-xs);line-height:1.5;color:#715A58}
+  .removal-impact-item.safe p{color:#406B58}
+  .remove-panel-actions{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:16px;padding-top:14px;border-top:1px solid var(--iosbk-border-subtle)}
+  .remove-panel-note{display:flex;align-items:center;gap:8px;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.5}
+  .remove-device-button{height:var(--iosbk-btn-md-h);display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 14px;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-danger-ink);font-family:inherit;font-size:var(--iosbk-text-sm);font-weight:600;white-space:nowrap;cursor:pointer}
+  .remove-device-button:hover{background:var(--iosbk-danger-soft);border-color:#E0A7A1}
+  .remove-device-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
+  .remove-device-dialog{width:min(100%,520px);max-height:90dvh;overflow:auto;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);box-shadow:var(--iosbk-shadow-dialog);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
+  .remove-device-dialog:focus:not(:focus-visible),.removed-devices-sheet:focus:not(:focus-visible){outline:none}
+  .remove-device-dialog:focus-visible,.removed-devices-sheet:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:-2px}
+  .remove-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface)}
   .remove-dialog-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
-  .remove-dialog-title-icon{width:38px;height:38px;display:grid;place-items:center;flex:none;border:1px solid #F1C9C5;border-radius:var(--iosbk-radius);background:#FFF7F6;color:#9F231C}
-  .remove-dialog-close{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff;color:#6F7E8C;cursor:pointer}
-  .remove-dialog-body{padding:18px 20px 20px}
-  .remove-device-summary{display:flex;align-items:center;gap:11px;padding:12px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F3F7FA}
-  .remove-device-summary-icon{width:38px;height:38px;display:grid;place-items:center;flex:none;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#fff;color:#2356B8}
-  .remove-impact-list{display:grid;gap:11px;margin:17px 0 0;padding:0;list-style:none}
-  .remove-impact-list li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:9px;align-items:start;font-size:12.5px;line-height:1.5;color:#213041}
-  .remove-impact-list li>span:first-child{width:26px;height:26px;display:grid;place-items:center;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8}
-  .remove-impact-list li.safe>span:first-child{background:#E2F3EF;color:#0B7565}
-  .remove-impact-list small{display:block;margin-top:2px;color:#718090;font-size:11.5px;line-height:1.5}
-  .remove-recovery-note{margin-top:17px;padding:11px 12px;border:1px solid #B9E2DA;border-radius:var(--iosbk-radius);background:#F1FAF7;color:#406B58;font-size:12px;line-height:1.55}
-  .remove-dialog-actions{display:flex;justify-content:flex-end;gap:9px;padding:14px 20px;border-top:1px solid #E7EDF2;background:#FBFCFD}
-  .remove-dialog-actions button{height:40px;padding:0 16px;border-radius:var(--iosbk-radius);font-family:inherit;font-size:13px;font-weight:700;cursor:pointer}
-  .remove-dialog-cancel{border:1px solid #D8E2EA;background:#fff;color:#405162}
-  .remove-dialog-confirm{border:1px solid #9F231C;background:#9F231C;color:#fff;min-width:132px}
-  .remove-dialog-confirm:disabled{border-color:#D8E2EA;background:#F3F7FA;color:#ADB9C2;cursor:not-allowed}
-  .backup-hold-banner{margin:0 20px 16px;padding:10px 14px;background:#FFF8EB;border:1px solid #EEDAB4;border-radius:var(--iosbk-radius);color:#78521E;font-size:13px;line-height:1.8}
-  .backup-control-link{display:inline;border:0;background:none;padding:0;margin-left:6px;color:#2C62C6;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .remove-dialog-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
+  .remove-dialog-close{width:34px;height:34px;padding:0;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink-muted);cursor:pointer}
+  .remove-dialog-close:hover{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink);border-color:var(--iosbk-border-strong)}
+  .remove-dialog-body{padding:20px 22px}
+  .remove-device-summary{display:flex;align-items:center;gap:11px;padding:12px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-subtle)}
+  .remove-device-summary-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-brand-text)}
+  .remove-impact-list{display:grid;gap:11px;margin:16px 0 0;padding:0;list-style:none}
+  .remove-impact-list li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:9px;align-items:start;font-size:var(--iosbk-text-sm);line-height:1.5;color:var(--iosbk-ink)}
+  .remove-impact-list li>span:first-child{width:26px;height:26px;display:grid;place-items:center;border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
+  .remove-impact-list li.safe>span:first-child{background:var(--iosbk-teal-soft);color:var(--iosbk-teal)}
+  .remove-impact-list small{display:block;margin-top:2px;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.5}
+  .remove-recovery-note{margin-top:16px;padding:11px 13px;border:1px solid var(--iosbk-success-border);border-radius:var(--iosbk-radius);background:var(--iosbk-success-soft);color:#406B58;font-size:var(--iosbk-text-xs);line-height:1.55}
+  .remove-dialog-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:14px 22px;border-top:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface-muted)}
+  .remove-dialog-actions button{height:var(--iosbk-btn-md-h);padding:0 16px;border-radius:var(--iosbk-radius);font-family:inherit;font-size:var(--iosbk-text-sm);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+  .remove-dialog-cancel{border:1px solid var(--iosbk-border);background:var(--iosbk-surface);color:var(--iosbk-ink)}
+  .remove-dialog-cancel:hover:not(:disabled){background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
+  .remove-dialog-confirm{border:1px solid var(--iosbk-danger);background:var(--iosbk-danger);color:#fff;min-width:124px}
+  .remove-dialog-confirm:hover:not(:disabled){background:var(--iosbk-danger-hover);border-color:var(--iosbk-danger-hover)}
+  .remove-dialog-confirm:disabled{border-color:var(--iosbk-border);background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-faint);cursor:not-allowed}
+  .backup-hold-banner{margin:0 20px 16px;padding:11px 14px;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);color:var(--iosbk-warning-ink);font-size:var(--iosbk-text-sm);line-height:1.7}
+  .backup-control-link{display:inline;border:0;background:none;padding:0;margin-left:6px;color:var(--iosbk-brand);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
   .backup-control-link:disabled{opacity:.55;cursor:not-allowed}
-  .backup-control-link:focus-visible{outline:2px solid #2C62C6;outline-offset:3px;border-radius:2px}
-  .backup-control-error{color:#9F231C}
-  /* top-bar menu */
-  .menu-item{display:flex;gap:11px;align-items:flex-start;width:100%;text-align:left;padding:9px 11px;border-radius:var(--iosbk-radius);background:none;border:none;cursor:pointer;font-family:inherit;color:#27384A;text-decoration:none}
-  .menu-item:hover{background:#F3F7FA}
-  .menu-count{min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;margin-left:auto;padding:0 7px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700}
-  .removed-devices-overlay{position:fixed;inset:0;z-index:72;display:flex;justify-content:flex-end;background:rgba(27,42,58,.38);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
-  .removed-devices-sheet{width:min(100%,500px);height:100%;display:flex;flex-direction:column;border-left:1px solid #D8E2EA;background:#fff;box-shadow:-24px 0 60px rgba(31,47,64,.22);animation:iosbksheetin var(--iosbk-settle) var(--iosbk-ease)}
-  .removed-devices-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:20px;border-bottom:1px solid #E7EDF2}
+  .backup-control-link:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:3px;border-radius:2px}
+  .backup-control-error{color:var(--iosbk-danger-ink)}
+  /* 已移除设备抽屉（与 .console-drawer 统一 580px / 34px关闭钮 / 18px 22px 头部） */
+  .removed-devices-overlay{position:fixed;inset:0;z-index:72;display:flex;justify-content:flex-end;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
+  .removed-devices-sheet{width:min(100%,580px);height:100%;display:flex;flex-direction:column;border-left:1px solid var(--iosbk-border);background:var(--iosbk-surface);box-shadow:-20px 0 60px rgba(23,40,59,.22);animation:iosbksheetin var(--iosbk-settle) var(--iosbk-ease)}
+  .removed-devices-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle)}
   .removed-devices-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
-  .removed-devices-title-icon{width:38px;height:38px;display:grid;place-items:center;flex:none;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8}
-  .removed-devices-close{width:38px;height:38px;display:grid;place-items:center;flex:none;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff;color:#607181;cursor:pointer}
-  .removed-devices-body{flex:1;overflow:auto;padding:18px 20px 24px}
-  .removed-devices-state{padding:32px 18px;border:1px dashed #D8E2EA;border-radius:var(--iosbk-radius);background:#F8FAFC;color:#718090;text-align:center;font-size:13px;line-height:1.55}
-  .removed-device-card{padding:15px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff;box-shadow:0 10px 26px -24px rgba(35,52,68,.4)}
+  .removed-devices-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
+  .removed-devices-close{width:34px;height:34px;padding:0;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink-muted);cursor:pointer}
+  .removed-devices-close:hover{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink);border-color:var(--iosbk-border-strong)}
+  .removed-devices-body{flex:1;overflow:auto;padding:20px 22px 24px}
+  .removed-devices-state{padding:28px 18px;border:1px dashed var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-muted);color:var(--iosbk-ink-muted);text-align:center;font-size:var(--iosbk-text-sm);line-height:1.55}
+  .removed-device-card{padding:16px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);box-shadow:var(--iosbk-shadow-bar)}
   .removed-device-card+.removed-device-card{margin-top:12px}
   .removed-device-main{display:flex;align-items:flex-start;gap:11px}
-  .removed-device-icon{width:42px;height:42px;display:grid;place-items:center;flex:none;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8}
+  .removed-device-icon{width:40px;height:40px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
   .removed-device-copy{min-width:0;flex:1}
-  .removed-device-status{display:inline-flex;align-items:center;gap:6px;margin-top:8px;color:#0B7565;font-size:11.5px;font-weight:700}
+  .removed-device-status{display:inline-flex;align-items:center;gap:6px;margin-top:6px;color:var(--iosbk-teal);font-size:var(--iosbk-text-xs);font-weight:600}
   .removed-device-metadata{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
-  .removed-device-meta{min-width:0;padding:9px 10px;border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);background:#F8FAFC}
-  .removed-device-meta-label{display:block;color:#96A3AE;font-size:10.5px;line-height:1.35}
-  .removed-device-meta-value{display:block;margin-top:3px;color:#405162;font-size:11.5px;line-height:1.45;overflow-wrap:anywhere}
-  .removed-device-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:13px;border-top:1px solid #E7EDF2}
-  .removed-device-info{color:#718090;font-size:11.5px;line-height:1.45}
-  .removed-device-restore{height:38px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 13px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#fff;color:#2356B8;font-family:inherit;font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer}
-  .removed-device-restore:disabled{border-color:#D8E2EA;background:#F3F7FA;color:#ADB9C2;cursor:not-allowed}
-  /* unsaved (dirty) indicator */
-  @keyframes iosbkdirty{0%,100%{box-shadow:0 0 0 3px rgba(224,146,47,.32)}50%{box-shadow:0 0 0 6px rgba(224,146,47,.10)}}
-  .dirty-hint{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:#B45309}
-  .dirty-hint .ddot{width:7px;height:7px;border-radius:50%;background:#E0922F;animation:iosbkpulse 1.4s ease-in-out infinite}
-  .save-dirty{animation:iosbkdirty 1.5s ease-in-out infinite}
+  .removed-device-meta{min-width:0;padding:9px 10px;border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-surface-muted)}
+  .removed-device-meta-label{display:block;color:var(--iosbk-ink-faint);font-size:var(--iosbk-text-2xs);line-height:1.35}
+  .removed-device-meta-value{display:block;margin-top:3px;color:var(--iosbk-ink-secondary);font-size:var(--iosbk-text-xs);line-height:1.45;overflow-wrap:anywhere}
+  .removed-device-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--iosbk-border-subtle)}
+  .removed-device-info{color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.45;margin-right:auto;min-width:140px}
+  .removed-device-restore{height:var(--iosbk-btn-sm-h);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 11px;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-family:inherit;font-size:var(--iosbk-text-xs);font-weight:600;white-space:nowrap;cursor:pointer}
+  .removed-device-restore:hover:not(:disabled){background:#DCE8FA;border-color:#AFCBF2}
+  .removed-device-restore:disabled{border-color:var(--iosbk-border);background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-faint);cursor:not-allowed}
   /* 交互反馈：状态切换走短过渡，主操作只保留亮度与阴影反馈以避免状态切换配色闪烁 */
-  .snav,.lang-btn,.menu-item,.remove-device-button,.remove-dialog-close,.remove-dialog-cancel,.remove-dialog-confirm,.removed-devices-close,.removed-device-restore{transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,box-shadow var(--iosbk-settle) var(--iosbk-ease-soft),transform var(--iosbk-quick) var(--iosbk-ease)}
+  .snav,.menu-item,.remove-device-button,.remove-dialog-close,.remove-dialog-cancel,.remove-dialog-confirm,.removed-devices-close,.removed-device-restore,.connector-disconnect-btn,.connector-copy-btn{transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,box-shadow var(--iosbk-settle) var(--iosbk-ease-soft),transform var(--iosbk-quick) var(--iosbk-ease)}
   .backup-action{transition:filter var(--iosbk-quick) linear,box-shadow var(--iosbk-settle) var(--iosbk-ease-soft)}
   .backup-action:not(:disabled):hover{filter:brightness(.96)}
   .backup-action:not(:disabled):active{filter:brightness(.92);box-shadow:inset 0 1px 2px rgba(16,36,59,.22)}
+  /* 任务工具栏与日志按钮（严格 32px 紧凑尺寸） */
+  .jobs-button{height:var(--iosbk-btn-sm-h);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 11px;border:1px solid var(--iosbk-border);background:var(--iosbk-surface);color:var(--iosbk-ink);border-radius:var(--iosbk-radius);font-family:inherit;font-size:var(--iosbk-text-xs);font-weight:600;cursor:pointer;text-decoration:none}
+  .jobs-button:hover:not(:disabled){background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
+  .jobs-button:disabled{opacity:.5;cursor:wait}
+  .jobs-button:focus-visible,.jobs-advanced summary:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:2px}
+  .jobs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
+  .jobs-toolbar h3{margin:0;font-size:var(--iosbk-text-lg);font-weight:700}
+  .jobs-note{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.6;margin:4px 0}
+  .jobs-advanced{padding:12px 14px;border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);margin-bottom:16px;font-size:var(--iosbk-text-sm)}
+  .jobs-advanced summary{cursor:pointer;margin-bottom:10px;color:var(--iosbk-ink-secondary)}
+  .jobs-warning{padding:11px 13px;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);font-size:var(--iosbk-text-xs);color:var(--iosbk-warning-ink);line-height:1.65;margin:10px 0}
+  .backup-control-row{padding:0 20px}
+  .jobs-select{display:block;width:100%;margin:8px 0 14px}
+  .jobs-summary{padding:16px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-muted);margin:14px 0}
+  .jobs-summary strong{font-size:var(--iosbk-text-lg);color:var(--iosbk-ink)}
+  .jobs-summary p{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-secondary);margin:6px 0 0}
+  .jobs-events{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;border:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface-muted);border-radius:var(--iosbk-radius);padding:14px;font:var(--iosbk-text-xs)/1.85 var(--iosbk-font-mono);color:var(--iosbk-ink-secondary)}
+  /* 添加设备弹窗（统一 580px / 32px 行内按钮 / 38px 底部按钮） */
+  .connector-dialog{width:min(100%,580px)}
+  .connector-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
+  .connector-platform-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+  .connector-platform-card{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:14px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink);font-family:inherit;cursor:pointer;transition:border-color var(--iosbk-quick) linear,background-color var(--iosbk-quick) linear,box-shadow var(--iosbk-quick) linear}
+  .connector-platform-card:hover,.connector-platform-card:focus-visible{border-color:var(--iosbk-brand);background:#F8FBFF;box-shadow:0 0 0 3px var(--iosbk-brand-ring);outline:none}
+  .connector-platform-icon{width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand);margin-bottom:10px}
+  .connector-platform-name{font-size:var(--iosbk-text-md);font-weight:700;color:var(--iosbk-ink);line-height:1.3}
+  .connector-platform-desc{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.5;margin-top:4px}
+  .connector-session-box{margin-top:14px;padding:12px 14px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-subtle);font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-secondary);line-height:1.55}
+  .connector-active-box{margin-bottom:14px;padding:12px 14px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-muted)}
+  .connector-active-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .connector-active-count{min-width:22px;height:22px;padding:0 7px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-size:var(--iosbk-text-2xs);font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+  .connector-active-count.is-empty{background:#E8EEF3;color:var(--iosbk-ink-muted)}
+  .connector-active-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+  .connector-active-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface)}
+  .connector-active-main{display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1}
+  .connector-active-dot{width:8px;height:8px;border-radius:50%;background:var(--iosbk-success);flex:none;margin-top:5px}
+  .connector-active-title{font-size:var(--iosbk-text-sm);font-weight:600;color:var(--iosbk-ink);line-height:1.4;word-break:break-word}
+  .connector-active-meta{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-secondary);line-height:1.5;margin-top:3px;word-break:break-word}
+  .connector-active-pill{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-size:var(--iosbk-text-2xs);font-weight:600;margin-left:6px;vertical-align:middle}
+  .connector-disconnect-btn{height:var(--iosbk-btn-sm-h);padding:0 11px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-danger-ink);font-family:inherit;font-size:var(--iosbk-text-xs);font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;flex:none}
+  .connector-disconnect-btn:hover:not(:disabled){background:var(--iosbk-danger-soft);border-color:#E0A7A1}
+  .connector-disconnect-btn:disabled{opacity:.6;cursor:wait}
+  .connector-cmd-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px 10px 9px 12px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-muted)}
+  .connector-cmd-code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:var(--iosbk-text-xs)/1.6 var(--iosbk-font-mono);color:var(--iosbk-ink)}
+  .connector-copy-btn{height:var(--iosbk-btn-sm-h);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 11px;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-brand-text);font-family:inherit;font-size:var(--iosbk-text-xs);font-weight:600;white-space:nowrap;cursor:pointer;flex:none}
+  .connector-copy-btn:hover{background:var(--iosbk-brand-soft)}
+  .connector-pending-box{display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:12px 14px;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-size:var(--iosbk-text-xs);line-height:1.55}
+  .connector-warning-box{margin-top:12px;padding:11px 14px;border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);background:var(--iosbk-warning-soft);color:var(--iosbk-warning-ink);font-size:var(--iosbk-text-xs);line-height:1.55}
+  .connector-warning-detail{margin:6px 0 0;padding:8px 10px;border-radius:var(--iosbk-radius-sm);background:var(--iosbk-surface);border:1px solid var(--iosbk-warning-border);color:var(--iosbk-ink-secondary);font:var(--iosbk-text-2xs)/1.55 var(--iosbk-font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+  .connector-result-card{padding:16px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-muted)}
+  .connector-result-card.success{border-color:var(--iosbk-success-border);background:var(--iosbk-success-soft);color:var(--iosbk-success)}
+  .connector-result-card.failed{border-color:var(--iosbk-danger-border);background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
+  .connector-primary-btn{border:1px solid var(--iosbk-brand);background:var(--iosbk-brand);color:#fff}
   @media(max-width:700px){
-    .removal-impact-grid{grid-template-columns:1fr}.removal-impact-item{min-height:0}.remove-panel-actions{align-items:stretch;flex-direction:column}.remove-device-button{width:100%}
-    .remove-device-overlay{align-items:flex-end;padding:0}.remove-device-dialog{width:100%;border-radius:var(--iosbk-radius) var(--iosbk-radius) 0 0}.remove-dialog-actions button{flex:1;padding-inline:8px}
+    .empty-steps-grid,.connector-platform-grid,.removal-impact-grid{grid-template-columns:1fr}
+    .removal-impact-item{min-height:0}.remove-panel-actions{align-items:stretch;flex-direction:column}.remove-device-button{width:100%}
+    .remove-device-overlay{align-items:flex-end;padding:0}.remove-device-dialog,.connector-dialog{width:100%;border-radius:var(--iosbk-radius) var(--iosbk-radius) 0 0}.remove-dialog-actions button{flex:1;padding-inline:8px}
     .removed-devices-sheet{width:100%;border-left:0}
     .removed-device-metadata{grid-template-columns:1fr}
     .device-name{max-width:70vw}.backup-progress-heading{align-items:flex-start}.backup-current-file{align-items:flex-start;flex-direction:column}.backup-current-value{padding-left:37px;white-space:normal}
   }
   @media(prefers-reduced-motion:reduce){.backup-overall-fill{transition:none!important}.backup-overall-track.indeterminate .backup-overall-fill{animation:none;transform:translateX(95%)}*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}.spin{animation-duration:1s!important;animation-iteration-count:infinite!important}}
-
-  .jobs-button{display:inline-flex;align-items:center;padding:8px 12px;border:1px solid #D8E2EA;background:#fff;color:#2C62C6;border-radius:9px;font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;text-decoration:none}.jobs-button:disabled{opacity:.5;cursor:wait}.jobs-button:focus-visible,.jobs-advanced summary:focus-visible{outline:2px solid #2C62C6;outline-offset:3px}.jobs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}.jobs-toolbar h3{margin:0;font-size:16px}.jobs-note{font-size:12px;color:#718090;line-height:1.6;margin:6px 0}.jobs-advanced{padding:12px 14px;border:1px solid #E7EDF2;border-radius:9px;margin-bottom:18px;font-size:13px}.jobs-advanced summary{cursor:pointer;margin-bottom:10px;color:#526778}.jobs-warning{padding:10px 13px;background:#FBF1E2;border:1px solid #F0DBB6;border-radius:9px;font-size:12.5px;color:#8A5A12;line-height:1.7;margin:10px 0}.backup-control-row{padding:0 20px}.jobs-select{display:block;width:100%;margin:8px 0 14px}.jobs-summary{padding:16px;border:1px solid #D8E2EA;border-radius:9px;background:#F7FAFC;margin:14px 0}.jobs-summary strong{font-size:16px;color:#213041}.jobs-summary p{font-size:12.5px;color:#607181;margin:8px 0 0}.jobs-events{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;border:1px solid #E7EDF2;background:#F7FAFC;border-radius:9px;padding:14px;font:12px/1.9 ui-monospace,monospace;color:#40566A}
-  .connector-dialog{width:min(100%,560px)}
-  .connector-title-icon{width:38px;height:38px;display:grid;place-items:center;flex:none;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8}
-  .connector-platform-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
-  .connector-platform-card{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:14px 13px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff;color:#213041;font-family:inherit;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
-  .connector-platform-card:hover,.connector-platform-card:focus-visible{border-color:#2C62C6;background:#F8FBFF;box-shadow:0 0 0 3px rgba(44,98,198,.12);outline:none}
-  .connector-platform-icon{width:32px;height:32px;display:grid;place-items:center;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2C62C6;margin-bottom:10px}
-  .connector-platform-name{font-size:14px;font-weight:700;color:#213041;line-height:1.3}
-  .connector-platform-desc{font-size:11.5px;color:#6F7E8C;line-height:1.5;margin-top:5px}
-  .connector-session-box{margin-top:16px;padding:12px 13px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F3F7FA;font-size:12.5px;color:#405162;line-height:1.55}
-  .connector-active-box{margin-bottom:14px;padding:11px 13px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F8FAFC}
-  .connector-active-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-  .connector-active-count{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
-  .connector-active-count.is-empty{background:#E8EEF3;color:#6F7E8C}
-  .connector-active-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
-  .connector-active-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 11px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#fff}
-  .connector-active-main{display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1}
-  .connector-active-dot{width:8px;height:8px;border-radius:50%;background:#1E8E5A;flex:none;margin-top:5px}
-  .connector-active-title{font-size:13px;font-weight:700;color:#213041;line-height:1.35;word-break:break-word}
-  .connector-active-meta{font-size:11.5px;color:#526778;line-height:1.5;margin-top:3px;word-break:break-word}
-  .connector-active-pill{display:inline-block;padding:1px 6px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:600;margin-left:6px;vertical-align:middle}
-  .connector-disconnect-btn{height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #E2C2BE;border-radius:var(--iosbk-radius);background:#fff;color:#A63D33;font-family:inherit;font-size:12px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;flex:none}
-  .connector-disconnect-btn:hover:not(:disabled){background:#FDF2F1}
-  .connector-disconnect-btn:disabled{opacity:.6;cursor:wait}
-  .connector-cmd-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F7FAFC}
-  .connector-cmd-code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:12.5px/1.6 'IBM Plex Mono',ui-monospace,monospace;color:#213041}
-  .connector-copy-btn{height:34px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#fff;color:#2C62C6;font-family:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
-  .connector-copy-btn:hover{background:#EAF1FC}
-  .connector-pending-box{display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:12px 13px;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:12.5px;line-height:1.55}
-  .connector-warning-box{margin-top:12px;padding:11px 13px;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);background:#FBF1E2;color:#8A5A12;font-size:12px;line-height:1.55}
-  .connector-warning-detail{margin:6px 0 0;padding:8px 10px;border-radius:var(--iosbk-radius);background:#fff;border:1px solid #F0DBB6;color:#405162;font:11.5px/1.55 'IBM Plex Mono',ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-  .connector-result-card{padding:16px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#F8FAFC}
-  .connector-result-card.success{border-color:#B9E2DA;background:#F1FAF7;color:#2E7D5B}
-  .connector-result-card.failed{border-color:#F1C9C5;background:#FFF7F6;color:#9F231C}
-  .connector-primary-btn{border:1px solid #2C62C6;background:#2C62C6;color:#fff}
-  @media(max-width:700px){.connector-platform-grid{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="/static/backup-browser.css?v={{.Version}}">
 <link rel="stylesheet" href="/static/backup-history.css?v={{.Version}}">
@@ -233,73 +226,86 @@
 <script src="/static/backup-checks.js?v={{.Version}}"></script>
 </head>
 <body>
-<div style="min-height:100vh;padding:22px 16px 64px">
-<div style="max-width:1120px;margin:0 auto">
+<div class="iosbk-page">
+<div class="iosbk-container">
 
   <!-- ===================== TOP BAR ===================== -->
-  <div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);box-shadow:0 1px 2px rgba(35,52,68,.04);padding:16px 18px;margin-bottom:14px">
-    <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between">
-      <div style="display:flex;align-items:center;gap:13px;min-width:0">
+  <header class="iosbk-topbar">
+    <div class="iosbk-topbar-main">
+      <div class="iosbk-brand">
         <span class="iosbk-brand-logo" aria-hidden="true"><img src="/static/logo-mark.png" alt=""></span>
-        <div style="min-width:0">
-          <div style="font-size:18px;font-weight:700;letter-spacing:-.01em;line-height:1.15" data-i18n="app.title">{{t $.Locale "app.title"}}</div>
-          <div style="font-size:12.5px;color:#6F7E8C;margin-top:2px;line-height:1.3" data-i18n="app.subtitle">{{t $.Locale "app.subtitle"}}</div>
+        <div class="iosbk-brand-copy">
+          <div class="iosbk-brand-title" data-i18n="app.title">{{t $.Locale "app.title"}}</div>
+          <div class="iosbk-brand-sub" data-i18n="app.subtitle">{{t $.Locale "app.subtitle"}}</div>
         </div>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-inline-start:auto">
-        <div class="language-switch" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
-          <button class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
-          <button class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
-        </div>
-        <div style="position:relative">
-          <button id="menuBtn" class="toolbar-icon-btn" onclick="toggleMenu(event)" data-i18n-title="menu.title" style="display:inline-flex;align-items:center;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:500;cursor:pointer;font-family:inherit" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
-          <div id="menuDropdown" class="hidden" style="position:absolute;right:0;top:calc(100% + 6px);z-index:50;background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);box-shadow:0 12px 28px -12px rgba(35,52,68,.3);padding:6px;min-width:248px">
+      <div class="iosbk-topbar-actions">
+        <div class="menu-wrap">
+          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-controls="menuDropdown" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
+          <div id="menuDropdown" class="hidden menu-dropdown">
+            <div class="menu-lang-row">
+              <span class="menu-lang-label">Language · 语言</span>
+              <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
+                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+              </div>
+            </div>
+            <div class="menu-sep"></div>
             {{if .ConnectorEnabled}}
             <button id="addDeviceMenuItem" type="button" onclick="openConnectorModal()" class="menu-item">
-              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#EAF1FC;color:#2356B8"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
-              <span style="min-width:0"><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="connector.menuTitle">{{t $.Locale "connector.menuTitle"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="connector.menuHint">{{t $.Locale "connector.menuHint"}}</span></span>
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="connector.menuTitle">{{t $.Locale "connector.menuTitle"}}</span><span class="menu-item-hint" data-i18n="connector.menuHint">{{t $.Locale "connector.menuHint"}}</span></span>
             </button>
             {{end}}
             <button id="removedDevicesMenuItem" type="button" onclick="openRemovedDevicesDrawer()" class="menu-item">
-              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#EAF1FC;color:#2356B8"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg></span>
-              <span style="min-width:0"><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="removed.title">{{t $.Locale "removed.title"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="removed.menuHint">{{t $.Locale "removed.menuHint"}}</span></span>
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="removed.title">{{t $.Locale "removed.title"}}</span><span class="menu-item-hint" data-i18n="removed.menuHint">{{t $.Locale "removed.menuHint"}}</span></span>
               <span id="removedDeviceCountBadge" class="menu-count hidden">0</span>
             </button>
-            <button type="button" class="menu-item" data-console-action="deployment"><span data-i18n="console.deployment">{{t $.Locale "console.deployment"}}</span></button>
+            <div class="menu-sep"></div>
             <a href="/onboarding" class="menu-item">
-              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#EAF1FC;color:#2356B8"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-guide"></use></svg></span>
-              <span><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="menu.onboarding">{{t $.Locale "menu.onboarding"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="menu.onboardingHint">{{t $.Locale "menu.onboardingHint"}}</span></span>
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-guide"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.onboarding">{{t $.Locale "menu.onboarding"}}</span><span class="menu-item-hint" data-i18n="menu.onboardingHint">{{t $.Locale "menu.onboardingHint"}}</span></span>
             </a>
             <a href="/notifications" class="menu-item">
-              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#EAF1FC;color:#2356B8"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-bell"></use></svg></span>
-              <span><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="header.notifications">{{t $.Locale "header.notifications"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="menu.notifHint">{{t $.Locale "menu.notifHint"}}</span></span>
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-bell"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="header.notifications">{{t $.Locale "header.notifications"}}</span><span class="menu-item-hint" data-i18n="menu.notifHint">{{t $.Locale "menu.notifHint"}}</span></span>
             </a>
-            <button onclick="refreshDevices();closeMenu()" class="menu-item">
-              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#F3F7FA;color:#607181"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg></span>
-              <span><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="header.refresh">{{t $.Locale "header.refresh"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="menu.refreshHint">{{t $.Locale "menu.refreshHint"}}</span></span>
+            <div class="menu-sep"></div>
+            <button type="button" onclick="refreshDevices();closeMenu()" class="menu-item">
+              <span class="menu-item-icon neutral"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="header.refresh">{{t $.Locale "header.refresh"}}</span><span class="menu-item-hint" data-i18n="menu.refreshHint">{{t $.Locale "menu.refreshHint"}}</span></span>
             </button>
-            <button onclick="restartConnection();closeMenu()" class="menu-item">
-              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#FBF1E2;color:#9A5B12"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-reconnect"></use></svg></span>
-              <span><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="header.restart">{{t $.Locale "header.restart"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="header.restartHint">{{t $.Locale "header.restartHint"}}</span></span>
+            <button type="button" onclick="restartConnection();closeMenu()" class="menu-item">
+              <span class="menu-item-icon warning"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-reconnect"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="header.restart">{{t $.Locale "header.restart"}}</span><span class="menu-item-hint" data-i18n="header.restartHint">{{t $.Locale "header.restartHint"}}</span></span>
             </button>
             {{if .AuthEnabled}}
-            <button data-logout-control onclick="logoutSession();closeMenu()" class="menu-item">
-              <span style="width:30px;height:30px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:#FBEBE9;color:#9F231C"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-log-out"></use></svg></span>
-              <span><span style="font-size:13.5px;font-weight:600;display:block" data-i18n="menu.logout">{{t $.Locale "menu.logout"}}</span><span style="font-size:11.5px;color:#718090;line-height:1.4;display:block;margin-top:2px" data-i18n="menu.logoutHint">{{t $.Locale "menu.logoutHint"}}</span></span>
+            <button type="button" data-logout-control onclick="logoutSession();closeMenu()" class="menu-item">
+              <span class="menu-item-icon danger"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-log-out"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.logout">{{t $.Locale "menu.logout"}}</span><span class="menu-item-hint" data-i18n="menu.logoutHint">{{t $.Locale "menu.logoutHint"}}</span></span>
             </button>
             {{end}}
+            <div class="menu-sep"></div>
+            <div class="menu-meta-row">
+              <span data-i18n="term.deployment_tz.title">{{t $.Locale "term.deployment_tz.title"}}</span>
+              <span class="menu-meta-value"><span>{{.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span>
+            </div>
           </div>
         </div>
       </div>
     </div>
-    <div style="display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:13px;padding-top:12px;border-top:1px solid #E7EDF2;font-size:12.5px;color:#6F7E8C">
-      <span style="display:inline-flex;align-items:center;gap:7px"><span id="autoDot" style="width:8px;height:8px;border-radius:50%;background:#2E7D5B;animation:iosbkpulse 1.6s ease-in-out infinite"></span><span id="autoText">{{t $.Locale "header.autoOn"}}</span><button id="autoToggle" onclick="toggleAutoRefresh()" style="background:none;border:none;color:#2C62C6;font-weight:600;cursor:pointer;font-size:12.5px;font-family:inherit;padding:0 0 0 2px">{{t $.Locale "header.pauseAuto"}}</button></span>
-      <span style="display:inline-flex;align-items:center;gap:6px"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</span></span>
-      <span style="margin-left:auto;color:#96A3AE"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
+    <div class="iosbk-topbar-meta">
+      <div class="iosbk-row2-left">
+        <span class="iosbk-meta-status"><span id="autoDot" style="width:8px;height:8px;border-radius:50%;background:var(--iosbk-success);animation:iosbkpulse 1.6s ease-in-out infinite"></span><span id="autoText">{{t $.Locale "header.autoOn"}}</span><button id="autoToggle" type="button" onclick="toggleAutoRefresh()" style="background:none;border:0;color:var(--iosbk-brand);font-weight:600;cursor:pointer;font-size:var(--iosbk-text-xs);font-family:inherit;padding:0 0 0 2px">{{t $.Locale "header.pauseAuto"}}</button></span>
+      </div>
+      <div class="iosbk-row2-right">
+        <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
+      </div>
     </div>
-  </div>
+  </header>
 
-  <div id="connectionHealth" class="hidden" role="status" aria-live="polite" style="margin-bottom:14px;padding:14px 18px;border:1px solid #E7CB9A;border-radius:var(--iosbk-radius);background:#FFF8EB;color:#78521E;font-size:14px;line-height:1.6"></div>
+  <div id="connectionHealth" class="hidden" role="status" aria-live="polite" style="margin-bottom:14px;padding:12px 16px;border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);background:var(--iosbk-warning-soft);color:var(--iosbk-warning-ink);font-size:var(--iosbk-text-sm);line-height:1.6"></div>
 
   {{if .Devices}}
   <!-- ===================== DEVICE LIST ===================== -->
@@ -320,20 +326,20 @@
           <div id="itile-{{$d.UDID}}" class="device-icon-tile" style="{{if eq $conn "usb"}}background:#EAF1FC;border:1px solid #C5DAF6;color:#2356B8;{{else if eq $conn "wifi"}}background:#E2F3EF;border:1px solid #B9E2DA;color:#0B7565;{{else}}background:#F3F7FA;border:1px solid #D8E2EA;color:#96A3AE;{{end}}"><svg class="device-icon-svg" viewBox="0 0 28 28" aria-hidden="true">{{if $isPad}}<rect x="4.5" y="2.5" width="19" height="23" rx="2.8" fill="none" stroke="currentColor" stroke-width="2.2"></rect><circle cx="14" cy="22.3" r="1" fill="currentColor"></circle>{{else}}<rect x="7" y="2.5" width="14" height="23" rx="3" fill="none" stroke="currentColor" stroke-width="2.2"></rect><path d="M11.3 5.4h5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path><circle cx="14" cy="22.3" r="1" fill="currentColor"></circle>{{end}}</svg></div>
           <div style="flex:1;min-width:180px">
             <div class="device-heading-row">
-              <span id="name-{{$d.UDID}}" class="device-name" style="font-size:17px;font-weight:700;letter-spacing:-.01em;{{if eq $conn "offline"}}color:#96A3AE;{{else}}color:#213041;{{end}}">{{$d.Name}}</span>
-              <span id="battery-{{$d.UDID}}" class="device-battery">{{if and $d.IsOnline (not $d.PresenceUnknown)}}<svg class="battery-icon" viewBox="0 0 20 12" aria-hidden="true" style="color:{{if $d.IsCharging}}#2E7D5B{{else if le $d.BatteryLevel 20}}#BD2C24{{else}}#718090{{end}}"><rect x="0.75" y="0.75" width="16" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"></rect><path d="M18.25 4v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path><rect x="3" y="3" width="11" height="6" rx="1" fill="currentColor" opacity=".24"></rect></svg>{{$d.BatteryLevel}}%{{if $d.IsCharging}}<span style="color:#2E7D5B;font-weight:600">· <span data-i18n="battery.charging">{{t $.Locale "battery.charging"}}</span></span>{{end}}{{end}}</span>
+              <span id="name-{{$d.UDID}}" class="device-name" style="font-size:var(--iosbk-text-lg);font-weight:700;letter-spacing:-.01em;{{if eq $conn "offline"}}color:var(--iosbk-ink-faint);{{else}}color:var(--iosbk-ink);{{end}}">{{$d.Name}}</span>
+              <span id="battery-{{$d.UDID}}" class="device-battery">{{if and $d.IsOnline (not $d.PresenceUnknown)}}<svg class="battery-icon" viewBox="0 0 20 12" aria-hidden="true" style="color:{{if $d.IsCharging}}var(--iosbk-success){{else if le $d.BatteryLevel 20}}var(--iosbk-danger-ink){{else}}var(--iosbk-ink-muted){{end}}"><rect x="0.75" y="0.75" width="16" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"></rect><path d="M18.25 4v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path><rect x="3" y="3" width="11" height="6" rx="1" fill="currentColor" opacity=".24"></rect></svg>{{$d.BatteryLevel}}%{{if $d.IsCharging}}<span style="color:var(--iosbk-success);font-weight:600">· <span data-i18n="battery.charging">{{t $.Locale "battery.charging"}}</span></span>{{end}}{{end}}</span>
             </div>
-            <div style="font-size:12.5px;color:#718090;margin-top:3px"><span data-i18n="device.model">{{t $.Locale "device.model"}}</span> · {{$d.DeviceType}}</div>
-            <div style="font-size:12.5px;color:#6F7E8C;margin-top:4px;display:flex;align-items:center;gap:5px;flex-wrap:wrap"><svg class="ui-icon" style="width:13px;height:13px;color:#96A3AE" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="device.lastBackup">{{t $.Locale "device.lastBackup"}}</span> · <span id="lastbackup-{{$d.UDID}}">{{if $d.LastBackup.IsZero}}<span data-i18n="device.never">{{t $.Locale "device.never"}}</span>{{else}}<time data-time="{{$d.LastBackup.Format "2006-01-02T15:04:05Z07:00"}}">{{$d.LastBackup.Format "2006-01-02 15:04"}}</time><span class="last-ago" data-ago="{{$d.LastBackup.Format "2006-01-02T15:04:05Z07:00"}}"></span>{{end}}</span></div>
+            <div style="font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:3px"><span data-i18n="device.model">{{t $.Locale "device.model"}}</span> · {{$d.DeviceType}}</div>
+            <div style="font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:4px;display:flex;align-items:center;gap:5px;flex-wrap:wrap"><svg class="ui-icon" style="width:13px;height:13px;color:var(--iosbk-ink-faint)" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="device.lastBackup">{{t $.Locale "device.lastBackup"}}</span> · <span id="lastbackup-{{$d.UDID}}">{{if $d.LastBackup.IsZero}}<span data-i18n="device.never">{{t $.Locale "device.never"}}</span>{{else}}<time data-time="{{$d.LastBackup.Format "2006-01-02T15:04:05Z07:00"}}">{{$d.LastBackup.Format "2006-01-02 15:04"}}</time><span class="last-ago" data-ago="{{$d.LastBackup.Format "2006-01-02T15:04:05Z07:00"}}"></span>{{end}}</span></div>
           </div>
           <div class="device-action-row">
             <div id="connbox-{{$d.UDID}}" style="text-align:right;white-space:nowrap">
-              {{if eq $conn "unknown"}}<span class="connection-badge" style="color:#78521E" data-i18n="status.unknown">{{t $.Locale "status.unknown"}}</span>
-              {{else if eq $conn "usb"}}<span class="connection-badge" style="gap:7px;padding:5px 11px;background:#EAF1FC;color:#2356B8;border:1px solid #C5DAF6;font-size:12.5px;font-weight:600;white-space:nowrap"><svg class="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2v10.1m0-10.1L7.9 4.3M10 2.2l2.1 2.1M10 8.1h3.1a2.2 2.2 0 0 1 2.2 2.2v1.2m-5.3.8H6.9a2.2 2.2 0 0 0-2.2 2.2v.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path><circle cx="4.7" cy="16.5" r="1.4" fill="currentColor"></circle><rect x="14" y="11.4" width="2.6" height="2.6" rx=".5" fill="currentColor"></rect></svg><span data-i18n="status.usb">{{t $.Locale "status.usb"}}</span></span>
-              {{else if eq $conn "wifi"}}<span class="connection-badge" style="gap:7px;padding:5px 11px;background:#E2F3EF;color:#0B7565;border:1px solid #B9E2DA;font-size:12.5px;font-weight:600;white-space:nowrap"><svg class="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.6a10.7 10.7 0 0 1 14 0M5.7 10.5a6.7 6.7 0 0 1 8.6 0M8.4 13.3a2.7 2.7 0 0 1 3.2 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path><circle cx="10" cy="16" r="1.25" fill="currentColor"></circle></svg><span data-i18n="status.wifi">{{t $.Locale "status.wifi"}}</span></span>
-              {{else}}<span class="connection-badge" style="gap:7px;padding:5px 11px;background:#F3F7FA;color:#718090;border:1px solid #D8E2EA;font-size:12.5px;font-weight:600;white-space:nowrap"><svg class="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.6v6.1M5.5 5.7a6.2 6.2 0 1 0 9 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg><span data-i18n="status.offline">{{t $.Locale "status.offline"}}</span></span>{{end}}
+              {{if eq $conn "unknown"}}<span class="connection-badge" style="gap:7px;padding:0 12px;background:#FFF8EB;color:#7D4F16;border:1px solid #EDD5A8;font-size:12px;font-weight:600;white-space:nowrap"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg><span data-i18n="status.unknown">{{t $.Locale "status.unknown"}}</span></span>
+              {{else if eq $conn "usb"}}<span class="connection-badge" style="gap:7px;padding:0 12px;background:#EAF1FC;color:#2356B8;border:1px solid #C5DAF6;font-size:12px;font-weight:600;white-space:nowrap"><svg class="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2v10.1m0-10.1L7.9 4.3M10 2.2l2.1 2.1M10 8.1h3.1a2.2 2.2 0 0 1 2.2 2.2v1.2m-5.3.8H6.9a2.2 2.2 0 0 0-2.2 2.2v.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path><circle cx="4.7" cy="16.5" r="1.4" fill="currentColor"></circle><rect x="14" y="11.4" width="2.6" height="2.6" rx=".5" fill="currentColor"></rect></svg><span data-i18n="status.usb">{{t $.Locale "status.usb"}}</span></span>
+              {{else if eq $conn "wifi"}}<span class="connection-badge" style="gap:7px;padding:0 12px;background:#E2F3EF;color:#0B7565;border:1px solid #B9E2DA;font-size:12px;font-weight:600;white-space:nowrap"><svg class="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.6a10.7 10.7 0 0 1 14 0M5.7 10.5a6.7 6.7 0 0 1 8.6 0M8.4 13.3a2.7 2.7 0 0 1 3.2 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path><circle cx="10" cy="16" r="1.25" fill="currentColor"></circle></svg><span data-i18n="status.wifi">{{t $.Locale "status.wifi"}}</span></span>
+              {{else}}<span class="connection-badge" style="gap:7px;padding:0 12px;background:#F4F7FA;color:var(--iosbk-ink-muted);border:1px solid #D8E2EA;font-size:12px;font-weight:600;white-space:nowrap"><svg class="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.6v6.1M5.5 5.7a6.2 6.2 0 1 0 9 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg><span data-i18n="status.offline">{{t $.Locale "status.offline"}}</span></span>{{end}}
             </div>
-            <button id="backupBtn-{{$d.UDID}}" class="backup-action" onclick="event.stopPropagation();backupAction('{{$d.UDID}}',this)" {{if or (eq $conn "offline") $backingUp}}disabled{{end}} style="gap:9px;padding:10px 17px;font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit;border:none;white-space:nowrap;min-width:132px;{{if or (eq $conn "offline") $backingUp}}background:#F3F7FA;color:#ADB9C2;cursor:not-allowed;{{else}}background:#2C62C6;color:#fff;{{end}}">{{if $backingUp}}<span data-i18n="{{$busyKey}}">{{t $.Locale $busyKey}}</span>{{else}}<span data-i18n="device.backupNow">{{t $.Locale "device.backupNow"}}</span>{{end}}</button>
+            <button id="backupBtn-{{$d.UDID}}" class="backup-action" onclick="event.stopPropagation();backupAction('{{$d.UDID}}',this)" {{if or (eq $conn "offline") $backingUp}}disabled{{end}} style="gap:8px;padding:0 18px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;border:none;white-space:nowrap;min-width:132px;{{if or (eq $conn "offline") $backingUp}}background:#F4F7FA;color:#96A3AE;cursor:not-allowed;{{else}}background:#2C62C6;color:#fff;{{end}}">{{if $backingUp}}<span data-i18n="{{$busyKey}}">{{t $.Locale $busyKey}}</span>{{else}}<span data-i18n="device.backupNow">{{t $.Locale "device.backupNow"}}</span>{{end}}</button>
             <svg id="chev-{{$d.UDID}}" class="ui-icon" style="color:#ADB9C2;width:15px;height:15px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-chevron-down"></use></svg>
           </div>
         </div>
@@ -368,10 +374,10 @@
         </div>
 
         {{if and (not $d.IsOnline) (and (eq $cfg.LastBackupConnection "network") (and (eq $cfg.NetworkAddress "") (not $d.LastBackup.IsZero)))}}
-        <div style="margin:0 20px 16px;display:flex;gap:10px;align-items:flex-start;background:#FBF1E2;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);padding:12px 13px">
-          <svg class="ui-icon" style="color:#B45309;margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg>
-          <div style="flex:1;font-size:12.5px;color:#8A5A12;line-height:1.5" data-i18n="migration.text">{{t $.Locale "migration.text"}}</div>
-          <button onclick="gotoFillIP('{{$d.UDID}}')" style="white-space:nowrap;background:#fff;border:1px solid #E6C98C;color:#9A5B12;border-radius:var(--iosbk-radius);padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit" data-i18n="migration.action">{{t $.Locale "migration.action"}}</button>
+        <div style="margin:0 20px 16px;display:flex;gap:10px;align-items:center;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:12px 13px">
+          <svg class="ui-icon" style="color:var(--iosbk-warning)" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg>
+          <div style="flex:1;font-size:var(--iosbk-text-xs);color:var(--iosbk-warning-ink);line-height:1.5" data-i18n="migration.text">{{t $.Locale "migration.text"}}</div>
+          <button type="button" onclick="gotoFillIP('{{$d.UDID}}')" class="iosbk-btn iosbk-btn-sm" style="border-color:var(--iosbk-warning-border);color:var(--iosbk-warning-ink)" data-i18n="migration.action">{{t $.Locale "migration.action"}}</button>
         </div>
         {{end}}
 
@@ -389,48 +395,48 @@
 <div class="console-settings-list"><div class="console-setting-row"><div><h4><span data-i18n="console.setting.schedule">{{t $.Locale "console.setting.schedule"}}</span></h4><p id="scheduleSummary-{{$d.UDID}}" class="history-note"><span data-i18n="console.scheduleHint">{{t $.Locale "console.scheduleHint"}}</span></p></div><button type="button" class="history-button" data-console-action="settings" data-udid="{{$d.UDID}}" data-group="schedule"><span data-i18n="console.edit">{{t $.Locale "console.edit"}}</span></button></div><div class="console-setting-row"><div><h4><span data-i18n="console.setting.history">{{t $.Locale "console.setting.history"}}</span></h4><p id="historyPolicySummary-{{$d.UDID}}" class="history-note"><span data-i18n="history.cost">{{t $.Locale "history.cost"}}</span></p></div><button type="button" class="history-button" data-console-action="settings" data-udid="{{$d.UDID}}" data-group="history"><span data-i18n="console.edit">{{t $.Locale "console.edit"}}</span></button></div><div class="console-setting-row"><div><h4><span data-i18n="console.setting.encryption">{{t $.Locale "console.setting.encryption"}}</span></h4><p id="encryptionSummary-{{$d.UDID}}" class="history-note"><span data-i18n="enc.warn">{{t $.Locale "enc.warn"}}</span></p></div><button type="button" class="history-button" data-console-action="settings" data-udid="{{$d.UDID}}" data-group="encryption"><span data-i18n="console.edit">{{t $.Locale "console.edit"}}</span></button></div><div class="console-setting-row"><div><h4><span data-i18n="console.setting.connection">{{t $.Locale "console.setting.connection"}}</span></h4><p id="connectionSummary-{{$d.UDID}}" class="history-note"><span data-i18n="console.pathHint">{{t $.Locale "console.pathHint"}}</span></p></div><button type="button" class="history-button" data-console-action="settings" data-udid="{{$d.UDID}}" data-group="connection"><span data-i18n="console.edit">{{t $.Locale "console.edit"}}</span></button></div></div><details class="console-advanced"><summary><span data-i18n="console.advanced">{{t $.Locale "console.advanced"}}</span></summary><div class="history-actions"><button id="backupAdvanced-{{$d.UDID}}" type="button" class="history-button" {{if or (eq $conn "offline") $backingUp}}disabled{{end}} onclick="IOSBKConsole.backup('{{$d.UDID}}')" data-i18n="console.advancedBackup" aria-haspopup="dialog">{{t $.Locale "console.advancedBackup"}}</button>{{if $.ExperimentalOperationsEnabled}}<button type="button" class="history-button" data-console-action="settings" data-udid="{{$d.UDID}}" data-group="restore"><span data-i18n="sec.danger">{{t $.Locale "sec.danger"}}</span></button>{{end}}<button type="button" class="history-button" data-console-action="settings" data-udid="{{$d.UDID}}" data-group="remove"><span data-i18n="sec.remove">{{t $.Locale "sec.remove"}}</span></button></div></details></div>
 <section id="setting-schedule-{{$d.UDID}}" data-settings-group="schedule" data-udid="{{$d.UDID}}" class="hidden console-layer-body console-settings-form"><p class="history-note" data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</p>
               <div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center">
-                <div style="width:170px;min-width:140px"><div style="font-size:13.5px;font-weight:600" data-i18n="bset.window">{{t $.Locale "bset.window"}}</div><div style="font-size:11.5px;color:#718090;margin-top:2px;line-height:1.4" data-i18n="bset.windowHint">{{t $.Locale "bset.windowHint"}}</div></div>
-                <div style="display:flex;align-items:center;gap:9px"><input type="time" value="{{$cfg.StartTime}}" id="startTime-{{$d.UDID}}" aria-label="{{t $.Locale "bset.window"}}" data-i18n-aria="bset.window" class="iosbk-in" style="width:120px"><span style="color:#718090;font-size:13px" data-i18n="bset.to">{{t $.Locale "bset.to"}}</span><input type="time" value="{{$cfg.EndTime}}" id="endTime-{{$d.UDID}}" aria-label="{{t $.Locale "bset.to"}}" data-i18n-aria="bset.to" class="iosbk-in" style="width:120px"></div>
+                <div style="width:170px;min-width:140px"><div style="font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.window">{{t $.Locale "bset.window"}}</div><div style="font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:2px;line-height:1.4" data-i18n="bset.windowHint">{{t $.Locale "bset.windowHint"}}</div></div>
+                <div style="display:flex;align-items:center;gap:9px"><input type="time" value="{{$cfg.StartTime}}" id="startTime-{{$d.UDID}}" aria-label="{{t $.Locale "bset.window"}}" data-i18n-aria="bset.window" class="iosbk-in" style="width:120px"><span style="color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-sm)" data-i18n="bset.to">{{t $.Locale "bset.to"}}</span><input type="time" value="{{$cfg.EndTime}}" id="endTime-{{$d.UDID}}" aria-label="{{t $.Locale "bset.to"}}" data-i18n-aria="bset.to" class="iosbk-in" style="width:120px"></div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center">
-                <div style="width:170px;min-width:140px;font-size:13.5px;font-weight:600" data-i18n="bset.interval">{{t $.Locale "bset.interval"}}</div>
+                <div style="width:170px;min-width:140px;font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.interval">{{t $.Locale "bset.interval"}}</div>
                 <select class="iosbk-in" id="backupInterval-{{$d.UDID}}" aria-label="{{t $.Locale "bset.interval"}}" data-i18n-aria="bset.interval" style="min-width:150px"><option value="6" {{if eq $cfg.BackupInterval 6}}selected{{end}} data-i18n="bset.h6">{{t $.Locale "bset.h6"}}</option><option value="12" {{if eq $cfg.BackupInterval 12}}selected{{end}} data-i18n="bset.h12">{{t $.Locale "bset.h12"}}</option><option value="24" {{if eq $cfg.BackupInterval 24}}selected{{end}} data-i18n="bset.h24">{{t $.Locale "bset.h24"}}</option><option value="48" {{if eq $cfg.BackupInterval 48}}selected{{end}} data-i18n="bset.h48">{{t $.Locale "bset.h48"}}</option></select>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center">
-                <div style="width:170px;min-width:140px"><div style="font-size:13.5px;font-weight:600" data-i18n="bset.minBattery">{{t $.Locale "bset.minBattery"}}</div><div style="font-size:11.5px;color:#718090;margin-top:2px;line-height:1.4" data-i18n="bset.minBatteryHint">{{t $.Locale "bset.minBatteryHint"}}</div></div>
-                <div style="flex:1;min-width:200px;max-width:340px;display:flex;align-items:center;gap:13px"><input type="range" min="0" max="100" value="{{$cfg.MinBatteryLevel}}" id="minBattery-{{$d.UDID}}" aria-label="{{t $.Locale "bset.minBattery"}}" data-i18n-aria="bset.minBattery" oninput="document.getElementById('minBatLabel-{{$d.UDID}}').textContent=this.value+'%'" class="iosbk-range"><span id="minBatLabel-{{$d.UDID}}" style="font-size:13px;font-weight:600;color:#2C62C6;width:42px;text-align:right">{{$cfg.MinBatteryLevel}}%</span></div>
+                <div style="width:170px;min-width:140px"><div style="font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.minBattery">{{t $.Locale "bset.minBattery"}}</div><div style="font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:2px;line-height:1.4" data-i18n="bset.minBatteryHint">{{t $.Locale "bset.minBatteryHint"}}</div></div>
+                <div style="flex:1;min-width:200px;max-width:340px;display:flex;align-items:center;gap:13px"><input type="range" min="0" max="100" value="{{$cfg.MinBatteryLevel}}" id="minBattery-{{$d.UDID}}" aria-label="{{t $.Locale "bset.minBattery"}}" data-i18n-aria="bset.minBattery" oninput="document.getElementById('minBatLabel-{{$d.UDID}}').textContent=this.value+'%'" class="iosbk-range"><span id="minBatLabel-{{$d.UDID}}" style="font-size:var(--iosbk-text-sm);font-weight:600;color:var(--iosbk-brand);width:42px;text-align:right">{{$cfg.MinBatteryLevel}}%</span></div>
               </div>
               <div style="display:flex;gap:18px;align-items:center;padding-top:2px">
-                <div style="width:170px;min-width:140px;font-size:13.5px;font-weight:600" data-i18n="bset.onlyCharging">{{t $.Locale "bset.onlyCharging"}}</div>
+                <div style="width:170px;min-width:140px;font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.onlyCharging">{{t $.Locale "bset.onlyCharging"}}</div>
                 <button id="chargingToggle-{{$d.UDID}}" aria-label="{{t $.Locale "bset.onlyCharging"}}" data-i18n-aria="bset.onlyCharging" class="tgl g {{if $cfg.OnlyWhenCharging}}on{{end}}" onclick="flipToggle(this)"><span class="tgl-knob"></span></button>
               </div>
               <div>
                 <div style="display:flex;gap:18px;align-items:center">
-                  <div style="width:170px;min-width:140px"><div style="font-size:13.5px;font-weight:600" data-i18n="bset.autoBackup">{{t $.Locale "bset.autoBackup"}}</div><div style="font-size:11.5px;color:#718090;margin-top:2px;line-height:1.4" data-i18n="bset.autoBackupHint">{{t $.Locale "bset.autoBackupHint"}}</div></div>
+                  <div style="width:170px;min-width:140px"><div style="font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.autoBackup">{{t $.Locale "bset.autoBackup"}}</div><div style="font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:2px;line-height:1.4" data-i18n="bset.autoBackupHint">{{t $.Locale "bset.autoBackupHint"}}</div></div>
                   <button id="autoBackupToggle-{{$d.UDID}}" aria-label="{{t $.Locale "bset.autoBackup"}}" data-i18n-aria="bset.autoBackup" class="tgl b {{if $cfg.AutoBackupEnabled}}on{{end}}" onclick="flipToggle(this)"><span class="tgl-knob"></span></button>
                 </div>
-                <div id="autoNote-{{$d.UDID}}" class="{{if not $cfg.AutoBackupEnabled}}hidden{{end}}" style="margin-top:11px;display:flex;gap:9px;align-items:flex-start;background:#FBF1E2;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);padding:10px 12px;font-size:12px;color:#8A5A12;line-height:1.6"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-key"></use></svg><span data-i18n="bset.passcodeNote">{{t $.Locale "bset.passcodeNote"}}</span></div>
+                <div id="autoNote-{{$d.UDID}}" class="{{if not $cfg.AutoBackupEnabled}}hidden{{end}}" style="margin-top:11px;display:flex;gap:9px;align-items:flex-start;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:10px 12px;font-size:var(--iosbk-text-xs);color:var(--iosbk-warning-ink);line-height:1.6"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-key"></use></svg><span data-i18n="bset.passcodeNote">{{t $.Locale "bset.passcodeNote"}}</span></div>
               </div>
 <p data-group-dirty class="dirty-hint hidden" data-i18n="bset.unsaved">{{t $.Locale "bset.unsaved"}}</p><p data-group-error role="alert" class="console-error"></p><div class="history-actions"><button class="history-button" data-group-cancel><span data-i18n="history.cancel">{{t $.Locale "history.cancel"}}</span></button><button class="history-button primary" data-group-save><span data-i18n="bset.save">{{t $.Locale "bset.save"}}</span></button></div></section>
 <section id="setting-connection-{{$d.UDID}}" data-settings-group="connection" data-udid="{{$d.UDID}}" class="hidden console-layer-body console-settings-form"><p class="history-warning" data-i18n="console.pathHint">{{t $.Locale "console.pathHint"}}</p>              <div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center">
-                <div style="width:170px;min-width:140px"><div style="font-size:13.5px;font-weight:600" data-i18n="bset.dir">{{t $.Locale "bset.dir"}}</div><div style="font-size:11.5px;color:#718090;margin-top:2px;line-height:1.4" data-i18n="bset.dirHint">{{t $.Locale "bset.dirHint"}}</div></div>
-                <input type="text" value="{{$cfg.BackupDirectory}}" id="backupDir-{{$d.UDID}}" aria-label="{{t $.Locale "bset.dir"}}" data-i18n-aria="bset.dir" class="iosbk-in" style="flex:1;min-width:180px;font-family:'IBM Plex Mono',monospace;font-size:13px">
-                <button onclick="checkBackupDir('{{$d.UDID}}')" style="display:inline-flex;align-items:center;justify-content:center;min-width:104px;gap:7px;padding:9px 14px;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit;white-space:nowrap"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-folder-check"></use></svg><span data-i18n="bset.checkDir">{{t $.Locale "bset.checkDir"}}</span></button>
+                <div style="width:170px;min-width:140px"><div style="font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.dir">{{t $.Locale "bset.dir"}}</div><div style="font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:2px;line-height:1.4" data-i18n="bset.dirHint">{{t $.Locale "bset.dirHint"}}</div></div>
+                <input type="text" value="{{$cfg.BackupDirectory}}" id="backupDir-{{$d.UDID}}" aria-label="{{t $.Locale "bset.dir"}}" data-i18n-aria="bset.dir" class="iosbk-in iosbk-in-mono" style="flex:1;min-width:180px">
+                <button type="button" onclick="checkBackupDir('{{$d.UDID}}')" class="iosbk-btn" style="min-width:104px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-folder-check"></use></svg><span data-i18n="bset.checkDir">{{t $.Locale "bset.checkDir"}}</span></button>
               </div>
               <div id="dirResult-{{$d.UDID}}" class="hidden" style="font-size:12px;margin-top:7px;line-height:1.5;font-weight:500"></div>
               <div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center">
-                  <div style="width:170px;min-width:140px;font-size:13.5px;font-weight:600"><span data-i18n="bset.ip">{{t $.Locale "bset.ip"}}</span> <span style="font-weight:400;color:#96A3AE;font-size:12px">(<span data-i18n="bset.ipOptional">{{t $.Locale "bset.ipOptional"}}</span>)</span></div>
-                  <input type="text" value="{{$cfg.NetworkAddress}}" id="networkAddress-{{$d.UDID}}" aria-label="{{t $.Locale "bset.ip"}}" data-i18n-aria="bset.ip" data-i18n-ph="bset.ipPlaceholder" class="iosbk-in" style="flex:1;min-width:200px;font-family:'IBM Plex Mono',monospace;font-size:13px" placeholder="{{t $.Locale "bset.ipPlaceholder"}}">
-                  <button id="testIPBtn-{{$d.UDID}}" onclick="testDeviceIP('{{$d.UDID}}')" style="display:inline-flex;align-items:center;justify-content:center;min-width:104px;gap:7px;padding:9px 14px;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit;white-space:nowrap"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-network-check"></use></svg><span data-i18n="bset.testConn">{{t $.Locale "bset.testConn"}}</span></button>
+                  <div style="width:170px;min-width:140px;font-size:13px;font-weight:600"><span data-i18n="bset.ip">{{t $.Locale "bset.ip"}}</span> <span style="font-weight:400;color:var(--iosbk-ink-faint);font-size:12px">(<span data-i18n="bset.ipOptional">{{t $.Locale "bset.ipOptional"}}</span>)</span></div>
+                  <input type="text" value="{{$cfg.NetworkAddress}}" id="networkAddress-{{$d.UDID}}" aria-label="{{t $.Locale "bset.ip"}}" data-i18n-aria="bset.ip" data-i18n-ph="bset.ipPlaceholder" class="iosbk-in iosbk-in-mono" style="flex:1;min-width:200px" placeholder="{{t $.Locale "bset.ipPlaceholder"}}">
+                  <button id="testIPBtn-{{$d.UDID}}" type="button" onclick="testDeviceIP('{{$d.UDID}}')" class="iosbk-btn" style="min-width:104px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-network-check"></use></svg><span data-i18n="bset.testConn">{{t $.Locale "bset.testConn"}}</span></button>
                 </div>
                 <div id="ipResult-{{$d.UDID}}" class="hidden" style="font-size:12px;margin-top:7px;line-height:1.5;font-weight:500"></div>
-                <div style="font-size:11.5px;color:#718090;margin-top:6px;line-height:1.5" data-i18n="bset.ipHint">{{t $.Locale "bset.ipHint"}}</div>
-                {{if $disc}}<div style="font-size:12px;color:#0B7565;margin-top:6px;display:flex;align-items:center;gap:6px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-search"></use></svg><span data-i18n="bset.discovered">{{t $.Locale "bset.discovered"}}</span>:&nbsp;<span style="font-family:'IBM Plex Mono',monospace;font-weight:500">{{$disc}}</span></div>{{end}}
-                {{if not $d.IsOnline}}<div id="offlineHelp-{{$d.UDID}}" style="margin-top:9px;display:flex;gap:9px;align-items:flex-start;background:#FBF1E2;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);padding:10px 12px;font-size:12px;color:#8A5A12;line-height:1.6"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg><span data-i18n="bset.offlineHelp">{{t $.Locale "bset.offlineHelp"}}</span></div>{{end}}
+                <div style="font-size:12px;color:var(--iosbk-ink-muted);margin-top:6px;line-height:1.5" data-i18n="bset.ipHint">{{t $.Locale "bset.ipHint"}}</div>
+                {{if $disc}}<div style="font-size:12px;color:var(--iosbk-teal);margin-top:6px;display:flex;align-items:center;gap:6px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-search"></use></svg><span data-i18n="bset.discovered">{{t $.Locale "bset.discovered"}}</span>:&nbsp;<code class="iosbk-code">{{$disc}}</code></div>{{end}}
+                {{if not $d.IsOnline}}<div id="offlineHelp-{{$d.UDID}}" style="margin-top:9px;display:flex;gap:9px;align-items:flex-start;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:10px 12px;font-size:12px;color:var(--iosbk-warning-ink);line-height:1.6"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg><span data-i18n="bset.offlineHelp">{{t $.Locale "bset.offlineHelp"}}</span></div>{{end}}
               </div>
-              <div style="display:flex;gap:9px;align-items:flex-start;font-size:12px;color:#6F7E8C;background:#fff;border:1px dashed #D8E2EA;border-radius:var(--iosbk-radius);padding:11px 13px;line-height:1.5"><svg class="ui-icon" style="color:#2C62C6;margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="bset.pairHint">{{t $.Locale "bset.pairHint"}}</span></div>
-                <button id="pairBtn-{{$d.UDID}}" onclick="pairDevice('{{$d.UDID}}')" style="display:inline-flex;align-items:center;gap:8px;padding:10px 16px;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:500;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="{{if $d.IsOnline}}bset.repair{{else}}bset.pair{{end}}"></span></button>
+              <div style="display:flex;gap:9px;align-items:flex-start;font-size:12px;color:var(--iosbk-ink-secondary);background:var(--iosbk-surface);border:1px dashed var(--iosbk-border);border-radius:var(--iosbk-radius);padding:11px 13px;line-height:1.5"><svg class="ui-icon" style="color:var(--iosbk-brand);margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="bset.pairHint">{{t $.Locale "bset.pairHint"}}</span></div>
+              <div><button id="pairBtn-{{$d.UDID}}" type="button" onclick="pairDevice('{{$d.UDID}}')" class="iosbk-btn"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="{{if $d.IsOnline}}bset.repair{{else}}bset.pair{{end}}"></span></button></div>
 <div id="pairingResult-{{$d.UDID}}" class="hidden" role="status" aria-live="polite"></div><p data-group-dirty class="dirty-hint hidden" data-i18n="bset.unsaved">{{t $.Locale "bset.unsaved"}}</p><p data-group-error role="alert" class="console-error"></p><div class="history-actions"><button class="history-button" data-group-cancel><span data-i18n="history.cancel">{{t $.Locale "history.cancel"}}</span></button><button class="history-button primary" data-group-save><span data-i18n="bset.save">{{t $.Locale "bset.save"}}</span></button></div></section>
 <section id="setting-history-{{$d.UDID}}" class="hidden console-layer-body"><section id="historySettings-{{$d.UDID}}" class="history-settings" data-i18n-aria="history.policyTitle" aria-label="{{t $.Locale "history.policyTitle"}}"></section></section>
           <!-- 本地备份信息独立于设备连接状态。 -->
@@ -463,13 +469,13 @@
               <p class="backup-browser-footnote" data-i18n="bindex.trustNote">{{t $.Locale "bindex.trustNote"}}</p>
               </section>
               {{if $.ExperimentalOperationsEnabled}}
-              <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:20px;padding-top:16px;border-top:1px solid #F3F7FA">
-                <div style="flex:1;min-width:200px"><div style="font-size:13px;font-weight:600" data-i18n="bmgmt.deleteTitle">{{t $.Locale "bmgmt.deleteTitle"}}</div><div style="font-size:12px;color:#718090;margin-top:3px;line-height:1.4" data-i18n="bmgmt.deleteNote">{{t $.Locale "bmgmt.deleteNote"}}</div></div>
-                <button id="unbackBtn-{{$d.UDID}}" onclick="doUnback('{{$d.UDID}}')" style="display:inline-flex;align-items:center;justify-content:center;min-width:128px;gap:8px;padding:9px 15px;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-unpack"></use></svg><span data-i18n="bmgmt.deleteBtn">{{t $.Locale "bmgmt.deleteBtn"}}</span></button>
+              <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:18px;padding-top:16px;border-top:1px solid var(--iosbk-border-subtle)">
+                <div style="flex:1;min-width:200px"><div style="font-size:13px;font-weight:600" data-i18n="bmgmt.deleteTitle">{{t $.Locale "bmgmt.deleteTitle"}}</div><div style="font-size:12px;color:var(--iosbk-ink-muted);margin-top:3px;line-height:1.5" data-i18n="bmgmt.deleteNote">{{t $.Locale "bmgmt.deleteNote"}}</div></div>
+                <button id="unbackBtn-{{$d.UDID}}" type="button" onclick="doUnback('{{$d.UDID}}')" class="iosbk-btn" style="min-width:124px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-unpack"></use></svg><span data-i18n="bmgmt.deleteBtn">{{t $.Locale "bmgmt.deleteBtn"}}</span></button>
               </div>
-              <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:16px;padding-top:16px;border-top:1px solid #F3F7FA">
-                <div style="flex:1;min-width:200px"><div style="font-size:13px;font-weight:600;color:#9F231C" data-i18n="bmgmt.delDataTitle">{{t $.Locale "bmgmt.delDataTitle"}}</div><div style="font-size:12px;color:#718090;margin-top:3px;line-height:1.4" data-i18n="bmgmt.delDataNote">{{t $.Locale "bmgmt.delDataNote"}}</div></div>
-                <button id="delBtn-{{$d.UDID}}" onclick="confirmDeleteBackup('{{$d.UDID}}','{{$d.Name}}')" style="display:inline-flex;align-items:center;justify-content:center;min-width:128px;gap:8px;padding:9px 15px;background:#fff;color:#BD2C24;border:1px solid #F1C9C5;border-radius:var(--iosbk-radius);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-trash"></use></svg><span data-i18n="bmgmt.delDataBtn">{{t $.Locale "bmgmt.delDataBtn"}}</span></button>
+              <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:14px;padding-top:14px;border-top:1px solid var(--iosbk-border-subtle)">
+                <div style="flex:1;min-width:200px"><div style="font-size:13px;font-weight:600;color:var(--iosbk-danger-ink)" data-i18n="bmgmt.delDataTitle">{{t $.Locale "bmgmt.delDataTitle"}}</div><div style="font-size:12px;color:var(--iosbk-ink-muted);margin-top:3px;line-height:1.5" data-i18n="bmgmt.delDataNote">{{t $.Locale "bmgmt.delDataNote"}}</div></div>
+                <button id="delBtn-{{$d.UDID}}" type="button" onclick="confirmDeleteBackup('{{$d.UDID}}','{{$d.Name}}')" class="iosbk-btn iosbk-btn-danger-outline" style="min-width:124px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-trash"></use></svg><span data-i18n="bmgmt.delDataBtn">{{t $.Locale "bmgmt.delDataBtn"}}</span></button>
               </div>
               {{end}}
             </div>
@@ -499,59 +505,59 @@
               </div>
             </section>
           <!-- ===== ENCRYPTION ===== -->
-          <div id="setting-encryption-{{$d.UDID}}" data-udid="{{$d.UDID}}" class="hidden" style="padding:20px">
+          <div id="setting-encryption-{{$d.UDID}}" data-udid="{{$d.UDID}}" class="hidden console-layer-body">
             {{if not $.EncryptionAvailable}}
-            <div style="background:#FBF1E2;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);padding:15px 16px;margin-bottom:16px">
-              <div style="font-size:14px;font-weight:700;color:#8A5A12;display:flex;align-items:center;gap:8px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-key"></use></svg><span data-i18n="enc.unavailTitle">{{t $.Locale "enc.unavailTitle"}}</span></div>
-              <div style="font-size:12.5px;color:#8A5A12;margin-top:7px;line-height:1.55" data-i18n="enc.unavailBody">{{t $.Locale "enc.unavailBody"}}</div>
-              <div style="font-size:12px;color:#8A5A12;margin-top:9px" data-i18n="enc.unavailCmd">{{t $.Locale "enc.unavailCmd"}}</div>
+            <div style="background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:14px 16px;margin-bottom:16px">
+              <div style="font-size:14px;font-weight:700;color:var(--iosbk-warning-ink);display:flex;align-items:center;gap:8px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-key"></use></svg><span data-i18n="enc.unavailTitle">{{t $.Locale "enc.unavailTitle"}}</span></div>
+              <div style="font-size:12px;color:var(--iosbk-warning-ink);margin-top:6px;line-height:1.55" data-i18n="enc.unavailBody">{{t $.Locale "enc.unavailBody"}}</div>
+              <div style="font-size:12px;color:var(--iosbk-warning-ink);margin-top:8px" data-i18n="enc.unavailCmd">{{t $.Locale "enc.unavailCmd"}}</div>
             </div>
             {{end}}
-            <div id="encState-{{$d.UDID}}" style="margin-bottom:15px;display:inline-flex;align-items:center;gap:8px;padding:7px 13px;border-radius:var(--iosbk-radius);font-size:12.5px;font-weight:600;background:#F3F7FA;color:#718090"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-help"></use></svg><span data-i18n="enc.stateUnknown">{{t $.Locale "enc.stateUnknown"}}</span></div>
+            <div id="encState-{{$d.UDID}}" class="iosbk-badge iosbk-badge-neutral" style="margin-bottom:14px;height:28px;padding:0 11px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-help"></use></svg><span data-i18n="enc.stateUnknown">{{t $.Locale "enc.stateUnknown"}}</span></div>
             <div style="{{if not $.EncryptionAvailable}}opacity:.45;pointer-events:none;{{else if not $d.IsOnline}}opacity:.55;pointer-events:none;{{end}}">
-              {{if $d.IsOnline}}{{else}}<div style="font-size:12.5px;color:#6F7E8C;margin-bottom:14px;display:flex;align-items:center;gap:6px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-power"></use></svg><span data-i18n="enc.offlineNote">{{t $.Locale "enc.offlineNote"}}</span></div>{{end}}
-              <div style="background:#FBF1E2;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);padding:12px 14px;font-size:12.5px;color:#8A5A12;line-height:1.55;display:flex;gap:9px"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg><span data-i18n="enc.warn">{{t $.Locale "enc.warn"}}</span></div>
+              {{if $d.IsOnline}}{{else}}<div style="font-size:12px;color:var(--iosbk-ink-muted);margin-bottom:12px;display:flex;align-items:center;gap:6px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-power"></use></svg><span data-i18n="enc.offlineNote">{{t $.Locale "enc.offlineNote"}}</span></div>{{end}}
+              <div style="background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:12px 14px;font-size:12px;color:var(--iosbk-warning-ink);line-height:1.6;display:flex;gap:9px"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg><span data-i18n="enc.warn">{{t $.Locale "enc.warn"}}</span></div>
               <div style="margin-top:16px">
-                <div style="display:flex;align-items:center;gap:9px;margin-bottom:9px"><span style="font-size:13.5px;font-weight:600" data-i18n="enc.toggleTitle">{{t $.Locale "enc.toggleTitle"}}</span></div>
+                <div style="display:flex;align-items:center;gap:9px;margin-bottom:8px"><span style="font-size:13px;font-weight:600" data-i18n="enc.toggleTitle">{{t $.Locale "enc.toggleTitle"}}</span></div>
                 <div style="display:flex;flex-wrap:wrap;gap:9px;align-items:center">
-                  <input type="password" id="encPw-{{$d.UDID}}" data-i18n-ph="enc.pwPlaceholder" class="iosbk-in" style="min-width:200px" placeholder="{{t $.Locale "enc.pwPlaceholder"}}">
-                  <button data-connection-action="{{$d.UDID}}" onclick="setEncryption('{{$d.UDID}}',true)" style="display:inline-flex;align-items:center;gap:7px;padding:9px 15px;background:#B45309;color:#fff;border:none;border-radius:var(--iosbk-radius);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-lock"></use></svg><span data-i18n="enc.enable">{{t $.Locale "enc.enable"}}</span></button>
-                  <button data-connection-action="{{$d.UDID}}" onclick="setEncryption('{{$d.UDID}}',false)" style="padding:9px 15px;background:#fff;color:#607181;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit" data-i18n="enc.disable">{{t $.Locale "enc.disable"}}</button>
+                  <input type="password" id="encPw-{{$d.UDID}}" data-i18n-ph="enc.pwPlaceholder" class="iosbk-in" style="min-width:200px;flex:1" placeholder="{{t $.Locale "enc.pwPlaceholder"}}">
+                  <button type="button" data-connection-action="{{$d.UDID}}" onclick="setEncryption('{{$d.UDID}}',true)" class="iosbk-btn iosbk-btn-warning"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-lock"></use></svg><span data-i18n="enc.enable">{{t $.Locale "enc.enable"}}</span></button>
+                  <button type="button" data-connection-action="{{$d.UDID}}" onclick="setEncryption('{{$d.UDID}}',false)" class="iosbk-btn" data-i18n="enc.disable">{{t $.Locale "enc.disable"}}</button>
                 </div>
-                <div style="font-size:11.5px;color:#96A3AE;margin-top:6px" data-i18n="enc.disableHint">{{t $.Locale "enc.disableHint"}}</div>
-                <a data-i18n-href="enc.forgotUrl" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:6px;margin-top:9px;font-size:12px;color:#2C62C6;text-decoration:none;font-weight:500" href="{{t $.Locale "enc.forgotUrl"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-help"></use></svg><span data-i18n="enc.forgot">{{t $.Locale "enc.forgot"}}</span></a>
+                <div style="font-size:12px;color:var(--iosbk-ink-muted);margin-top:6px" data-i18n="enc.disableHint">{{t $.Locale "enc.disableHint"}}</div>
+                <a data-i18n-href="enc.forgotUrl" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:6px;margin-top:9px;font-size:12px;color:var(--iosbk-brand);text-decoration:none;font-weight:600" href="{{t $.Locale "enc.forgotUrl"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-help"></use></svg><span data-i18n="enc.forgot">{{t $.Locale "enc.forgot"}}</span></a>
               </div>
-              <div style="margin-top:18px;padding-top:16px;border-top:1px solid #F3F7FA">
-                <div style="font-size:13.5px;font-weight:600;margin-bottom:9px" data-i18n="enc.changeTitle">{{t $.Locale "enc.changeTitle"}}</div>
+              <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--iosbk-border-subtle)">
+                <div style="font-size:13px;font-weight:600;margin-bottom:8px" data-i18n="enc.changeTitle">{{t $.Locale "enc.changeTitle"}}</div>
                 <div style="display:flex;flex-wrap:wrap;gap:9px;align-items:center">
-                  <input type="password" id="oldPw-{{$d.UDID}}" data-i18n-ph="enc.oldPw" class="iosbk-in" style="min-width:150px" placeholder="{{t $.Locale "enc.oldPw"}}">
-                  <input type="password" id="newPw-{{$d.UDID}}" data-i18n-ph="enc.newPw" class="iosbk-in" style="min-width:150px" placeholder="{{t $.Locale "enc.newPw"}}">
-                  <button data-connection-action="{{$d.UDID}}" onclick="changeBackupPw('{{$d.UDID}}')" style="padding:9px 15px;background:#2C62C6;color:#fff;border:none;border-radius:var(--iosbk-radius);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit" data-i18n="enc.changeBtn">{{t $.Locale "enc.changeBtn"}}</button>
+                  <input type="password" id="oldPw-{{$d.UDID}}" data-i18n-ph="enc.oldPw" class="iosbk-in" style="min-width:140px;flex:1" placeholder="{{t $.Locale "enc.oldPw"}}">
+                  <input type="password" id="newPw-{{$d.UDID}}" data-i18n-ph="enc.newPw" class="iosbk-in" style="min-width:140px;flex:1" placeholder="{{t $.Locale "enc.newPw"}}">
+                  <button type="button" data-connection-action="{{$d.UDID}}" onclick="changeBackupPw('{{$d.UDID}}')" class="iosbk-btn iosbk-btn-primary" data-i18n="enc.changeBtn">{{t $.Locale "enc.changeBtn"}}</button>
                 </div>
               </div>
             </div>
           </div>
 
           <!-- ===== DANGER ZONE ===== -->
-          <div id="setting-restore-{{$d.UDID}}" data-udid="{{$d.UDID}}" class="hidden" style="padding:20px">
-            <div style="border:1px solid #F1C9C5;border-radius:var(--iosbk-radius);overflow:hidden">
-              <div style="background:#FBEBE9;padding:13px 16px;display:flex;align-items:center;gap:9px;border-bottom:1px solid #F1C9C5"><span style="width:28px;height:28px;border-radius:var(--iosbk-radius);background:#BD2C24;color:#fff;display:flex;align-items:center;justify-content:center"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg></span><div style="font-size:14px;font-weight:700;color:#9F231C" data-i18n="danger.title">{{t $.Locale "danger.title"}}</div></div>
+          <div id="setting-restore-{{$d.UDID}}" data-udid="{{$d.UDID}}" class="hidden console-layer-body">
+            <div style="border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);overflow:hidden">
+              <div style="background:var(--iosbk-danger-soft);padding:13px 16px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--iosbk-danger-border)"><span style="width:28px;height:28px;border-radius:var(--iosbk-radius-sm);background:var(--iosbk-danger);color:#fff;display:flex;align-items:center;justify-content:center"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg></span><div style="font-size:14px;font-weight:700;color:var(--iosbk-danger-ink)" data-i18n="danger.title">{{t $.Locale "danger.title"}}</div></div>
               <div style="padding:16px">
-                <div style="font-size:13px;color:#9F231C;line-height:1.55;margin-bottom:13px" data-i18n="danger.intro">{{t $.Locale "danger.intro"}}</div>
+                <div style="font-size:13px;color:var(--iosbk-danger-ink);line-height:1.55;margin-bottom:13px" data-i18n="danger.intro">{{t $.Locale "danger.intro"}}</div>
                 <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:16px">
-                  <div style="display:flex;gap:9px;font-size:12.5px;color:#7A4A14;background:#FBF1E2;border:1px solid #F0DBB6;border-radius:var(--iosbk-radius);padding:10px 12px;line-height:1.5"><svg class="ui-icon" style="margin-top:2px;color:#B45309" aria-hidden="true"><use href="/static/ui-icons.svg#icon-locate"></use></svg><span data-i18n="danger.findMy">{{t $.Locale "danger.findMy"}}</span></div>
-                  <div style="display:flex;gap:9px;font-size:12.5px;color:#405162;background:#F3F7FA;border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:10px 12px;line-height:1.5"><svg class="ui-icon" style="margin-top:2px;color:#6F7E8C" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="danger.reboot">{{t $.Locale "danger.reboot"}}</span></div>
-                  <div style="display:flex;gap:9px;font-size:12.5px;color:#2356B8;background:#EAF1FC;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);padding:10px 12px;line-height:1.5"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-usb"></use></svg><span data-i18n="danger.usb">{{t $.Locale "danger.usb"}}</span></div>
+                  <div style="display:flex;gap:9px;font-size:12px;color:var(--iosbk-warning-ink);background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:10px 12px;line-height:1.5"><svg class="ui-icon" style="margin-top:2px;color:var(--iosbk-warning)" aria-hidden="true"><use href="/static/ui-icons.svg#icon-locate"></use></svg><span data-i18n="danger.findMy">{{t $.Locale "danger.findMy"}}</span></div>
+                  <div style="display:flex;gap:9px;font-size:12px;color:var(--iosbk-ink-secondary);background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:10px 12px;line-height:1.5"><svg class="ui-icon" style="margin-top:2px;color:var(--iosbk-ink-muted)" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="danger.reboot">{{t $.Locale "danger.reboot"}}</span></div>
+                  <div style="display:flex;gap:9px;font-size:12px;color:var(--iosbk-brand-text);background:var(--iosbk-brand-soft);border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);padding:10px 12px;line-height:1.5"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-usb"></use></svg><span data-i18n="danger.usb">{{t $.Locale "danger.usb"}}</span></div>
                 </div>
                 {{if $cfg.RestoreEnabled}}
-                <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-                  <button data-connection-action="{{$d.UDID}}" onclick="openRestoreModal('{{$d.UDID}}',this.dataset.name)" data-name="{{$d.Name}}" {{if not $d.IsOnline}}disabled{{end}} style="display:inline-flex;align-items:center;gap:8px;padding:10px 17px;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit;border:none;{{if $d.IsOnline}}background:#BD2C24;color:#fff;{{else}}background:#F3F7FA;color:#ADB9C2;cursor:not-allowed;{{end}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-restore"></use></svg><span data-i18n="danger.restoreBtn">{{t $.Locale "danger.restoreBtn"}}</span></button>
-                  <button onclick="setRestoreEnabled('{{$d.UDID}}',false)" style="background:none;border:none;color:#6F7E8C;font-size:12.5px;text-decoration:underline;cursor:pointer;font-family:inherit" data-i18n="danger.disable">{{t $.Locale "danger.disable"}}</button>
+                <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+                  <button type="button" data-connection-action="{{$d.UDID}}" onclick="openRestoreModal('{{$d.UDID}}',this.dataset.name)" data-name="{{$d.Name}}" {{if not $d.IsOnline}}disabled{{end}} class="iosbk-btn iosbk-btn-danger"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-restore"></use></svg><span data-i18n="danger.restoreBtn">{{t $.Locale "danger.restoreBtn"}}</span></button>
+                  <button type="button" onclick="setRestoreEnabled('{{$d.UDID}}',false)" class="iosbk-btn iosbk-btn-ghost" data-i18n="danger.disable">{{t $.Locale "danger.disable"}}</button>
                 </div>
                 {{else}}
                 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
-                  <div style="font-size:12.5px;color:#6F7E8C;flex:1;min-width:200px;display:flex;align-items:flex-start;gap:6px"><svg class="ui-icon" style="color:#718090;margin-top:1px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-shield"></use></svg><span><span data-i18n="danger.latch">{{t $.Locale "danger.latch"}}</span> <span data-i18n="danger.disabled">{{t $.Locale "danger.disabled"}}</span></span></div>
-                  <button onclick="setRestoreEnabled('{{$d.UDID}}',true)" style="display:inline-flex;align-items:center;gap:7px;padding:9px 15px;background:#fff;color:#BD2C24;border:1px solid #F1C9C5;border-radius:var(--iosbk-radius);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-shield-unlock"></use></svg><span data-i18n="danger.allow">{{t $.Locale "danger.allow"}}</span></button>
+                  <div style="font-size:12px;color:var(--iosbk-ink-muted);flex:1;min-width:200px;display:flex;align-items:flex-start;gap:6px"><svg class="ui-icon" style="color:var(--iosbk-ink-muted);margin-top:1px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-shield"></use></svg><span><span data-i18n="danger.latch">{{t $.Locale "danger.latch"}}</span> <span data-i18n="danger.disabled">{{t $.Locale "danger.disabled"}}</span></span></div>
+                  <button type="button" onclick="setRestoreEnabled('{{$d.UDID}}',true)" class="iosbk-btn iosbk-btn-danger-outline"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-shield-unlock"></use></svg><span data-i18n="danger.allow">{{t $.Locale "danger.allow"}}</span></button>
                 </div>
                 {{end}}
               </div>
@@ -559,9 +565,9 @@
           </div>
 
           <!-- ===== REMOVE DEVICE ===== -->
-          <div id="setting-remove-{{$d.UDID}}" data-udid="{{$d.UDID}}" class="hidden" style="padding:20px">
+          <div id="setting-remove-{{$d.UDID}}" data-udid="{{$d.UDID}}" class="hidden console-layer-body">
             <div class="remove-panel-head">
-              <div><div style="font-size:16px;font-weight:700" data-i18n="remove.title">{{t $.Locale "remove.title"}}</div><div style="font-size:12.5px;color:#718090;line-height:1.55;margin-top:5px" data-i18n="remove.intro">{{t $.Locale "remove.intro"}}</div></div>
+              <div><div style="font-size:15px;font-weight:700" data-i18n="remove.title">{{t $.Locale "remove.title"}}</div><div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.55;margin-top:4px" data-i18n="remove.intro">{{t $.Locale "remove.intro"}}</div></div>
               <span class="reversible-tag"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-undo"></use></svg><span data-i18n="remove.reversible">{{t $.Locale "remove.reversible"}}</span></span>
             </div>
             <div class="removal-impact-grid">
@@ -580,42 +586,42 @@
   </div>
   {{else}}
   <!-- ===================== EMPTY STATE ===================== -->
-  <div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:40px 28px 34px;box-shadow:0 1px 2px rgba(35,52,68,.04)">
-    <div style="text-align:center;max-width:560px;margin:0 auto">
+  <div class="iosbk-card empty-state-card">
+    <div class="empty-state-head">
       <div id="emptyConnectionGuide">
-      <div class="empty-device-icon" data-empty-device-icon aria-hidden="true">
-        <img src="/static/empty-device.png" alt="">
+        <div class="empty-device-icon" data-empty-device-icon aria-hidden="true">
+          <img src="/static/empty-device.png" alt="">
+        </div>
+        <div style="font-size:20px;font-weight:700;letter-spacing:-.015em" data-i18n="empty.title">{{t $.Locale "empty.title"}}</div>
+        <div style="font-size:13px;color:var(--iosbk-ink-muted);margin-top:7px;line-height:1.6" data-i18n="empty.subtitle">{{t $.Locale "empty.subtitle"}}</div>
       </div>
-      <div style="font-size:21px;font-weight:700;letter-spacing:-.01em" data-i18n="empty.title">{{t $.Locale "empty.title"}}</div>
-      <div style="font-size:14px;color:#6F7E8C;margin-top:7px;line-height:1.5" data-i18n="empty.subtitle">{{t $.Locale "empty.subtitle"}}</div>
     </div>
-    <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:26px">
-      <div style="flex:1;min-width:210px;background:#F3F7FA;border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:18px">
-        <div style="width:30px;height:30px;border-radius:var(--iosbk-radius);background:#fff;border:1px solid #D8E2EA;display:flex;align-items:center;justify-content:center;color:#2C62C6;margin-bottom:11px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></div>
+    <div class="empty-steps-grid">
+      <div class="empty-step-card">
+        <div class="empty-step-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></div>
         <div style="font-size:14px;font-weight:600" data-i18n="empty.s1t">{{t $.Locale "empty.s1t"}}</div>
-        <div style="font-size:13px;color:#6F7E8C;margin-top:5px;line-height:1.5" data-i18n="empty.s1b">{{t $.Locale "empty.s1b"}}</div>
+        <div style="font-size:13px;color:var(--iosbk-ink-muted);margin-top:5px;line-height:1.55" data-i18n="empty.s1b">{{t $.Locale "empty.s1b"}}</div>
         {{if .ConnectorEnabled}}
-        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed #D8E2EA">
-          <div style="font-size:12px;color:#6F7E8C;line-height:1.5" data-i18n="empty.s1remote">{{t $.Locale "empty.s1remote"}}</div>
-          <button type="button" onclick="openConnectorModal()" style="margin-top:7px;display:inline-flex;align-items:center;gap:6px;padding:0;border:none;background:none;color:#2C62C6;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer"><svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="empty.s1remoteAction">{{t $.Locale "empty.s1remoteAction"}}</span></button>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--iosbk-border)">
+          <div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5" data-i18n="empty.s1remote">{{t $.Locale "empty.s1remote"}}</div>
+          <button type="button" onclick="openConnectorModal()" style="margin-top:7px;display:inline-flex;align-items:center;gap:6px;padding:0;border:0;background:none;color:var(--iosbk-brand);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer"><svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="empty.s1remoteAction">{{t $.Locale "empty.s1remoteAction"}}</span></button>
         </div>
         {{end}}
       </div>
-      <div style="flex:1;min-width:210px;background:#F3F7FA;border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:18px">
-        <div style="width:30px;height:30px;border-radius:var(--iosbk-radius);background:#fff;border:1px solid #D8E2EA;display:flex;align-items:center;justify-content:center;color:#2C62C6;margin-bottom:11px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-trust"></use></svg></div>
+      <div class="empty-step-card">
+        <div class="empty-step-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-trust"></use></svg></div>
         <div style="font-size:14px;font-weight:600" data-i18n="empty.s2t">{{t $.Locale "empty.s2t"}}</div>
-        <div style="font-size:13px;color:#6F7E8C;margin-top:5px;line-height:1.5" data-i18n="empty.s2b">{{t $.Locale "empty.s2b"}}</div>
+        <div style="font-size:13px;color:var(--iosbk-ink-muted);margin-top:5px;line-height:1.55" data-i18n="empty.s2b">{{t $.Locale "empty.s2b"}}</div>
       </div>
-      <div style="flex:1;min-width:210px;background:#F3F7FA;border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:18px">
-        <div style="width:30px;height:30px;border-radius:var(--iosbk-radius);background:#fff;border:1px solid #D8E2EA;display:flex;align-items:center;justify-content:center;color:#2C62C6;margin-bottom:11px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-backup"></use></svg></div>
+      <div class="empty-step-card">
+        <div class="empty-step-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-backup"></use></svg></div>
         <div style="font-size:14px;font-weight:600" data-i18n="empty.s3t">{{t $.Locale "empty.s3t"}}</div>
-        <div style="font-size:13px;color:#6F7E8C;margin-top:5px;line-height:1.5" data-i18n="empty.s3b">{{t $.Locale "empty.s3b"}}</div>
+        <div style="font-size:13px;color:var(--iosbk-ink-muted);margin-top:5px;line-height:1.55" data-i18n="empty.s3b">{{t $.Locale "empty.s3b"}}</div>
       </div>
     </div>
-    <div style="text-align:center;margin-top:24px">
-      </div>
-      <button onclick="refreshDevices()" style="display:inline-flex;align-items:center;gap:8px;padding:11px 22px;background:#2C62C6;color:#fff;border:none;border-radius:var(--iosbk-radius);font-size:14px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="empty.refresh">{{t $.Locale "empty.refresh"}}</span></button>
-      <button id="emptyRemovedDevicesButton" type="button" class="hidden" onclick="openRemovedDevicesDrawer()" style="display:inline-flex;align-items:center;gap:8px;margin-left:8px;padding:11px 18px;background:#fff;color:#2356B8;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);font-size:14px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg><span data-i18n="empty.removed">{{t $.Locale "empty.removed"}}</span></button>
+    <div class="empty-actions">
+      <button type="button" onclick="refreshDevices()" class="iosbk-btn iosbk-btn-lg iosbk-btn-primary"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="empty.refresh">{{t $.Locale "empty.refresh"}}</span></button>
+      <button id="emptyRemovedDevicesButton" type="button" class="hidden iosbk-btn iosbk-btn-lg iosbk-btn-soft" onclick="openRemovedDevicesDrawer()"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg><span data-i18n="empty.removed">{{t $.Locale "empty.removed"}}</span></button>
     </div>
   </div>
   {{end}}
@@ -627,17 +633,17 @@
                 <pre id="jobEvents-archived" class="jobs-events" tabindex="0" data-i18n-aria="jobs.events" aria-label="{{t $.Locale "jobs.events"}}"></pre>
               </div>
 </section></template>
-<footer style="max-width:1120px;margin:22px auto 0;text-align:center;color:#718090;font-size:12px">
-  iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer" style="color:#5B6F91"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
+<footer class="iosbk-footer">
+  iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
 </footer>
 </div>
 
 <!-- ===================== REMOVED DEVICES DRAWER ===================== -->
 <div id="removedDevicesDrawer" class="hidden removed-devices-overlay" onclick="closeRemovedDevicesDrawer(event)">
-  <aside class="removed-devices-sheet" role="dialog" aria-modal="true" aria-labelledby="removedDevicesTitle" onclick="event.stopPropagation()">
+  <aside id="removedDevicesSheet" class="removed-devices-sheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="removedDevicesTitle" onclick="event.stopPropagation()">
     <div class="removed-devices-head">
-      <div class="removed-devices-title"><span class="removed-devices-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg></span><div><h2 id="removedDevicesTitle" style="font-size:18px;margin:0" data-i18n="removed.title">{{t $.Locale "removed.title"}}</h2><div style="font-size:12px;color:#718090;line-height:1.5;margin-top:5px" data-i18n="removed.subtitle">{{t $.Locale "removed.subtitle"}}</div></div></div>
-      <button id="removedDevicesClose" type="button" class="removed-devices-close" onclick="closeRemovedDevicesDrawer(event)" data-i18n-title="removed.close" title="{{t $.Locale "removed.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
+      <div class="removed-devices-title"><span class="removed-devices-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-archive"></use></svg></span><div><h2 id="removedDevicesTitle" style="font-size:16px;font-weight:700;line-height:1.35;margin:0" data-i18n="removed.title">{{t $.Locale "removed.title"}}</h2><div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5;margin-top:3px" data-i18n="removed.subtitle">{{t $.Locale "removed.subtitle"}}</div></div></div>
+      <button id="removedDevicesClose" type="button" class="removed-devices-close" onclick="closeRemovedDevicesDrawer(event)" data-i18n-title="removed.close" data-i18n-aria="removed.close" title="{{t $.Locale "removed.close"}}" aria-label="{{t $.Locale "removed.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
     </div>
     <div id="removedDevicesList" class="removed-devices-body" aria-live="polite"></div>
   </aside>
@@ -645,13 +651,13 @@
 
 <!-- ===================== REMOVE DEVICE MODAL ===================== -->
 <div id="removeDeviceModal" class="hidden remove-device-overlay" onclick="closeRemoveDeviceModal(event)">
-  <section class="remove-device-dialog" role="dialog" aria-modal="true" aria-labelledby="removeDeviceTitle" onclick="event.stopPropagation()">
+  <section id="removeDeviceDialog" class="remove-device-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="removeDeviceTitle" onclick="event.stopPropagation()">
     <div class="remove-dialog-head">
-      <div class="remove-dialog-title"><span class="remove-dialog-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-device-remove"></use></svg></span><div><h2 id="removeDeviceTitle" style="font-size:18px;margin:0" data-i18n="remove.dialogTitle">{{t $.Locale "remove.dialogTitle"}}</h2><div style="font-size:12px;color:#718090;line-height:1.5;margin-top:5px" data-i18n="remove.dialogSubtitle">{{t $.Locale "remove.dialogSubtitle"}}</div></div></div>
-      <button id="removeDeviceClose" type="button" class="remove-dialog-close" onclick="closeRemoveDeviceModal(event)" data-i18n-title="remove.close" title="{{t $.Locale "remove.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
+      <div class="remove-dialog-title"><span class="remove-dialog-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-device-remove"></use></svg></span><div><h2 id="removeDeviceTitle" style="font-size:16px;font-weight:700;line-height:1.35;margin:0" data-i18n="remove.dialogTitle">{{t $.Locale "remove.dialogTitle"}}</h2><div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5;margin-top:3px" data-i18n="remove.dialogSubtitle">{{t $.Locale "remove.dialogSubtitle"}}</div></div></div>
+      <button id="removeDeviceClose" type="button" class="remove-dialog-close" onclick="closeRemoveDeviceModal(event)" data-i18n-title="remove.close" data-i18n-aria="remove.close" title="{{t $.Locale "remove.close"}}" aria-label="{{t $.Locale "remove.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
     </div>
     <div class="remove-dialog-body">
-      <div class="remove-device-summary"><span class="remove-device-summary-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-phone"></use></svg></span><div style="min-width:0"><strong id="removeDeviceName" style="display:block;font-size:13.5px"></strong><span id="removeDeviceModel" style="display:block;color:#718090;font-size:11.5px;margin-top:3px"></span></div></div>
+      <div class="remove-device-summary"><span class="remove-device-summary-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-phone"></use></svg></span><div style="min-width:0"><strong id="removeDeviceName" style="display:block;font-size:14px"></strong><span id="removeDeviceModel" style="display:block;color:var(--iosbk-ink-muted);font-size:12px;margin-top:2px"></span></div></div>
       <ul class="remove-impact-list">
         <li><span><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pause-circle"></use></svg></span><span><span data-i18n="remove.dialogStop">{{t $.Locale "remove.dialogStop"}}</span><small data-i18n="remove.stopBody">{{t $.Locale "remove.stopBody"}}</small></span></li>
         <li><span><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-eye-off"></use></svg></span><span><span data-i18n="remove.dialogHide">{{t $.Locale "remove.dialogHide"}}</span><small data-i18n="remove.hideBody">{{t $.Locale "remove.hideBody"}}</small></span></li>
@@ -665,31 +671,31 @@
 </div>
 
 <div id="connectorModal" class="hidden remove-device-overlay" onclick="closeConnectorModal(event)">
-  <section class="remove-device-dialog connector-dialog" role="dialog" aria-modal="true" aria-labelledby="connectorDialogTitle" onclick="event.stopPropagation()">
+  <section id="connectorDialog" class="remove-device-dialog connector-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="connectorDialogTitle" onclick="event.stopPropagation()">
     <div class="remove-dialog-head">
       <div class="remove-dialog-title">
         <span class="connector-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-cable"></use></svg></span>
         <div>
-          <h2 id="connectorDialogTitle" style="font-size:18px;margin:0" data-i18n="connector.dialogTitle">{{t $.Locale "connector.dialogTitle"}}</h2>
-          <div style="font-size:12px;color:#718090;line-height:1.5;margin-top:5px" data-i18n="connector.dialogSubtitle">{{t $.Locale "connector.dialogSubtitle"}}</div>
+          <h2 id="connectorDialogTitle" style="font-size:16px;font-weight:700;line-height:1.35;margin:0" data-i18n="connector.dialogTitle">{{t $.Locale "connector.dialogTitle"}}</h2>
+          <div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5;margin-top:3px" data-i18n="connector.dialogSubtitle">{{t $.Locale "connector.dialogSubtitle"}}</div>
         </div>
       </div>
-      <button id="connectorClose" type="button" class="remove-dialog-close" onclick="closeConnectorModal(event)" data-i18n-title="connector.close" title="{{t $.Locale "connector.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
+      <button id="connectorClose" type="button" class="remove-dialog-close" onclick="closeConnectorModal(event)" data-i18n-title="connector.close" data-i18n-aria="connector.close" title="{{t $.Locale "connector.close"}}" aria-label="{{t $.Locale "connector.close"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
     </div>
     <div class="remove-dialog-body">
       <div id="connectorStep1">
         <div id="connectorActiveSection" class="connector-active-box" aria-live="polite">
           <div class="connector-active-head">
-            <strong style="font-size:12.5px;color:#213041" data-i18n="connector.activeTitle">{{t $.Locale "connector.activeTitle"}}</strong>
+            <strong style="font-size:13px;color:var(--iosbk-ink)" data-i18n="connector.activeTitle">{{t $.Locale "connector.activeTitle"}}</strong>
             <span id="connectorActiveCount" class="connector-active-count is-empty">0</span>
           </div>
-          <div id="connectorActiveEmpty" style="margin-top:6px;font-size:12px;color:#6F7E8C" data-i18n="connector.activeEmpty">{{t $.Locale "connector.activeEmpty"}}</div>
+          <div id="connectorActiveEmpty" style="margin-top:6px;font-size:12px;color:var(--iosbk-ink-muted)" data-i18n="connector.activeEmpty">{{t $.Locale "connector.activeEmpty"}}</div>
           <div id="connectorActiveList" class="connector-active-list hidden"></div>
-          <div id="connectorActiveHint" class="hidden" style="margin-top:8px;font-size:11.5px;color:#607181;line-height:1.45" data-i18n="connector.activeLimitHint">{{t $.Locale "connector.activeLimitHint"}}</div>
-          <div id="connectorActiveError" class="hidden" style="margin-top:6px;font-size:11.5px;color:#A63D33"></div>
+          <div id="connectorActiveHint" class="hidden" style="margin-top:8px;font-size:12px;color:var(--iosbk-ink-secondary);line-height:1.5" data-i18n="connector.activeLimitHint">{{t $.Locale "connector.activeLimitHint"}}</div>
+          <div id="connectorActiveError" class="hidden" style="margin-top:6px;font-size:12px;color:var(--iosbk-danger-ink)"></div>
         </div>
-        <div style="font-size:13.5px;font-weight:700;color:#213041" data-i18n="connector.step1Title">{{t $.Locale "connector.step1Title"}}</div>
-        <div style="font-size:12px;color:#718090;margin-top:4px;line-height:1.5" data-i18n="connector.step1Hint">{{t $.Locale "connector.step1Hint"}}</div>
+        <div style="font-size:14px;font-weight:600;color:var(--iosbk-ink)" data-i18n="connector.step1Title">{{t $.Locale "connector.step1Title"}}</div>
+        <div style="font-size:12px;color:var(--iosbk-ink-muted);margin-top:4px;line-height:1.5" data-i18n="connector.step1Hint">{{t $.Locale "connector.step1Hint"}}</div>
         <div class="connector-platform-grid">
           <button id="connectorPlatformWindows" type="button" class="connector-platform-card" onclick="selectConnectorPlatform('windows')">
             <span class="connector-platform-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-usb"></use></svg></span>
@@ -709,29 +715,29 @@
         </div>
         <div id="connectorSessionBox" class="connector-session-box hidden" role="status" aria-live="polite">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <strong style="font-size:12.5px;color:#213041" data-i18n="connector.sessionTitle">{{t $.Locale "connector.sessionTitle"}}</strong>
-            <span style="font-size:12px;color:#607181"><span data-i18n="connector.sessionCodeLabel">{{t $.Locale "connector.sessionCodeLabel"}}</span>: <code id="connectorSessionCode" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:700;color:#2356B8"></code></span>
+            <strong style="font-size:13px;color:var(--iosbk-ink)" data-i18n="connector.sessionTitle">{{t $.Locale "connector.sessionTitle"}}</strong>
+            <span style="font-size:12px;color:var(--iosbk-ink-secondary)"><span data-i18n="connector.sessionCodeLabel">{{t $.Locale "connector.sessionCodeLabel"}}</span>: <code id="connectorSessionCode" class="iosbk-code" style="font-weight:700;color:var(--iosbk-brand-text)"></code></span>
           </div>
-          <div id="connectorSessionStateText" style="margin-top:6px;font-size:12px;color:#405162" data-i18n="connector.sessionWaiting">{{t $.Locale "connector.sessionWaiting"}}</div>
+          <div id="connectorSessionStateText" style="margin-top:6px;font-size:12px;color:var(--iosbk-ink-secondary)" data-i18n="connector.sessionWaiting">{{t $.Locale "connector.sessionWaiting"}}</div>
         </div>
       </div>
 
       <div id="connectorStep2" class="hidden">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-          <div style="font-size:13.5px;font-weight:700;color:#213041" data-i18n="connector.step2Title">{{t $.Locale "connector.step2Title"}}</div>
+          <div style="font-size:14px;font-weight:600;color:var(--iosbk-ink)" data-i18n="connector.step2Title">{{t $.Locale "connector.step2Title"}}</div>
           <div style="display:flex;align-items:center;gap:12px">
             <button id="connectorRegenerateBtn" type="button" class="backup-control-link" style="font-size:12px" onclick="regenerateConnectorCode()" data-i18n="connector.regenerateCode">{{t $.Locale "connector.regenerateCode"}}</button>
             <button type="button" class="backup-control-link" style="font-size:12px" onclick="resetConnectorStep1()" data-i18n="connector.changePlatform">{{t $.Locale "connector.changePlatform"}}</button>
           </div>
         </div>
-        <div style="font-size:12px;color:#718090;margin-top:4px;line-height:1.5" data-i18n="connector.step2Hint">{{t $.Locale "connector.step2Hint"}}</div>
+        <div style="font-size:12px;color:var(--iosbk-ink-muted);margin-top:4px;line-height:1.5" data-i18n="connector.step2Hint">{{t $.Locale "connector.step2Hint"}}</div>
         <div id="connectorPrereqBox" class="connector-session-box hidden">
-          <strong style="display:block;font-size:12px;color:#213041" data-i18n="connector.prereqTitle">{{t $.Locale "connector.prereqTitle"}}</strong>
-          <div id="connectorPrereqText" style="margin-top:4px;font-size:12px;color:#405162"></div>
+          <strong style="display:block;font-size:12px;color:var(--iosbk-ink)" data-i18n="connector.prereqTitle">{{t $.Locale "connector.prereqTitle"}}</strong>
+          <div id="connectorPrereqText" style="margin-top:4px;font-size:12px;color:var(--iosbk-ink-secondary)"></div>
         </div>
-        <div style="margin-top:12px;font-size:11.5px;font-weight:600;color:#607181;display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="margin-top:12px;font-size:12px;font-weight:600;color:var(--iosbk-ink-secondary);display:flex;align-items:center;justify-content:space-between;gap:8px">
           <span id="connectorCommandLabel" data-i18n="connector.commandLabel">{{t $.Locale "connector.commandLabel"}}</span>
-          <span id="connectorSelectedPlatformBadge" style="padding:2px 8px;border-radius:var(--iosbk-radius);background:#EAF1FC;color:#2356B8;font-size:11px;font-weight:700"></span>
+          <span id="connectorSelectedPlatformBadge" class="iosbk-badge iosbk-badge-blue" style="height:22px;font-size:11px"></span>
         </div>
         <div class="connector-cmd-box">
           <code id="connectorCommandText" class="connector-cmd-code"></code>
@@ -741,10 +747,10 @@
           </button>
         </div>
         <div class="connector-pending-box" role="status" aria-live="polite">
-          <svg class="ui-icon spin" style="margin-top:2px;color:#2C62C6" aria-hidden="true"><use href="/static/ui-icons.svg#icon-loader"></use></svg>
+          <svg class="ui-icon spin" style="margin-top:2px;color:var(--iosbk-brand)" aria-hidden="true"><use href="/static/ui-icons.svg#icon-loader"></use></svg>
           <div style="min-width:0;flex:1">
-            <strong id="connectorPendingTitle" style="display:block;font-size:12.5px;color:#213041" data-i18n="connector.waitingConnect">{{t $.Locale "connector.waitingConnect"}}</strong>
-            <span style="display:block;margin-top:3px;font-size:11.5px;color:#526778" data-i18n="connector.waitingTrustHint">{{t $.Locale "connector.waitingTrustHint"}}</span>
+            <strong id="connectorPendingTitle" style="display:block;font-size:13px;color:var(--iosbk-ink)" data-i18n="connector.waitingConnect">{{t $.Locale "connector.waitingConnect"}}</strong>
+            <span style="display:block;margin-top:3px;font-size:12px;color:var(--iosbk-ink-secondary)" data-i18n="connector.waitingTrustHint">{{t $.Locale "connector.waitingTrustHint"}}</span>
           </div>
         </div>
       </div>
@@ -752,25 +758,25 @@
       <div id="connectorStep3" class="hidden" role="status" aria-live="polite">
         <div id="connectorResultSuccess" class="connector-result-card success">
           <div style="display:flex;align-items:flex-start;gap:11px">
-            <span style="width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:var(--iosbk-radius);background:#E2F3EF;border:1px solid #B9E2DA;color:#2E7D5B;font-weight:700">✓</span>
+            <span style="width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:var(--iosbk-radius);background:var(--iosbk-teal-soft);border:1px solid var(--iosbk-success-border);color:var(--iosbk-success)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check"></use></svg></span>
             <div style="min-width:0;flex:1">
-              <strong style="display:block;font-size:14.5px;color:#2E7D5B" data-i18n="connector.successTitle">{{t $.Locale "connector.successTitle"}}</strong>
-              <p style="margin:5px 0 0;font-size:12.5px;color:#406B58;line-height:1.55" data-i18n="connector.successBody">{{t $.Locale "connector.successBody"}}</p>
-              <div style="margin-top:11px;padding:8px 10px;border:1px solid #B9E2DA;border-radius:var(--iosbk-radius);background:#fff;font-size:12px;color:#213041">
-                <span style="color:#6F7E8C" data-i18n="connector.deviceUdidLabel">{{t $.Locale "connector.deviceUdidLabel"}}</span>: <code id="connectorPairedUdid" style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:600;color:#213041" data-i18n="connector.deviceUdidPlaceholder">{{t $.Locale "connector.deviceUdidPlaceholder"}}</code>
+              <strong style="display:block;font-size:14px;color:var(--iosbk-success)" data-i18n="connector.successTitle">{{t $.Locale "connector.successTitle"}}</strong>
+              <p style="margin:5px 0 0;font-size:12px;color:#406B58;line-height:1.55" data-i18n="connector.successBody">{{t $.Locale "connector.successBody"}}</p>
+              <div style="margin-top:11px;padding:8px 10px;border:1px solid var(--iosbk-success-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-surface);font-size:12px;color:var(--iosbk-ink)">
+                <span style="color:var(--iosbk-ink-muted)" data-i18n="connector.deviceUdidLabel">{{t $.Locale "connector.deviceUdidLabel"}}</span>: <code id="connectorPairedUdid" style="font-weight:600;color:var(--iosbk-ink)" data-i18n="connector.deviceUdidPlaceholder">{{t $.Locale "connector.deviceUdidPlaceholder"}}</code>
               </div>
             </div>
           </div>
         </div>
         <div id="connectorResultFailed" class="connector-result-card failed hidden">
           <div style="display:flex;align-items:flex-start;gap:11px">
-            <span style="width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:var(--iosbk-radius);background:#FBEBE9;border:1px solid #F1C9C5;color:#9F231C"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></span>
+            <span style="width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:var(--iosbk-radius);background:var(--iosbk-danger-soft);border:1px solid var(--iosbk-danger-border);color:var(--iosbk-danger-ink)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></span>
             <div style="min-width:0;flex:1">
-              <strong style="display:block;font-size:14.5px;color:#9F231C" data-i18n="connector.failedTitle">{{t $.Locale "connector.failedTitle"}}</strong>
-              <p id="connectorErrorText" style="margin:5px 0 0;font-size:12.5px;color:#89514D;line-height:1.55" data-i18n="connector.failedBody">{{t $.Locale "connector.failedBody"}}</p>
+              <strong style="display:block;font-size:14px;color:var(--iosbk-danger-ink)" data-i18n="connector.failedTitle">{{t $.Locale "connector.failedTitle"}}</strong>
+              <p id="connectorErrorText" style="margin:5px 0 0;font-size:12px;color:#89514D;line-height:1.55" data-i18n="connector.failedBody">{{t $.Locale "connector.failedBody"}}</p>
               <pre id="connectorErrorDetail" class="connector-warning-detail hidden"></pre>
               <div style="margin-top:12px">
-                <button id="connectorRetryBtn" type="button" class="connector-primary-btn" style="height:36px;padding:0 14px;border-radius:var(--iosbk-radius);font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer" onclick="resetConnectorStep1()" data-i18n="connector.retry">{{t $.Locale "connector.retry"}}</button>
+                <button id="connectorRetryBtn" type="button" class="iosbk-btn iosbk-btn-primary connector-primary-btn" onclick="resetConnectorStep1()" data-i18n="connector.retry">{{t $.Locale "connector.retry"}}</button>
               </div>
             </div>
           </div>
@@ -778,7 +784,7 @@
       </div>
 
       <div id="connectorWarningBox" class="connector-warning-box hidden" role="status" aria-live="polite">
-        <strong style="display:block;font-size:12.5px" data-i18n="connector.warningTitle">{{t $.Locale "connector.warningTitle"}}</strong>
+        <strong style="display:block;font-size:13px" data-i18n="connector.warningTitle">{{t $.Locale "connector.warningTitle"}}</strong>
         <p id="connectorWarningText" style="margin:4px 0 0"></p>
         <pre id="connectorWarningDetail" class="connector-warning-detail hidden"></pre>
       </div>
@@ -790,57 +796,72 @@
 </div>
 
 <!-- ===================== RESTORE MODAL ===================== -->
-<div id="restoreModal" class="hidden" style="position:fixed;inset:0;background:rgba(24,22,18,.5);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:60;padding:18px" onclick="closeRestoreModal()">
-  <div onclick="event.stopPropagation()" style="background:#fff;border-radius:var(--iosbk-radius);max-width:520px;width:100%;max-height:92vh;overflow:auto;box-shadow:0 30px 60px -20px rgba(35,52,68,.5)">
-    <div style="padding:18px 20px;border-bottom:1px solid #F1C9C5;background:#FBEBE9;border-radius:var(--iosbk-radius) var(--iosbk-radius) 0 0;display:flex;align-items:center;gap:11px">
-      <span style="width:34px;height:34px;border-radius:var(--iosbk-radius);background:#BD2C24;color:#fff;display:flex;align-items:center;justify-content:center"><svg class="ui-icon" style="width:18px;height:18px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-restore"></use></svg></span>
-      <div><div style="font-size:16px;font-weight:700;color:#9F231C" data-i18n="restore.title">{{t $.Locale "restore.title"}}</div><div id="rmDevName" style="font-size:12.5px;color:#9F231C;margin-top:1px"></div></div>
+<div id="restoreModal" class="hidden remove-device-overlay" onclick="closeRestoreModal()">
+  <section class="remove-device-dialog" role="dialog" aria-modal="true" aria-labelledby="restoreModalTitle" onclick="event.stopPropagation()">
+    <div class="remove-dialog-head">
+      <div class="remove-dialog-title">
+        <span class="remove-dialog-title-icon"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-restore"></use></svg></span>
+        <div>
+          <h2 id="restoreModalTitle" style="font-size:16px;font-weight:700;line-height:1.35;margin:0;color:var(--iosbk-danger-ink)" data-i18n="restore.title">{{t $.Locale "restore.title"}}</h2>
+          <div id="rmDevName" style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5;margin-top:3px"></div>
+        </div>
+      </div>
+      <button id="restoreModalClose" type="button" class="remove-dialog-close" onclick="closeRestoreModal()" data-i18n-title="restore.cancel" data-i18n-aria="restore.cancel" title="{{t $.Locale "restore.cancel"}}" aria-label="{{t $.Locale "restore.cancel"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
     </div>
-    <div style="padding:20px">
-      <div style="font-size:13px;color:#9F231C;background:#FBEBE9;border:1px solid #F1C9C5;border-radius:var(--iosbk-radius);padding:11px 13px;line-height:1.5;font-weight:500" data-i18n="restore.lead">{{t $.Locale "restore.lead"}}</div>
+    <div class="remove-dialog-body">
+      <div style="font-size:13px;color:var(--iosbk-danger-ink);background:var(--iosbk-danger-soft);border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);padding:11px 13px;line-height:1.55;font-weight:500" data-i18n="restore.lead">{{t $.Locale "restore.lead"}}</div>
       <label style="display:flex;gap:10px;align-items:flex-start;margin-top:15px;cursor:pointer">
-        <input type="checkbox" id="rmFindMy" onchange="validateRestore()" style="margin-top:2px;width:17px;height:17px;accent-color:#BD2C24;flex:none">
-        <span style="font-size:13px;color:#405162;line-height:1.45"><span data-i18n="restore.findMy">{{t $.Locale "restore.findMy"}}</span><span style="display:block;font-size:11.5px;color:#96A3AE;margin-top:2px" data-i18n="restore.findMyHint">{{t $.Locale "restore.findMyHint"}}</span></span>
+        <input type="checkbox" id="rmFindMy" onchange="validateRestore()" style="margin-top:2px;width:16px;height:16px;accent-color:var(--iosbk-danger);flex:none">
+        <span style="font-size:13px;color:var(--iosbk-ink);line-height:1.5"><span data-i18n="restore.findMy">{{t $.Locale "restore.findMy"}}</span><span style="display:block;font-size:12px;color:var(--iosbk-ink-muted);margin-top:2px" data-i18n="restore.findMyHint">{{t $.Locale "restore.findMyHint"}}</span></span>
       </label>
-      <label style="display:flex;gap:10px;align-items:flex-start;margin-top:13px;cursor:pointer">
-        <input type="checkbox" id="rmUnderstand" onchange="validateRestore()" style="margin-top:2px;width:17px;height:17px;accent-color:#BD2C24;flex:none">
-        <span style="font-size:13px;color:#405162;line-height:1.45" data-i18n="restore.understand">{{t $.Locale "restore.understand"}}</span>
+      <label style="display:flex;gap:10px;align-items:flex-start;margin-top:12px;cursor:pointer">
+        <input type="checkbox" id="rmUnderstand" onchange="validateRestore()" style="margin-top:2px;width:16px;height:16px;accent-color:var(--iosbk-danger);flex:none">
+        <span style="font-size:13px;color:var(--iosbk-ink);line-height:1.5" data-i18n="restore.understand">{{t $.Locale "restore.understand"}}</span>
       </label>
       <div style="margin-top:15px">
-        <div style="font-size:12.5px;color:#405162;font-weight:600" data-i18n="restore.typeName">{{t $.Locale "restore.typeName"}}</div>
-        <div style="font-size:11.5px;color:#718090;margin:3px 0 6px"><span data-i18n="restore.typeHint">{{t $.Locale "restore.typeHint"}}</span> <span id="rmExpect" style="font-family:'IBM Plex Mono',monospace;background:#F3F7FA;padding:1px 6px;border-radius:var(--iosbk-radius);color:#213041"></span></div>
+        <div style="font-size:13px;color:var(--iosbk-ink);font-weight:600" data-i18n="restore.typeName">{{t $.Locale "restore.typeName"}}</div>
+        <div style="font-size:12px;color:var(--iosbk-ink-muted);margin:4px 0 7px"><span data-i18n="restore.typeHint">{{t $.Locale "restore.typeHint"}}</span> <code id="rmExpect" class="iosbk-code"></code></div>
         <input type="text" id="rmName" oninput="validateRestore()" class="iosbk-in" style="width:100%">
       </div>
       <div style="margin-top:13px">
-        <div style="font-size:12.5px;color:#405162;font-weight:600"><span data-i18n="restore.pwLabel">{{t $.Locale "restore.pwLabel"}}</span> <span style="font-weight:400;color:#96A3AE;font-size:11.5px">— <span data-i18n="restore.pwOptional">{{t $.Locale "restore.pwOptional"}}</span></span></div>
+        <div style="font-size:13px;color:var(--iosbk-ink);font-weight:600"><span data-i18n="restore.pwLabel">{{t $.Locale "restore.pwLabel"}}</span> <span style="font-weight:400;color:var(--iosbk-ink-muted);font-size:12px">— <span data-i18n="restore.pwOptional">{{t $.Locale "restore.pwOptional"}}</span></span></div>
         <input type="password" id="rmPw" class="iosbk-in" style="width:100%;margin-top:6px">
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:14px;font-size:12.5px;color:#405162">
-        <label style="display:inline-flex;gap:7px;align-items:center;cursor:pointer"><input type="checkbox" id="rmReboot" checked style="width:15px;height:15px;accent-color:#2C62C6"><span data-i18n="restore.optReboot">{{t $.Locale "restore.optReboot"}}</span></label>
-        <label style="display:inline-flex;gap:7px;align-items:center;cursor:pointer"><input type="checkbox" id="rmSettings" style="width:15px;height:15px;accent-color:#2C62C6"><span data-i18n="restore.optSettings">{{t $.Locale "restore.optSettings"}}</span></label>
-        <label style="display:inline-flex;gap:7px;align-items:center;cursor:pointer"><input type="checkbox" id="rmSystem" style="width:15px;height:15px;accent-color:#2C62C6"><span data-i18n="restore.optSystem">{{t $.Locale "restore.optSystem"}}</span></label>
+      <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:14px;font-size:12px;color:var(--iosbk-ink-secondary)">
+        <label style="display:inline-flex;gap:7px;align-items:center;cursor:pointer"><input type="checkbox" id="rmReboot" checked style="width:15px;height:15px;accent-color:var(--iosbk-brand)"><span data-i18n="restore.optReboot">{{t $.Locale "restore.optReboot"}}</span></label>
+        <label style="display:inline-flex;gap:7px;align-items:center;cursor:pointer"><input type="checkbox" id="rmSettings" style="width:15px;height:15px;accent-color:var(--iosbk-brand)"><span data-i18n="restore.optSettings">{{t $.Locale "restore.optSettings"}}</span></label>
+        <label style="display:inline-flex;gap:7px;align-items:center;cursor:pointer"><input type="checkbox" id="rmSystem" style="width:15px;height:15px;accent-color:var(--iosbk-brand)"><span data-i18n="restore.optSystem">{{t $.Locale "restore.optSystem"}}</span></label>
       </div>
     </div>
-    <div style="display:flex;gap:10px;justify-content:flex-end;padding:14px 20px;border-top:1px solid #F3F7FA;background:#FBFCFD;border-radius:0 0 var(--iosbk-radius) var(--iosbk-radius)">
-      <button onclick="closeRestoreModal()" style="padding:10px 18px;background:#fff;color:#607181;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:500;cursor:pointer;font-family:inherit" data-i18n="restore.cancel">{{t $.Locale "restore.cancel"}}</button>
-      <button id="rmSubmit" onclick="submitRestore()" disabled style="display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:700;cursor:not-allowed;font-family:inherit;border:none;background:#F3F7FA;color:#ADB9C2"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-restore"></use></svg><span data-i18n="restore.confirm">{{t $.Locale "restore.confirm"}}</span></button>
+    <div class="remove-dialog-actions">
+      <button type="button" class="remove-dialog-cancel" onclick="closeRestoreModal()" data-i18n="restore.cancel">{{t $.Locale "restore.cancel"}}</button>
+      <button id="rmSubmit" type="button" class="remove-dialog-confirm" onclick="submitRestore()" disabled><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-restore"></use></svg><span data-i18n="restore.confirm">{{t $.Locale "restore.confirm"}}</span></button>
     </div>
-  </div>
+  </section>
 </div>
 
 <!-- ===================== UPDATE BANNER (新版本部署后提示刷新) ===================== -->
-<div id="updateBanner" class="hidden" onclick="location.reload()" style="position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:80;background:#2C62C6;color:#fff;padding:10px 18px;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:600;cursor:pointer;box-shadow:0 10px 24px -8px rgba(35,52,68,.45);display:flex;align-items:center;gap:9px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="update.banner">{{t $.Locale "update.banner"}}</span></div>
+<div id="updateBanner" class="hidden" onclick="location.reload()" style="position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:85;background:var(--iosbk-brand);color:#fff;padding:10px 16px;border-radius:var(--iosbk-radius);font-size:13px;font-weight:600;cursor:pointer;box-shadow:var(--iosbk-shadow-popover);display:flex;align-items:center;gap:8px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="update.banner">{{t $.Locale "update.banner"}}</span></div>
 
 <div id="stopBackupModal" class="remove-device-overlay hidden" onclick="closeStopBackup()">
   <section class="remove-device-dialog" role="dialog" aria-modal="true" aria-labelledby="stopBackupTitle" aria-describedby="stopBackupRisk" onclick="event.stopPropagation()">
-    <div class="remove-dialog-head"><div><h2 id="stopBackupTitle" style="margin:0;font-size:18px" data-i18n="control.confirmTitle">{{t $.Locale "control.confirmTitle"}}</h2><div id="stopBackupDevice" style="margin-top:6px;color:#718090;font-size:13px"></div></div></div>
-    <div class="remove-dialog-body"><p id="stopBackupRisk" style="margin:0;padding:13px;background:#FFF8EB;border:1px solid #EEDAB4;color:#78521E;line-height:1.7;border-radius:var(--iosbk-radius)">{{t $.Locale "control.stopRisk"}}</p><p id="stopBackupDetail" style="margin:14px 0 0;color:#718090;font-size:13px;line-height:1.6">{{t $.Locale "control.stopDetail"}}</p></div>
+    <div class="remove-dialog-head">
+      <div class="remove-dialog-title">
+        <span class="iosbk-dialog-icon warning"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg></span>
+        <div>
+          <h2 id="stopBackupTitle" style="margin:0;font-size:16px;font-weight:700;line-height:1.35" data-i18n="control.confirmTitle">{{t $.Locale "control.confirmTitle"}}</h2>
+          <div id="stopBackupDevice" style="margin-top:3px;color:var(--iosbk-ink-muted);font-size:12px"></div>
+        </div>
+      </div>
+      <button id="stopBackupClose" type="button" class="remove-dialog-close" onclick="closeStopBackup()" data-i18n-title="control.keepRunning" data-i18n-aria="control.keepRunning" title="{{t $.Locale "control.keepRunning"}}" aria-label="{{t $.Locale "control.keepRunning"}}"><svg class="removal-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg></button>
+    </div>
+    <div class="remove-dialog-body"><p id="stopBackupRisk" style="margin:0;padding:12px 14px;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);color:var(--iosbk-warning-ink);font-size:13px;line-height:1.65;border-radius:var(--iosbk-radius)">{{t $.Locale "control.stopRisk"}}</p><p id="stopBackupDetail" style="margin:14px 0 0;color:var(--iosbk-ink-muted);font-size:13px;line-height:1.6">{{t $.Locale "control.stopDetail"}}</p></div>
     <div class="remove-dialog-actions"><button id="stopBackupCancel" type="button" class="remove-dialog-cancel" onclick="closeStopBackup()" data-i18n="control.keepRunning">{{t $.Locale "control.keepRunning"}}</button><button id="stopBackupConfirm" type="button" class="remove-dialog-confirm" onclick="submitStopBackup()" data-i18n="control.confirmStop">{{t $.Locale "control.confirmStop"}}</button></div>
   </section>
 </div>
 
 <!-- ===================== TOAST ===================== -->
-<div id="toast" class="hidden" style="position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:75;background:#213041;color:#fff;padding:12px 18px;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:500;box-shadow:0 14px 30px -10px rgba(35,52,68,.5);display:flex;align-items:center;gap:9px;max-width:90vw">
+<div id="toast" class="hidden iosbk-toast" role="status" aria-live="polite">
   <svg id="toastIcon" class="ui-icon" style="color:#5FD0A0" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check-circle"></use></svg><span id="toastMsg" data-toast-message></span>
 </div>
 
@@ -1472,14 +1493,18 @@ function renderConnectorModalState(){
   showConnectorStep(connectorCurrentStep);
 }
 function openConnectorModal(){
+  var menu=document.getElementById('menuDropdown');
+  var trigger=(arguments.length && arguments[0]) || (typeof window!=='undefined' && window.event && (window.event.currentTarget || (window.event.target && window.event.target.closest && window.event.target.closest('button')))) || document.activeElement;
+  var inMenu=!!(menu && trigger && menu.contains && menu.contains(trigger));
+  var fromMenu=inMenu || (!!(menu && !menu.classList.contains('hidden')) && (!trigger || trigger===document.body));
   closeMenu();
   IOSBKConsole.closeLayers();
-  connectorReturnFocus=document.activeElement;
+  connectorReturnFocus=fromMenu?document.getElementById('menuBtn'):trigger;
   document.getElementById('connectorModal').classList.remove('hidden');
   connectorModalOpen=true;
   modalOpen=true;
   resetConnectorStep1();
-  setTimeout(function(){ document.getElementById('connectorClose').focus(); },0);
+  setTimeout(function(){ var d=document.getElementById('connectorDialog'); if(d) d.focus(); },0);
 }
 function closeConnectorModal(event){
   if(event && event.currentTarget && event.currentTarget.id==='connectorModal' && !(event.target===event.currentTarget)) return;
@@ -1488,7 +1513,7 @@ function closeConnectorModal(event){
   modalOpen=false;
   stopConnectorSessionPoll();
   resetConnectorStep1();
-  if(connectorReturnFocus && document.contains(connectorReturnFocus)) connectorReturnFocus.focus();
+  if(connectorReturnFocus && (!document.contains || document.contains(connectorReturnFocus)) && connectorReturnFocus.focus) connectorReturnFocus.focus();
   connectorReturnFocus=null; maybeReload();
 }
 window.IOSBKConnector={
@@ -1545,7 +1570,7 @@ function openRemoveDeviceModal(udid, name, model){
   renderRemoveDeviceButton();
   document.getElementById('removeDeviceModal').classList.remove('hidden');
   modalOpen=true;
-  setTimeout(function(){ document.getElementById('removeDeviceClose').focus(); },0);
+  setTimeout(function(){ var d=document.getElementById('removeDeviceDialog'); if(d) d.focus(); },0);
 }
 function closeRemoveDeviceModal(event){
   if(event && event.currentTarget && event.currentTarget.id==='removeDeviceModal' && !(event.target===event.currentTarget)) return;
@@ -1605,7 +1630,7 @@ function renderRemovedDevices(devices, state){
     var icon=document.createElement('span'); icon.className='removed-device-icon'; icon.innerHTML=iconHTML('phone');
     var copy=document.createElement('div'); copy.className='removed-device-copy';
     var title=document.createElement('strong'); title.style.cssText='display:block;font-size:14px;line-height:1.4'; title.textContent=device.name||tr('removed.unknown');
-    var model=document.createElement('span'); model.style.cssText='display:block;margin-top:2px;color:#718090;font-size:11.5px'; model.textContent=device.device_type||'';
+    var model=document.createElement('span'); model.style.cssText='display:block;margin-top:2px;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs)'; model.textContent=device.device_type||'';
     var kept=document.createElement('span'); kept.className='removed-device-status'; kept.innerHTML=iconHTML('archive');
     var keptText=document.createElement('span'); keptText.textContent=tr('removed.backupKept'); kept.appendChild(keptText);
     copy.appendChild(title); copy.appendChild(model); copy.appendChild(kept); main.appendChild(icon); main.appendChild(copy); card.appendChild(main);
@@ -1621,14 +1646,18 @@ function renderRemovedDevices(devices, state){
     renderRestoreManagedDeviceButton(device.udid,button);
     button.addEventListener('click',function(){restoreRemovedDeviceFromDrawer(device.udid,button);});
     actions.appendChild(info);
-    var historyButton=document.createElement('button');historyButton.type='button';historyButton.className='history-button';historyButton.textContent=tr('history.open');historyButton.addEventListener('click',function(){if(window.IOSBKHistory)window.IOSBKHistory.openArchived(device.udid);});actions.appendChild(historyButton);
+    var historyButton=document.createElement('button');historyButton.type='button';historyButton.className='iosbk-btn iosbk-btn-sm';historyButton.textContent=tr('history.open');historyButton.addEventListener('click',function(){if(window.IOSBKHistory)window.IOSBKHistory.openArchived(device.udid);});actions.appendChild(historyButton);
     actions.appendChild(button); card.appendChild(actions); list.appendChild(card);
   });
 }
 function openRemovedDevicesDrawer(){
-  closeMenu(); removedDevicesReturnFocus=document.activeElement;
+  var menu=document.getElementById('menuDropdown');
+  var trigger=(arguments.length && arguments[0]) || (typeof window!=='undefined' && window.event && (window.event.currentTarget || (window.event.target && window.event.target.closest && window.event.target.closest('button')))) || document.activeElement;
+  var inMenu=!!(menu && trigger && menu.contains && menu.contains(trigger));
+  var fromMenu=inMenu || (!!(menu && !menu.classList.contains('hidden')) && (!trigger || trigger===document.body));
+  closeMenu(); removedDevicesReturnFocus=fromMenu?document.getElementById('menuBtn'):trigger;
   var drawer=document.getElementById('removedDevicesDrawer'); drawer.classList.remove('hidden'); modalOpen=true;
-  renderRemovedDevices(null,'loading'); setTimeout(function(){document.getElementById('removedDevicesClose').focus();},0);
+  renderRemovedDevices(null,'loading'); setTimeout(function(){ var d=document.getElementById('removedDevicesSheet'); if(d) d.focus(); },0);
   var requestSerial=++removedDevicesRequestSerial;
   IOSBKI18n.fetch('/api/removed-devices',{headers:{'Accept':'application/json'}}).then(function(response){
     if(!response.ok) throw new Error('HTTP '+response.status); return response.json();
@@ -1643,7 +1672,7 @@ function closeRemovedDevicesDrawer(event){
   if(event && event.currentTarget && event.currentTarget.id==='removedDevicesDrawer' && event.target!==event.currentTarget) return;
   removedDevicesRequestSerial++;
   document.getElementById('removedDevicesDrawer').classList.add('hidden'); modalOpen=false;
-  if(removedDevicesReturnFocus && document.contains(removedDevicesReturnFocus)) removedDevicesReturnFocus.focus();
+  if(removedDevicesReturnFocus && (!document.contains || document.contains(removedDevicesReturnFocus)) && removedDevicesReturnFocus.focus) removedDevicesReturnFocus.focus();
   removedDevicesReturnFocus=null; maybeReload();
 }
 function restoreRemovedDeviceFromDrawer(udid, button){
@@ -1809,11 +1838,11 @@ function itileStyle(conn){
   return base+'background:#F3F7FA;border:1px solid #D8E2EA;color:#96A3AE;';
 }
 function badgeHTML(conn){
-  var s='gap:7px;padding:5px 11px;font-size:12.5px;font-weight:600;white-space:nowrap;';
-  if(conn==='unknown') return '<span class="connection-badge" style="'+s+'background:#FFF8EB;color:#78521E">'+iconHTML('alert')+'<span data-i18n="status.unknown"></span></span>';
+  var s='gap:7px;padding:0 12px;font-size:12px;font-weight:600;white-space:nowrap;';
+  if(conn==='unknown') return '<span class="connection-badge" style="'+s+'background:#FFF8EB;color:#7D4F16;border:1px solid #EDD5A8">'+iconHTML('alert')+'<span data-i18n="status.unknown"></span></span>';
   if(conn==='usb') return '<span class="connection-badge" style="'+s+'background:#EAF1FC;color:#2356B8;border:1px solid #C5DAF6">'+connectionIconHTML(conn)+'<span data-i18n="status.usb"></span></span>';
   if(conn==='wifi') return '<span class="connection-badge" style="'+s+'background:#E2F3EF;color:#0B7565;border:1px solid #B9E2DA">'+connectionIconHTML(conn)+'<span data-i18n="status.wifi"></span></span>';
-  return '<span class="connection-badge" style="'+s+'background:#F3F7FA;color:#718090;border:1px solid #D8E2EA">'+connectionIconHTML(conn)+'<span data-i18n="status.offline"></span></span>';
+  return '<span class="connection-badge" style="'+s+'background:#F4F7FA;color:var(--iosbk-ink-muted);border:1px solid #D8E2EA">'+connectionIconHTML(conn)+'<span data-i18n="status.offline"></span></span>';
 }
 function connectionIconHTML(conn){
   if(conn==='usb') return '<svg class="connection-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2v10.1m0-10.1L7.9 4.3M10 2.2l2.1 2.1M10 8.1h3.1a2.2 2.2 0 0 1 2.2 2.2v1.2m-5.3.8H6.9a2.2 2.2 0 0 0-2.2 2.2v.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path><circle cx="4.7" cy="16.5" r="1.4" fill="currentColor"></circle><rect x="14" y="11.4" width="2.6" height="2.6" rx=".5" fill="currentColor"></rect></svg>';
@@ -1988,7 +2017,7 @@ function patchDevice(d){
   renderDeleteBackupButton(u);
   document.querySelectorAll('[data-connection-action]').forEach(function(button){if(button.getAttribute('data-connection-action')===u) button.disabled=d.operations_available===false||d.backing_up;});
   var tile=document.getElementById('itile-'+u); if(tile) tile.setAttribute('style', itileStyle(d.conn));
-  var name=document.getElementById('name-'+u); if(name) name.style.color = (d.conn==='offline')?'#96A3AE':'#213041';
+  var name=document.getElementById('name-'+u); if(name) name.style.color = (d.conn==='offline')?'var(--iosbk-ink-faint)':'var(--iosbk-ink)';
   var battery=document.getElementById('battery-'+u); if(battery) setTranslatedHTML(battery,batteryHTML(d));
   var box=document.getElementById('connbox-'+u); if(box) setTranslatedHTML(box,badgeHTML(d.conn));
   var offlineHelp=document.getElementById('offlineHelp-'+u); if(offlineHelp) offlineHelp.classList.toggle('hidden',d.conn!=='offline');
@@ -2010,11 +2039,32 @@ function logoutSession(){
 }
 
 /* ============== top-bar 菜单(⚙) ============== */
-function toggleMenu(e){ e.stopPropagation(); document.getElementById('menuDropdown').classList.toggle('hidden'); }
-function closeMenu(){ var d=document.getElementById('menuDropdown'); if(d) d.classList.add('hidden'); }
+function toggleMenu(){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  if(!d) return;
+  var open=d.classList.toggle('hidden')===false;
+  if(btn) btn.setAttribute('aria-expanded',String(open));
+  if(!open && window.IOSBKTermHints) window.IOSBKTermHints.close(d);
+}
+function closeMenu(restoreFocus){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  var wasOpen=!!(d && !d.classList.contains('hidden'));
+  if(d) d.classList.add('hidden');
+  if(btn) btn.setAttribute('aria-expanded','false');
+  if(window.IOSBKTermHints) window.IOSBKTermHints.close(d);
+  if(restoreFocus && wasOpen && btn) btn.focus();
+}
 document.addEventListener('click', function(e){
   var btn=document.getElementById('menuBtn'), d=document.getElementById('menuDropdown');
-  if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) d.classList.add('hidden');
+  if(window.IOSBKTermHints && window.IOSBKTermHints.isTooltipTarget && window.IOSBKTermHints.isTooltipTarget(e.target)) return;
+  if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
+});
+document.addEventListener('keydown', function(e){
+  if(e.key==='Escape' && !e.defaultPrevented){
+    if(modalOpen || (document.querySelector && document.querySelector('dialog[open]'))) return;
+    var d=document.getElementById('menuDropdown');
+    if(d && !d.classList.contains('hidden')){ e.preventDefault(); closeMenu(true); }
+  }
 });
 
 /* ============== backup settings ============== */
@@ -2149,6 +2199,7 @@ function gateMsg(d){
 }
 const backupStartPending={};
 function backupAction(udid,btn){
+  closeMenu();
   var d=latestDeviceStatuses[udid];
   if(d&&IOSBKConsole.isBackupRunning(d)&&d.backup_job_active!==false)return openStopBackup(udid);
   return startBackup(udid,btn);
@@ -2188,7 +2239,7 @@ function renderBackupControl(d){
   var button=document.getElementById('backupBtn-'+u);
   if(button){
     button.disabled=disabled;setLiveText(button,tr(key));
-    setLiveAttribute(button,'style','gap:9px;padding:10px 17px;font-size:13.5px;font-weight:600;font-family:inherit;border:none;white-space:nowrap;min-width:132px;'+(disabled?'background:#F3F7FA;color:#ADB9C2;cursor:not-allowed;':(canStop?'background:#FFF0ED;color:#B83A36;cursor:pointer;':'background:#2C62C6;color:#fff;cursor:pointer;')));
+    setLiveAttribute(button,'style','gap:8px;padding:0 18px;font-size:14px;font-weight:600;font-family:inherit;border:none;white-space:nowrap;min-width:132px;'+(disabled?'background:#F4F7FA;color:#96A3AE;cursor:not-allowed;':(canStop?'background:#FFF2F1;color:#9F231C;border:1px solid #F1C9C5;cursor:pointer;':'background:#2C62C6;color:#fff;cursor:pointer;')));
   }
   var advanced=document.getElementById('backupAdvanced-'+u);
   if(advanced)advanced.disabled=starting||busy||running||unavailable||pending;
@@ -2210,9 +2261,11 @@ function renderStopBackupDialog(){
   document.getElementById('stopBackupDetail').textContent=tr(mode==='history'?'control.stopDetailHistory':'control.stopDetail');
   document.getElementById('stopBackupConfirm').disabled=backupStopSubmitting;
   document.getElementById('stopBackupCancel').disabled=backupStopSubmitting;
+  var stopClose=document.getElementById('stopBackupClose');if(stopClose)stopClose.disabled=backupStopSubmitting;
   document.getElementById('stopBackupConfirm').textContent=tr(backupStopSubmitting?'control.submitting':'control.confirmStop');
 }
 function openStopBackup(udid){
+  closeMenu();
   var d=latestDeviceStatuses[udid];
   if(!d||!IOSBKConsole.isBackupRunning(d)||d.backup_job_active===false||!d.backup_job_id||d.backup_state==='stopping'||backupControlPending[udid])return;
   backupStopTarget={udid:udid,jobID:d.backup_job_id,storageMode:d.backup_storage_mode};
@@ -2269,10 +2322,8 @@ document.addEventListener('keydown',function(e){
   if(!backupStopTarget)return;
   if(e.key==='Escape'){e.preventDefault();closeStopBackup();}
   if(e.key==='Tab'){
-    var first=document.getElementById('stopBackupCancel'),last=document.getElementById('stopBackupConfirm');
     if(backupStopSubmitting){e.preventDefault();return;}
-    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
-    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+    trapFocusWithin(document.getElementById('stopBackupModal'),e);
   }
 });
 
@@ -2355,9 +2406,10 @@ function setRestoreEnabled(udid, enable){
   if(!confirm(msg)) return;
   postJSON('/api/save-config/'+udid,{restore_enabled:enable}).then(function(data){ if(data.error) toast(data,true); else location.reload(); }).catch(function(e){ toast('common.operationFailed',true); });
 }
-let restoreUdid=null, restoreExpect='';
+let restoreUdid=null, restoreExpect='', restoreReturnFocus=null;
 function openRestoreModal(udid, devName){
   IOSBKConsole.closeLayers();
+  restoreReturnFocus=document.activeElement;
   restoreUdid=udid; restoreExpect=devName||'';
   document.getElementById('rmDevName').textContent=restoreExpect;
   document.getElementById('rmExpect').textContent=restoreExpect;
@@ -2371,15 +2423,20 @@ function openRestoreModal(udid, devName){
   validateRestore();
   document.getElementById('restoreModal').classList.remove('hidden');
   modalOpen=true;
+  var focusTarget=document.getElementById('restoreModalClose')||document.getElementById('rmFindMy');
+  if(focusTarget && focusTarget.focus) focusTarget.focus();
 }
-function closeRestoreModal(){ document.getElementById('restoreModal').classList.add('hidden'); modalOpen=false; restoreUdid=null; maybeReload(); }
+function closeRestoreModal(){
+  document.getElementById('restoreModal').classList.add('hidden');
+  modalOpen=false; restoreUdid=null;
+  if(restoreReturnFocus && restoreReturnFocus.isConnected && (!restoreReturnFocus.getClientRects || restoreReturnFocus.getClientRects().length) && restoreReturnFocus.focus) restoreReturnFocus.focus();
+  restoreReturnFocus=null;
+  maybeReload();
+}
 function validateRestore(){
   var ok=document.getElementById('rmFindMy').checked && document.getElementById('rmUnderstand').checked && document.getElementById('rmName').value.trim()===restoreExpect;
   var btn=document.getElementById('rmSubmit');
   btn.disabled=!ok;
-  btn.style.cursor = ok?'pointer':'not-allowed';
-  btn.style.background = ok?'#BD2C24':'#F3F7FA';
-  btn.style.color = ok?'#fff':'#ADB9C2';
 }
 function submitRestore(){
   if(!restoreUdid) return;
@@ -2415,14 +2472,18 @@ document.addEventListener('keydown', function(event){
   if(event.key==='Tab'){
     var connectorModal=document.getElementById('connectorModal');
     if(connectorModal && !connectorModal.classList.contains('hidden')){ trapFocusWithin(connectorModal,event); return; }
+    var restoreModal=document.getElementById('restoreModal');
+    if(restoreModal && !restoreModal.classList.contains('hidden')){ trapFocusWithin(restoreModal,event); return; }
     var removeModal=document.getElementById('removeDeviceModal');
     if(!removeModal.classList.contains('hidden')){ trapFocusWithin(removeModal,event); return; }
     var removedDrawer=document.getElementById('removedDevicesDrawer');
     if(!removedDrawer.classList.contains('hidden')){ trapFocusWithin(removedDrawer,event); return; }
   }
   if(event.key==='Escape'){
+    if(event.defaultPrevented) return;
     var connectorModalEsc=document.getElementById('connectorModal');
     if(connectorModalEsc && !connectorModalEsc.classList.contains('hidden')) closeConnectorModal();
+    else if(!document.getElementById('restoreModal').classList.contains('hidden')) closeRestoreModal();
     else if(!document.getElementById('removeDeviceModal').classList.contains('hidden')) closeRemoveDeviceModal();
     else if(!document.getElementById('removedDevicesDrawer').classList.contains('hidden')) closeRemovedDevicesDrawer();
   }
