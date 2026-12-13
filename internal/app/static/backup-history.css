@@ -6,8 +6,10 @@
 /* 按钮严格对齐 .iosbk-btn (38px, 13px/600, 9px圆角) */
 .history-button{
   height:var(--iosbk-btn-md-h);
-  font:600 var(--iosbk-text-sm)/1 inherit;
   font-family:inherit;
+  font-size:var(--iosbk-text-sm);
+  font-weight:600;
+  line-height:1;
   color:var(--iosbk-ink);
   background:var(--iosbk-surface);
   border:1px solid var(--iosbk-border);
@@ -109,11 +111,7 @@
 }
 .history-archive-dialog::backdrop{background:var(--iosbk-backdrop);backdrop-filter:blur(3px)}
 
-/* 统一术语说明按钮与浮层 */
-.term-hint{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;position:relative;width:18px;height:18px;padding:0;line-height:1;box-sizing:border-box;border-radius:50%;border:1px solid var(--iosbk-border-strong);color:var(--iosbk-ink-secondary);background:var(--iosbk-surface);font-family:var(--iosbk-font-sans);font-size:var(--iosbk-text-2xs);font-weight:600;cursor:help;margin-left:4px;vertical-align:middle}
-.term-hint:hover{border-color:var(--iosbk-brand);color:var(--iosbk-brand)}
-.term-hint::after{content:"";position:absolute;inset:-12px;border-radius:50%}
-.term-tooltip{position:fixed;z-index:1000;max-width:min(320px,calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--iosbk-ink);color:#fff;border-radius:var(--iosbk-radius);font-size:var(--iosbk-text-xs);line-height:1.65;box-shadow:var(--iosbk-shadow-popover);user-select:text;white-space:pre-line;overflow-wrap:anywhere}
+/* 术语说明按钮与浮层统一定在 ui-system.css 中维护。 */
 
 @media(max-width:600px){
   .history-layout{grid-template-columns:1fr}

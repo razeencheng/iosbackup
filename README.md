@@ -55,7 +55,7 @@ Open `http://<Linux-host>:9000/` and sign in with the administrator password sho
 
 Connect the iPhone or iPad to your Linux host over USB, unlock it, and tap **Trust** when prompted. Follow the setup wizard, confirm the device shows **USB**, and click **Back up now**. After a successful USB backup, follow the [Wi-Fi guide](docs/manual/wifi.md) to enable wireless backups, then configure [automatic schedules](docs/manual/scheduling.md).
 
-No USB port on the NAS? Enable the experimental [remote USB connector](docs/manual/connector.md) (`IOSBK_CONNECTOR_ENABLED=true`): plug the device into any Windows, macOS, or Linux computer on your network and bridge it to the NAS from the **Add device** dialog.
+No USB port on the NAS? Enable the experimental [remote USB connector](docs/manual/connector.md) (`IOSBK_CONNECTOR_ENABLED=true`): plug the device into any Windows, macOS, or Linux computer on your network and bridge it to the NAS from the **Add remote device** dialog.
 
 See the [illustrated quick start](docs/QUICKSTART.md) for the full sign-in, pairing, and backup walkthrough, or the [installation guide](docs/manual/installation.md) for advanced setup.
 

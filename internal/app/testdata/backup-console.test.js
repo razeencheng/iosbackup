@@ -193,3 +193,63 @@ function pageStateFixture({values={},devices=['A','B'],readFails=false,writeFail
   page.IOSBKConsole.pointDrawer('A',source);page.IOSBKConsole.closeLayers();
   assert.equal(focused,'replacement','details must return keyboard focus to the matching replacement row');
 }
+
+// 回归验证：已打开弹窗/抽屉在切换语言时同步更新标题和关闭按钮无障碍文案。
+{
+  let locale='en';
+  const winListeners={};
+  function node(){return {attrs:{},children:[],classList:{add(){},remove(){},contains(){return false;}},setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k];},addEventListener(){},append(...children){this.children.push(...children);},querySelector(){return null;},showModal(){},close(){},remove(){},focus(){},getClientRects(){return [1];},isConnected:true};}
+  const content=node();content.closest=()=>null;
+  const page={document:{activeElement:node(),addEventListener(){},createElement:node,body:node(),getElementById(id){return id==='jobDetails-A'?content:null;}},addEventListener(k,f){(winListeners[k]=winListeners[k]||[]).push(f);},IOSBKI18n:{t:key=>locale+':'+key},IOSBKJobs:{hide(){}}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/backup-console.js'),'utf8'),{window:page});
+  page.IOSBKConsole.taskDrawer('A');
+  const dialog=page.document.body.children[0];
+  const header=dialog.children[0];
+  const heading=header.children[0],closeBtn=header.children[1];
+  assert.equal(heading.textContent,'en:console.taskDetails');
+  assert.equal(closeBtn.getAttribute('aria-label'),'en:console.close');
+  assert.equal(closeBtn.getAttribute('title'),'en:console.close');
+  locale='zh-CN';
+  winListeners['iosbk:localechange'].forEach(fn=>fn());
+  assert.equal(heading.textContent,'zh-CN:console.taskDetails','open layer heading updates on locale change');
+  assert.equal(closeBtn.getAttribute('aria-label'),'zh-CN:console.close','open layer close aria-label updates on locale change');
+  assert.equal(closeBtn.getAttribute('title'),'zh-CN:console.close','open layer close title updates on locale change');
+  console.log('open console layer heading and close button a11y labels sync on locale change');
+}
+
+// 回归验证：恢复确认弹窗打开接管初始焦点，关闭后还原焦点。
+{
+  const template=fs.readFileSync(path.join(__dirname,'../templates/index.html'),'utf8');
+  let active=null;
+  const makeNode=(id)=>{
+    const n={id,checked:false,value:'',disabled:false,textContent:'',isConnected:true,classList:{hidden:true,add(c){if(c==='hidden')this.hidden=true;},remove(c){if(c==='hidden')this.hidden=false;},contains(c){return c==='hidden'?this.hidden:false;}},getClientRects(){return [1];},focus(){active=n;}};
+    return n;
+  };
+  const triggerBtn=makeNode('triggerRestore');
+  const closeBtn=makeNode('restoreModalClose');
+  const ids={
+    restoreModal:makeNode('restoreModal'),
+    restoreModalClose:closeBtn,
+    rmDevName:makeNode('rmDevName'),rmExpect:makeNode('rmExpect'),
+    rmFindMy:makeNode('rmFindMy'),rmUnderstand:makeNode('rmUnderstand'),
+    rmName:makeNode('rmName'),rmPw:makeNode('rmPw'),
+    rmReboot:makeNode('rmReboot'),rmSettings:makeNode('rmSettings'),rmSystem:makeNode('rmSystem'),
+    rmSubmit:makeNode('rmSubmit')
+  };
+  active=triggerBtn;
+  const snippet=template.slice(template.indexOf('let restoreUdid='),template.indexOf('function submitRestore()'));
+  const ctx={
+    modalOpen:false,
+    IOSBKConsole:{closeLayers(){}},
+    maybeReload(){},
+    document:{get activeElement(){return active;},getElementById(id){return ids[id]||null;}}
+  };
+  vm.runInNewContext(snippet,ctx);
+  ctx.openRestoreModal('U-1','My iPhone');
+  assert.equal(ids.restoreModal.classList.hidden,false,'restore modal opens');
+  assert.equal(active,closeBtn,'restore modal moves initial focus into dialog');
+  ctx.closeRestoreModal();
+  assert.equal(ids.restoreModal.classList.hidden,true,'restore modal closes');
+  assert.equal(active,triggerBtn,'restore modal restores focus to opener');
+  console.log('restore modal manages initial focus and return focus');
+}

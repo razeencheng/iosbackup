@@ -11,12 +11,6 @@
 <link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
 <style>
   :root{--iosbk-radius:9px}
-  /* 保留内联规则兼容品牌资源与可读尺寸校验 */
-  .iosbk-brand-logo{background:#eef5ff}
-  .iosbk-brand-logo img{width:128%;height:128%;left:-14%;top:-14%}
-  .language-switch{height:40px}
-  .toolbar-icon-btn{width:40px;height:40px}
-  .toolbar-icon-btn .ui-icon{width:18px;height:18px}
   .device-icon-tile{width:52px;height:52px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center}
   .device-icon-svg{width:26px;height:26px;display:block;overflow:visible}
   .device-heading-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
@@ -98,7 +92,8 @@
   .remove-device-button:hover{background:var(--iosbk-danger-soft);border-color:#E0A7A1}
   .remove-device-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
   .remove-device-dialog{width:min(100%,520px);max-height:90dvh;overflow:auto;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);box-shadow:var(--iosbk-shadow-dialog);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
-  .remove-device-dialog:focus,.removed-devices-sheet:focus{outline:none}
+  .remove-device-dialog:focus:not(:focus-visible),.removed-devices-sheet:focus:not(:focus-visible){outline:none}
+  .remove-device-dialog:focus-visible,.removed-devices-sheet:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:-2px}
   .remove-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface)}
   .remove-dialog-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
   .remove-dialog-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
@@ -121,7 +116,7 @@
   .remove-dialog-confirm:hover:not(:disabled){background:var(--iosbk-danger-hover);border-color:var(--iosbk-danger-hover)}
   .remove-dialog-confirm:disabled{border-color:var(--iosbk-border);background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-faint);cursor:not-allowed}
   .backup-hold-banner{margin:0 20px 16px;padding:11px 14px;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);color:var(--iosbk-warning-ink);font-size:var(--iosbk-text-sm);line-height:1.7}
-  .backup-control-link{display:inline;border:0;background:none;padding:0;margin-left:6px;color:var(--iosbk-brand);font:600 inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .backup-control-link{display:inline;border:0;background:none;padding:0;margin-left:6px;color:var(--iosbk-brand);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
   .backup-control-link:disabled{opacity:.55;cursor:not-allowed}
   .backup-control-link:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:3px;border-radius:2px}
   .backup-control-error{color:var(--iosbk-danger-ink)}
@@ -246,13 +241,13 @@
       </div>
       <div class="iosbk-topbar-actions">
         <div class="menu-wrap">
-          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
+          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-haspopup="menu" aria-controls="menuDropdown" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
           <div id="menuDropdown" class="hidden menu-dropdown">
             <div class="menu-lang-row">
               <span class="menu-lang-label">Language · 语言</span>
               <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
-                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="event.stopPropagation();setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
-                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="event.stopPropagation();setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
               </div>
             </div>
             <div class="menu-sep"></div>
@@ -866,7 +861,7 @@
 </div>
 
 <!-- ===================== TOAST ===================== -->
-<div id="toast" class="hidden iosbk-toast">
+<div id="toast" class="hidden iosbk-toast" role="status" aria-live="polite">
   <svg id="toastIcon" class="ui-icon" style="color:#5FD0A0" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check-circle"></use></svg><span id="toastMsg" data-toast-message></span>
 </div>
 
@@ -1498,9 +1493,11 @@ function renderConnectorModalState(){
   showConnectorStep(connectorCurrentStep);
 }
 function openConnectorModal(){
+  var menu=document.getElementById('menuDropdown');
+  var fromMenu=!!(menu && document.activeElement && menu.contains(document.activeElement));
   closeMenu();
   IOSBKConsole.closeLayers();
-  connectorReturnFocus=document.activeElement;
+  connectorReturnFocus=fromMenu?document.getElementById('menuBtn'):document.activeElement;
   document.getElementById('connectorModal').classList.remove('hidden');
   connectorModalOpen=true;
   modalOpen=true;
@@ -1652,7 +1649,9 @@ function renderRemovedDevices(devices, state){
   });
 }
 function openRemovedDevicesDrawer(){
-  closeMenu(); removedDevicesReturnFocus=document.activeElement;
+  var menu=document.getElementById('menuDropdown');
+  var fromMenu=!!(menu && document.activeElement && menu.contains(document.activeElement));
+  closeMenu(); removedDevicesReturnFocus=fromMenu?document.getElementById('menuBtn'):document.activeElement;
   var drawer=document.getElementById('removedDevicesDrawer'); drawer.classList.remove('hidden'); modalOpen=true;
   renderRemovedDevices(null,'loading'); setTimeout(function(){ var d=document.getElementById('removedDevicesSheet'); if(d) d.focus(); },0);
   var requestSerial=++removedDevicesRequestSerial;
@@ -2036,13 +2035,31 @@ function logoutSession(){
 }
 
 /* ============== top-bar 菜单(⚙) ============== */
-function toggleMenu(e){ e.stopPropagation(); var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn'); if(!d) return; var open=d.classList.toggle('hidden')===false; if(btn) btn.setAttribute('aria-expanded',String(open)); }
-function closeMenu(){ var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn'); if(d) d.classList.add('hidden'); if(btn) btn.setAttribute('aria-expanded','false'); }
+function toggleMenu(){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  if(!d) return;
+  var open=d.classList.toggle('hidden')===false;
+  if(btn) btn.setAttribute('aria-expanded',String(open));
+  if(!open && window.IOSBKTermHints) window.IOSBKTermHints.close();
+}
+function closeMenu(restoreFocus){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  var wasOpen=!!(d && !d.classList.contains('hidden'));
+  if(d) d.classList.add('hidden');
+  if(btn) btn.setAttribute('aria-expanded','false');
+  if(window.IOSBKTermHints) window.IOSBKTermHints.close();
+  if(restoreFocus && wasOpen && btn) btn.focus();
+}
 document.addEventListener('click', function(e){
   var btn=document.getElementById('menuBtn'), d=document.getElementById('menuDropdown');
   if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
 });
-document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeMenu(); });
+document.addEventListener('keydown', function(e){
+  if(e.key==='Escape' && !e.defaultPrevented){
+    var d=document.getElementById('menuDropdown');
+    if(d && !d.classList.contains('hidden')){ e.preventDefault(); closeMenu(true); }
+  }
+});
 
 /* ============== backup settings ============== */
 var connectionChecks={};
@@ -2381,9 +2398,10 @@ function setRestoreEnabled(udid, enable){
   if(!confirm(msg)) return;
   postJSON('/api/save-config/'+udid,{restore_enabled:enable}).then(function(data){ if(data.error) toast(data,true); else location.reload(); }).catch(function(e){ toast('common.operationFailed',true); });
 }
-let restoreUdid=null, restoreExpect='';
+let restoreUdid=null, restoreExpect='', restoreReturnFocus=null;
 function openRestoreModal(udid, devName){
   IOSBKConsole.closeLayers();
+  restoreReturnFocus=document.activeElement;
   restoreUdid=udid; restoreExpect=devName||'';
   document.getElementById('rmDevName').textContent=restoreExpect;
   document.getElementById('rmExpect').textContent=restoreExpect;
@@ -2397,8 +2415,16 @@ function openRestoreModal(udid, devName){
   validateRestore();
   document.getElementById('restoreModal').classList.remove('hidden');
   modalOpen=true;
+  var focusTarget=document.getElementById('restoreModalClose')||document.getElementById('rmFindMy');
+  if(focusTarget && focusTarget.focus) focusTarget.focus();
 }
-function closeRestoreModal(){ document.getElementById('restoreModal').classList.add('hidden'); modalOpen=false; restoreUdid=null; maybeReload(); }
+function closeRestoreModal(){
+  document.getElementById('restoreModal').classList.add('hidden');
+  modalOpen=false; restoreUdid=null;
+  if(restoreReturnFocus && restoreReturnFocus.isConnected && (!restoreReturnFocus.getClientRects || restoreReturnFocus.getClientRects().length) && restoreReturnFocus.focus) restoreReturnFocus.focus();
+  restoreReturnFocus=null;
+  maybeReload();
+}
 function validateRestore(){
   var ok=document.getElementById('rmFindMy').checked && document.getElementById('rmUnderstand').checked && document.getElementById('rmName').value.trim()===restoreExpect;
   var btn=document.getElementById('rmSubmit');
@@ -2446,6 +2472,7 @@ document.addEventListener('keydown', function(event){
     if(!removedDrawer.classList.contains('hidden')){ trapFocusWithin(removedDrawer,event); return; }
   }
   if(event.key==='Escape'){
+    if(event.defaultPrevented) return;
     var connectorModalEsc=document.getElementById('connectorModal');
     if(connectorModalEsc && !connectorModalEsc.classList.contains('hidden')) closeConnectorModal();
     else if(!document.getElementById('restoreModal').classList.contains('hidden')) closeRestoreModal();

@@ -92,7 +92,7 @@
   function applyLanguage() {
     var c = t();
     IOSBKI18n.apply();
-    text('brandSub', c.brandSub); var backLink = document.getElementById('backConsole'); if (backLink) { backLink.title = c.back; backLink.setAttribute('aria-label', c.back); } text(document.getElementById('backConsoleLabel') ? 'backConsoleLabel' : 'backConsole', IOSBKI18n.t('notif.back')); text('tzText', c.tz); text('heroTitle', c.heroTitle); text('heroLead', c.heroLead); text('progressLabel', c.progress); text('railNote', c.rail); text('optionalLabel', c.optional);
+    text('brandSub', c.brandSub); var backLink = document.getElementById('backConsole'); if (backLink) { backLink.title = c.back; backLink.setAttribute('aria-label', c.back); } text('heroTitle', c.heroTitle); text('heroLead', c.heroLead); text('progressLabel', c.progress); text('railNote', c.rail); text('optionalLabel', c.optional);
     text('s1Title', c.s1Title); text('s1Lead', c.s1Lead); text('s1Note', c.s1Note); text('skipWifi', c.skip); text('completeWifi', c.complete); text('itunesLabel', c.itunes);
     text('s2Title', c.s2Title); text('s2Lead', c.s2Lead); text('s2Note', c.s2Note); text('refreshDevices', c.refresh); text('backStep1', c.backStep1);
     text('s3Title', c.s3Title); text('s3Lead', c.s3Lead); text('correctTitle', c.correctTitle); text('correctBody', c.correctBody); text('wrongTitle', c.wrongTitle); text('wrongBody', c.wrongBody); text('backStep2', c.backStep2);
@@ -230,28 +230,36 @@
     };
   }
 
-  function closeMenu() {
+  function closeMenu(restoreFocus) {
     var d = document.getElementById('menuDropdown'), btn = document.getElementById('menuBtn');
+    var wasOpen = !!(d && !d.classList.contains('hidden'));
     if (d) d.classList.add('hidden');
     if (btn) btn.setAttribute('aria-expanded', 'false');
+    if (window.IOSBKTermHints) window.IOSBKTermHints.close();
+    if (restoreFocus && wasOpen && btn) btn.focus();
   }
   var menuBtn = document.getElementById('menuBtn');
   if (menuBtn) {
-    menuBtn.addEventListener('click', function (e) {
-      e.stopPropagation();
+    menuBtn.addEventListener('click', function () {
       var d = document.getElementById('menuDropdown');
       if (!d) return;
       var open = d.classList.toggle('hidden') === false;
       menuBtn.setAttribute('aria-expanded', String(open));
+      if (!open && window.IOSBKTermHints) window.IOSBKTermHints.close();
     });
   }
   document.addEventListener('click', function (e) {
     var btn = document.getElementById('menuBtn'), d = document.getElementById('menuDropdown');
     if (d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
+      var d = document.getElementById('menuDropdown');
+      if (d && !d.classList.contains('hidden')) { e.preventDefault(); closeMenu(true); }
+    }
+  });
 
-  document.querySelectorAll('[data-lang]').forEach(function(button){ button.addEventListener('click',function(e){ e.stopPropagation(); IOSBKI18n.setLocale(button.dataset.lang); }); });
+  document.querySelectorAll('[data-lang]').forEach(function(button){ button.addEventListener('click',function(){ IOSBKI18n.setLocale(button.dataset.lang); }); });
   window.addEventListener('iosbk:localechange',function(){applyLanguage();render();renderToast();});
   document.querySelectorAll('[data-platform]').forEach(function (button) { button.addEventListener('click', function () { platform = button.dataset.platform; document.querySelectorAll('[data-platform]').forEach(function (item) { item.classList.toggle('active', item === button); }); renderInstructions(); }); });
   document.querySelectorAll('[data-back]').forEach(function (button) { button.addEventListener('click', function () { setActive(Number(button.dataset.back)); }); });
@@ -263,7 +271,7 @@
   document.getElementById('checkPair').addEventListener('click', function () { if (!selectedUDID) { showToast('guide.selectFirst'); return; } post('/api/pair/' + encodeURIComponent(selectedUDID)).catch(function (error) { showToast(error.payload); }); });
   document.getElementById('startBackup').addEventListener('click', function () {
     var device = selectedDevice();
-    if (device && device.backup_state === 'succeeded' && device.last_backup) { document.getElementById('wifiAfter').scrollIntoView({ behavior: 'smooth' }); return; }
+    if (device && device.backup_state === 'succeeded' && device.last_backup) { var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; document.getElementById('wifiAfter').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' }); return; }
     if (!selectedUDID) { showToast('guide.selectFirst'); return; }
     post('/api/backup/' + encodeURIComponent(selectedUDID)).catch(function (error) { showToast(error.payload); });
   });

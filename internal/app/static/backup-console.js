@@ -45,7 +45,7 @@
     var dialog = el('dialog', undefined, options.drawer ? 'console-drawer' : 'console-dialog');
     var header = el('header', undefined, 'console-layer-head'), heading = el('h2', title);
     heading.id = 'console-layer-' + (++sequence); dialog.setAttribute('aria-labelledby', heading.id);
-    var entry = {dialog: dialog, close: finish, busy: false};
+    var entry = {dialog: dialog, heading: heading, titleKey: options.titleKey || '', close: finish, busy: false};
     function finish() {
       if (entry.busy || (options.canClose && !options.canClose())) return;
       dialog.close();
@@ -57,6 +57,8 @@
     }
     var closeLabel = tr('console.close');
     entry.closeButton = button('', finish, 'console-close');
+    entry.closeButton.setAttribute('data-i18n-aria', 'console.close');
+    entry.closeButton.setAttribute('data-i18n-title', 'console.close');
     entry.closeButton.setAttribute('aria-label', closeLabel);
     entry.closeButton.setAttribute('title', closeLabel);
     entry.closeButton.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg>';
@@ -102,7 +104,7 @@
   }
   function settings(u, group) {
     var content = get('setting-' + group + '-' + u); if (!content) return;
-    var entry = layer(content, tr('console.setting.' + group), {canClose: function () { return group !== 'history' || entry.accepted || !global.IOSBKHistory.isPending(); },close: function () {
+    var entry = layer(content, tr('console.setting.' + group), {titleKey: 'console.setting.' + group, canClose: function () { return group !== 'history' || entry.accepted || !global.IOSBKHistory.isPending(); },close: function () {
       if (groups[group]) restoreConfig(u, group);
       if (group === 'history') global.IOSBKHistory.discard(u);
       content.querySelectorAll('input[type="password"]').forEach(function (input) { input.value = ''; });
@@ -135,7 +137,7 @@
   function pointDrawer(u, origin) {
     var content = get('historyDetail-' + u); if (!content || content.closest('dialog.console-drawer')) return;
     var point=origin&&origin.dataset.point,action=origin&&origin.dataset.historyAction,dateButton=origin&&origin.classList.contains('history-point-select');
-    layer(content, tr('console.pointDetails'), {drawer:true,close:function(){global.IOSBKHistory.back();},returnFocus:function(){
+    layer(content, tr('console.pointDetails'), {titleKey:'console.pointDetails',drawer:true,close:function(){global.IOSBKHistory.back();},returnFocus:function(){
       var list=get('historyList-'+u),buttons=list?Array.from(list.querySelectorAll('[data-history-action][data-point]')):[];
       return buttons.find(function(b){return b.dataset.point===point&&b.dataset.historyAction===action&&b.classList.contains('history-point-select')===dateButton;})||buttons[0]||get('backupBtn-'+u);
     }});
@@ -146,7 +148,7 @@
   }
   function taskDrawer(u) {
     var content = get('jobDetails-' + u); if (!content || content.closest('dialog')) return;
-    layer(content, tr('console.taskDetails'), {drawer:true,close:function(){if(!get('panel-'+u))global.IOSBKJobs.hide();}});
+    layer(content, tr('console.taskDetails'), {titleKey:'console.taskDetails',drawer:true,close:function(){if(!get('panel-'+u))global.IOSBKJobs.hide();}});
   }
   function ensureArchivedJobs(u) {
     if(get('jobsPanel-'+u))return;
@@ -176,7 +178,7 @@
     closeLayers();
     var content = get('backupOverview-' + u), check = get('currentCheck-' + u);
     if(check)check.classList.toggle('hidden',source.kind==='point');
-    layer(content, tr('console.currentDetails'), {drawer:true,close:function(){global.closeBackupFiles(u);}});
+    layer(content, tr('console.currentDetails'), {titleKey:'console.currentDetails',drawer:true,close:function(){global.closeBackupFiles(u);}});
     global.openBackupFiles(u);
   }
   function updateHistory(view) {
@@ -289,7 +291,15 @@
     if(content)global.clearConnectionResults(content.dataset.udid);
   });
   doc.addEventListener('change',function(event){changed(event.target);});
-  global.addEventListener('iosbk:localechange',function(){Object.keys(saved).forEach(settingsSummary);Object.keys(recent).forEach(renderRecent);});
+  global.addEventListener('iosbk:localechange',function(){
+    Object.keys(saved).forEach(settingsSummary);
+    Object.keys(recent).forEach(renderRecent);
+    var closeLabel = tr('console.close');
+    layers.forEach(function (entry) {
+      if (entry.titleKey && entry.heading) entry.heading.textContent = tr(entry.titleKey);
+      if (entry.closeButton) { entry.closeButton.setAttribute('aria-label', closeLabel); entry.closeButton.setAttribute('title', closeLabel); }
+    });
+  });
   global.addEventListener('beforeunload',function(event){
     var dirty=Object.keys(saved).some(function(u){return Object.keys(groups).some(function(group){var content=get('setting-'+group+'-'+u);return content&&content.closest('dialog[open]')&&JSON.stringify(configPayload(group,readConfig(u)))!==JSON.stringify(configPayload(group,saved[u]));});});
     if(dirty){event.preventDefault();event.returnValue='';}

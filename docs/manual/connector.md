@@ -37,13 +37,13 @@ environment:
   # IOSBK_CONNECTOR_DOWNLOAD_BASE_URL: "https://mirror.example.com/iosbk-connector"
 ```
 
-When enabled, an **Add device** item appears in the top-bar menu and in the empty-state onboarding card. When disabled, both UI triggers are hidden and all connector endpoints return `403`.
+When enabled, an **Add remote device** item appears in the top-bar menu and in the empty-state onboarding card. When disabled, both UI triggers are hidden and all connector endpoints return `403`.
 
 ## Pair and back up a device
 
-![Add device (Remote USB connector) dialog showing an active connector and platform selector](images/21-iosbk-connector-en.png)
+![Add remote device (Remote USB connector) dialog showing an active connector and platform selector](images/21-iosbk-connector-en.png)
 
-1. **In the Web UI**, open **Add device** and select the computer's operating system (Windows, macOS, or Linux). The page creates a session and displays a one-line install and connect command.
+1. **In the Web UI**, open **Add remote device** and select the computer's operating system (Windows, macOS, or Linux). The page creates a session and displays a one-line install and connect command.
 2. **On the computer**, unlock the iPhone or iPad, plug it in with a data-capable USB cable, and run the command shown on the page:
    - Windows — open **PowerShell** (5.1 or newer; do not run this in Command Prompt `cmd.exe`):
      ```powershell
@@ -59,7 +59,7 @@ When enabled, an **Add device** item appears in the top-bar menu and in the empt
 
 ## Manage the connected connector
 
-Open **Add device** at any time to check the **Connected connectors** panel at the top of the dialog. It lists the currently connected computer (hostname or platform, client IP, connection time, and bridged USB devices). Only one active connector tunnel is supported at a time; click **Disconnect** (or stop `iosbk-connector` in the terminal with `Ctrl+C`) before connecting a different computer.
+Open **Add remote device** at any time to check the **Connected connectors** panel at the top of the dialog. It lists the currently connected computer (hostname or platform, client IP, connection time, and bridged USB devices). Only one active connector tunnel is supported at a time; click **Disconnect** (or stop `iosbk-connector` in the terminal with `Ctrl+C`) before connecting a different computer.
 
 ## Requirements and limits
 
@@ -67,7 +67,7 @@ Open **Add device** at any time to check the **Connected connectors** panel at t
 - Windows requires the Apple Mobile Device Service (AMDS) listening on `127.0.0.1:27015`. Install **Apple Devices** from the Microsoft Store (`winget install 9NP83LWLPZ9K --source msstore` or `https://apps.microsoft.com/detail/9np83lwlpz9k`) or **iTunes for Windows** (`https://www.apple.com/itunes/download/win64`), and open it once so AMDS is running.
 - macOS ships with `usbmuxd`. Linux requires `usbmuxd` installed and running (for example `sudo apt install usbmuxd && sudo systemctl enable --now usbmuxd`).
 - For self-signed HTTPS servers, pass `--insecure` (`-Insecure` on Windows) only on a trusted LAN.
-- Only one active connector tunnel is allowed at a time. Up to 8 pending sessions can exist concurrently. Pairing codes expire after 10 minutes and cannot be reused. Open **Add device** to view the currently connected connector (hostname, OS, IP, bridged devices) and disconnect it before switching to another computer.
+- Only one active connector tunnel is allowed at a time. Up to 8 pending sessions can exist concurrently. Pairing codes expire after 10 minutes and cannot be reused. Open **Add remote device** to view the currently connected connector (hostname, OS, IP, bridged devices) and disconnect it before switching to another computer.
 - Pairing record transfer queries the local `usbmuxd` / AMDS daemon via its `ReadPairRecord` RPC first, so regular user privileges are usually sufficient on macOS, Windows, and Linux without needing `sudo` or Full Disk Access. Only if the local muxer does not return the record does `iosbk-connector` fall back to reading the system lockdown directory (where macOS restricts `/var/db/lockdown` to root + Full Disk Access and prints the exact `sudo <path-to-iosbk-connector> connect` command when needed).
 - If the computer cannot reach GitHub directly, host the release binaries and `iosbk-connector-sha256sums.txt` on an internal HTTP(S) server and set `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL`, or download `iosbk-connector` manually from GitHub Releases and run `iosbk-connector connect --server <URL> --code <CODE>`.
 

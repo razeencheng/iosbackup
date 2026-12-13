@@ -11,7 +11,7 @@
 .check-card-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);margin-top:3px;font-variant-numeric:tabular-nums}
 .check-card-info{display:inline-grid;place-items:center;border:1px solid var(--iosbk-border-strong);color:var(--iosbk-ink-secondary);width:18px;height:18px;border-radius:50%;font-family:var(--iosbk-font-sans);font-size:var(--iosbk-text-2xs);font-weight:600;line-height:1;padding:0;background:var(--iosbk-surface);cursor:help}
 .check-card-info:hover{border-color:var(--iosbk-brand);color:var(--iosbk-brand)}
-.check-card-action{height:var(--iosbk-btn-sm-h);padding:0 11px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink);font:600 var(--iosbk-text-xs)/1 inherit;cursor:pointer;white-space:nowrap;flex:none}
+.check-card-action{height:var(--iosbk-btn-sm-h);padding:0 11px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink);font-family:inherit;font-size:var(--iosbk-text-xs);font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;flex:none}
 .check-card-action:hover:not(:disabled){background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
 .check-card-action:disabled{opacity:.5;cursor:not-allowed}
 .check-card .check-card-note{margin:0 18px 14px 52px;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.6;overflow-wrap:anywhere}
@@ -72,13 +72,14 @@
 .history-toolbar>.history-button{height:var(--iosbk-btn-sm-h);padding:0 11px;font-size:var(--iosbk-text-xs)}
 .console-related{margin-top:20px;padding-top:14px;border-top:1px solid var(--iosbk-border-subtle)}
 .console-related h4{font-size:var(--iosbk-text-sm);margin:0 0 8px}
-.console-navigation-row{display:block;width:100%;padding:12px 0;color:var(--iosbk-brand);border:0;border-bottom:1px solid var(--iosbk-border-subtle);background:transparent;text-align:left;font:600 var(--iosbk-text-sm)/1.5 inherit;cursor:pointer}
+.console-navigation-row{display:block;width:100%;padding:12px 0;color:var(--iosbk-brand);border:0;border-bottom:1px solid var(--iosbk-border-subtle);background:transparent;text-align:left;font-family:inherit;font-size:var(--iosbk-text-sm);font-weight:600;line-height:1.5;cursor:pointer}
 .console-navigation-row:hover{color:var(--iosbk-brand-hover)}
 .console-navigation-row::after{content:'→';float:right;margin-left:8px}
 
 /* 原生弹窗与抽屉壳子（与 .iosbk-dialog / .removed-devices-sheet 100% 统一） */
 .console-drawer,.console-dialog{color:var(--iosbk-ink);background:var(--iosbk-surface);padding:0;border:1px solid var(--iosbk-border);box-shadow:var(--iosbk-shadow-dialog)}
-.console-drawer:focus,.console-dialog:focus{outline:none}
+.console-drawer:focus:not(:focus-visible),.console-dialog:focus:not(:focus-visible){outline:none}
+.console-drawer:focus-visible,.console-dialog:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:-2px}
 .console-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(580px,100vw);max-width:100vw;max-height:100dvh;height:100dvh;border:0;border-left:1px solid var(--iosbk-border);border-radius:0;overflow:auto}
 .console-dialog{width:min(580px,calc(100vw - 28px));max-height:90dvh;border-radius:var(--iosbk-radius);overflow:auto}
 .console-drawer::backdrop,.console-dialog::backdrop{background:var(--iosbk-backdrop);backdrop-filter:blur(3px)}
@@ -86,7 +87,7 @@
 .console-layer-head h2{font-size:var(--iosbk-text-lg);font-weight:700;line-height:1.35;margin:0;color:var(--iosbk-ink)}
 .console-close{width:34px;height:34px;padding:0;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink-muted);cursor:pointer;transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear}
 .console-close:hover{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink);border-color:var(--iosbk-border-strong)}
-.console-close:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:2px}
+.console-close:disabled{opacity:.5;cursor:not-allowed}
 .console-close .ui-icon{width:17px;height:17px}
 .console-layer-body{padding:20px 22px;min-width:0}
 .console-layer-body>:first-child{margin-top:0}
@@ -134,7 +135,7 @@
 .console-task-pagination .jobs-note{margin:0}
 .console-page-buttons{display:flex;gap:8px;margin-left:auto}
 .console-page-buttons .history-button{height:var(--iosbk-btn-sm-h);padding:0 12px;font-size:var(--iosbk-text-xs)}
-.console-page-latest{border:0;background:none;color:var(--iosbk-brand);font:600 var(--iosbk-text-xs)/1 inherit;cursor:pointer;padding:6px 0}
+.console-page-latest{border:0;background:none;color:var(--iosbk-brand);font-family:inherit;font-size:var(--iosbk-text-xs);font-weight:600;line-height:1;cursor:pointer;padding:6px 0}
 .console-page-latest:hover{text-decoration:underline}
 .console-task-pagination button:disabled{opacity:.45;cursor:not-allowed}
 .console-job-point{margin:16px 0}

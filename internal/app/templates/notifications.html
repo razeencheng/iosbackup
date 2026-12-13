@@ -9,9 +9,6 @@
 <link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
 <style>
   :root{--iosbk-radius:9px}
-  /* 保留内联规则兼容品牌资源校验 */
-  .iosbk-brand-logo{background:#eef5ff}
-  .iosbk-brand-logo img{width:128%;height:128%;left:-14%;top:-14%}
   .notif-fieldset{border:0;margin:0;padding:0;min-width:0}
   .notif-card{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-bar);padding:18px 20px;margin-bottom:14px}
   .notif-card-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
@@ -48,7 +45,6 @@
   .notif-bottom-bar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;padding:6px 0 0}
   .notif-icon-del{width:32px;height:32px;padding:0}
   .notif-clear-secret{color:var(--iosbk-warning)}
-  .notif-meta-tz{display:inline-flex;align-items:center;gap:6px}
   @media(max-width:600px){
     .notif-card{padding:16px}
     .notif-lang-select{max-width:100%}
@@ -82,13 +78,13 @@
       </div>
       <div class="iosbk-topbar-actions">
         <div class="menu-wrap">
-          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
+          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-haspopup="menu" aria-controls="menuDropdown" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
           <div id="menuDropdown" class="hidden menu-dropdown">
             <div class="menu-lang-row">
               <span class="menu-lang-label">Language · 语言</span>
               <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
-                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="event.stopPropagation();setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
-                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="event.stopPropagation();setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
               </div>
             </div>
             <div class="menu-sep"></div>
@@ -178,7 +174,7 @@
 </footer>
 </div>
 
-<div id="toast" class="hidden iosbk-toast">
+<div id="toast" class="hidden iosbk-toast" role="status" aria-live="polite">
   <svg id="toastIcon" class="ui-icon" style="color:#5FD0A0" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check-circle"></use></svg><span id="toastMsg"></span>
 </div>
 
@@ -187,13 +183,31 @@ function tr(key, params){ return IOSBKI18n.t(key, params); }
 function apiMessage(payload, fallbackKey){ return IOSBKI18n.message(payload, fallbackKey); }
 function applyI18n(){ IOSBKI18n.apply(); }
 function setLang(l){ IOSBKI18n.setLocale(l); }
-function toggleMenu(e){ e.stopPropagation(); var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn'); if(!d) return; var open=d.classList.toggle('hidden')===false; if(btn) btn.setAttribute('aria-expanded',String(open)); }
-function closeMenu(){ var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn'); if(d) d.classList.add('hidden'); if(btn) btn.setAttribute('aria-expanded','false'); }
+function toggleMenu(){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  if(!d) return;
+  var open=d.classList.toggle('hidden')===false;
+  if(btn) btn.setAttribute('aria-expanded',String(open));
+  if(!open && window.IOSBKTermHints) window.IOSBKTermHints.close();
+}
+function closeMenu(restoreFocus){
+  var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
+  var wasOpen=!!(d && !d.classList.contains('hidden'));
+  if(d) d.classList.add('hidden');
+  if(btn) btn.setAttribute('aria-expanded','false');
+  if(window.IOSBKTermHints) window.IOSBKTermHints.close();
+  if(restoreFocus && wasOpen && btn) btn.focus();
+}
 document.addEventListener('click', function(e){
   var btn=document.getElementById('menuBtn'), d=document.getElementById('menuDropdown');
   if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
 });
-document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeMenu(); });
+document.addEventListener('keydown', function(e){
+  if(e.key==='Escape' && !e.defaultPrevented){
+    var d=document.getElementById('menuDropdown');
+    if(d && !d.classList.contains('hidden')){ e.preventDefault(); closeMenu(true); }
+  }
+});
 window.addEventListener('iosbk:localechange', function(){
   applyI18n();
   CHANNELS.forEach(function(ch){ (cfg[ch.key]||[]).forEach(function(_,i){ syncNotifierNameUI(ch.key,i); }); });

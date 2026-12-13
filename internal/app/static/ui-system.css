@@ -20,8 +20,8 @@
   --iosbk-surface-hover:#EEF3F8;
   --iosbk-ink:#213041;
   --iosbk-ink-secondary:#526476;
-  --iosbk-ink-muted:#718090;
-  --iosbk-ink-faint:#96A3AE;
+  --iosbk-ink-muted:#5F6E7E;
+  --iosbk-ink-faint:#697887;
   --iosbk-border:#D8E2EA;
   --iosbk-border-subtle:#E7EDF2;
   --iosbk-border-strong:#C2D0DC;
@@ -114,7 +114,7 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .iosbk-topbar-meta{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;min-height:48px;margin-top:11px;padding-top:10px;border-top:1px solid var(--iosbk-border-subtle);font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
 .iosbk-row2-left{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
 .iosbk-row2-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-inline-start:auto}
-.iosbk-topbar-meta .iosbk-version{margin-left:auto;color:var(--iosbk-ink-faint);white-space:nowrap}
+.iosbk-topbar-meta .iosbk-version{margin-left:auto;color:var(--iosbk-ink-muted);white-space:nowrap}
 .iosbk-row2-right .iosbk-version{margin-left:0}
 .iosbk-back-link{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 8px 0 0;margin-left:-1px;border:0;border-radius:var(--iosbk-radius-sm);background:transparent;color:var(--iosbk-ink-secondary);font-size:var(--iosbk-text-sm);font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap;transition:color var(--iosbk-quick) linear}
 .iosbk-back-link .ui-icon{width:15px;height:15px;transition:transform var(--iosbk-quick) var(--iosbk-ease-soft)}
@@ -144,6 +144,7 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .menu-lang-label{font-size:var(--iosbk-text-xs);font-weight:600;color:var(--iosbk-ink-muted)}
 .menu-meta-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
 .menu-meta-value{display:inline-flex;align-items:center;gap:4px;color:var(--iosbk-ink-secondary);font-weight:500}
+.menu-meta-row .term-hint::after{inset:-6px}
 
 /* 语言切换器与顶栏图标按钮（严格 40px 等高） */
 .language-switch{height:var(--iosbk-topbar-ctrl-h);display:inline-flex;align-items:center;gap:2px;background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);padding:3px}
@@ -198,7 +199,7 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .iosbk-btn-danger-outline:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-danger-soft);border-color:#E0A7A1}
 .iosbk-btn-ghost{background:transparent;border-color:transparent;color:var(--iosbk-ink-secondary)}
 .iosbk-btn-ghost:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-surface-subtle);border-color:transparent;color:var(--iosbk-ink)}
-.iosbk-btn-ghost:disabled{background:transparent;border-color:transparent;opacity:.5}
+.iosbk-btn-ghost:disabled{background:transparent;border-color:transparent;color:var(--iosbk-ink-faint)}
 
 /* 统一输入控件与开关 */
 .iosbk-in{
@@ -291,7 +292,8 @@ textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
 /* 统一弹窗与抽屉壳子 */
 .iosbk-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
 .iosbk-dialog{width:min(100%,520px);max-height:90dvh;overflow:auto;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink);box-shadow:var(--iosbk-shadow-dialog);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
-.iosbk-dialog:focus{outline:none}
+.iosbk-dialog:focus:not(:focus-visible){outline:none}
+.iosbk-dialog:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:-2px}
 .iosbk-dialog-md{width:min(100%,580px)}
 .iosbk-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface)}
 .iosbk-dialog-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
