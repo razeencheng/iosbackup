@@ -358,8 +358,11 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 			}
 		}
 		btnTag := menuBtnRe.FindString(markup)
-		if !strings.Contains(btnTag, `aria-haspopup="menu"`) || !strings.Contains(btnTag, `aria-controls="menuDropdown"`) {
-			t.Errorf("%s 的设置按钮应声明 aria-haspopup=\"menu\" 与 aria-controls=\"menuDropdown\"", name)
+		if !strings.Contains(btnTag, `aria-controls="menuDropdown"`) || !strings.Contains(btnTag, `aria-expanded="false"`) {
+			t.Errorf("%s 的设置按钮应声明 aria-controls=\"menuDropdown\" 与 aria-expanded=\"false\"", name)
+		}
+		if strings.Contains(btnTag, `aria-haspopup="menu"`) {
+			t.Errorf("%s 的设置按钮下拉是展开面板而非方向键 ARIA 菜单，不应声明 aria-haspopup=\"menu\"", name)
 		}
 		toastTag := toastRe.FindString(markup)
 		if !strings.Contains(toastTag, `role="status"`) || !strings.Contains(toastTag, `aria-live="polite"`) {
@@ -392,19 +395,19 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 		}
 	}
 
-	// 向导移动端不得隐藏断线提示与版本号，且窄屏按钮区需改为纵向排布防止英文文案截断。
+	// 向导移动端不得隐藏断线提示与版本号，且 ≤600px 窄屏按钮区需改为纵向排布防止英文文案截断。
 	onboardingCSSRaw, err := fs.ReadFile(templateFS, "static/onboarding.css")
 	if err != nil {
 		t.Fatalf("读取 static/onboarding.css 失败: %v", err)
 	}
 	onboardingCSS := string(onboardingCSSRaw)
-	for _, bad := range []string{`.connection-badge{display:none}`, `.status-row .version{display:none}`} {
-		if strings.Contains(onboardingCSS, bad) {
-			t.Errorf("onboarding.css 移动端不应隐藏关键状态或版本号: %q", bad)
-		}
+	hiddenMobileRe := regexp.MustCompile(`(?i)(?:\.connection-badge|\.status-row\s+\.version)[^{}]*\{[^}]*display\s*:\s*none`)
+	if match := hiddenMobileRe.FindString(onboardingCSS); match != "" {
+		t.Errorf("onboarding.css 移动端不应隐藏关键状态或版本号: %q", match)
 	}
-	if !strings.Contains(onboardingCSS, `.panel-actions{flex-direction:column-reverse;align-items:stretch}`) {
-		t.Error("onboarding.css 窄屏应将 .panel-actions 改为纵向堆叠，避免英文按钮裁切")
+	media600Idx := strings.Index(onboardingCSS, `@media(max-width:600px)`)
+	if media600Idx < 0 || !strings.Contains(onboardingCSS[media600Idx:], `.panel-actions{flex-direction:column-reverse;align-items:stretch}`) {
+		t.Error("onboarding.css 的 @media(max-width:600px) 应将 .panel-actions 改为纵向堆叠，避免英文按钮裁切")
 	}
 
 	// 首页菜单不应保留冗余的部署信息弹窗入口，i18n 目录也不应残留死键且应使用「添加远程设备」文案。
@@ -433,7 +436,7 @@ func TestAllPagesShareUnifiedDesignSystemContract(t *testing.T) {
 		"border-radius: 5px", "border-radius: 7px", "border-radius: 8px", "border-radius: 10px", "border-radius: 12px",
 	}
 	halfPixelFontRe := regexp.MustCompile(`(?i)font-size\s*:\s*\d+\.5px`)
-	invalidFontShorthandRe := regexp.MustCompile(`(?i)\bfont\s*:\s*[^;{}]+\s+inherit\s*(?:[;}]|$)`)
+	invalidFontShorthandRe := regexp.MustCompile(`(?im)\bfont\s*:\s*[^;{}'"\n]+\s+inherit(?:\s*!important)?\s*(?:[;}"']|$)`)
 	for _, rel := range []string{
 		"templates/login.html", "templates/index.html", "templates/notifications.html", "templates/onboarding.html",
 		"static/ui-system.css", "static/onboarding.css", "static/backup-browser.css", "static/backup-history.css", "static/backup-console.css",

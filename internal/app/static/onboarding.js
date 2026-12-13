@@ -235,7 +235,7 @@
     var wasOpen = !!(d && !d.classList.contains('hidden'));
     if (d) d.classList.add('hidden');
     if (btn) btn.setAttribute('aria-expanded', 'false');
-    if (window.IOSBKTermHints) window.IOSBKTermHints.close();
+    if (window.IOSBKTermHints) window.IOSBKTermHints.close(d);
     if (restoreFocus && wasOpen && btn) btn.focus();
   }
   var menuBtn = document.getElementById('menuBtn');
@@ -245,11 +245,12 @@
       if (!d) return;
       var open = d.classList.toggle('hidden') === false;
       menuBtn.setAttribute('aria-expanded', String(open));
-      if (!open && window.IOSBKTermHints) window.IOSBKTermHints.close();
+      if (!open && window.IOSBKTermHints) window.IOSBKTermHints.close(d);
     });
   }
   document.addEventListener('click', function (e) {
     var btn = document.getElementById('menuBtn'), d = document.getElementById('menuDropdown');
+    if (window.IOSBKTermHints && window.IOSBKTermHints.isTooltipTarget && window.IOSBKTermHints.isTooltipTarget(e.target)) return;
     if (d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
   });
   document.addEventListener('keydown', function (e) {

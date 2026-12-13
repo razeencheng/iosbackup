@@ -230,11 +230,14 @@
   }
   function backup(u) {
     var content = el('div', undefined, 'console-layer-body');
-    content.append(el('p', tr('console.backupHint'), 'history-note'));
-    content.append(el('p',tr('jobs.fullHint'),'history-warning'));
+    var hint = el('p', tr('console.backupHint'), 'history-note'); hint.setAttribute('data-i18n', 'console.backupHint');
+    var warn = el('p', tr('jobs.fullHint'), 'history-warning'); warn.setAttribute('data-i18n', 'jobs.fullHint');
+    content.append(hint, warn);
     var actions = el('div',undefined,'history-actions'), entry;
-    actions.append(button(tr('history.cancel'),function(){entry.close();}),button(tr('jobs.mode.full'),function(){entry.close();global.submitBackup(u,get('backupBtn-'+u),'full');},'history-button primary'));
-    content.append(actions); entry=layer(content,tr('console.advancedBackup'));
+    var cancelBtn = button(tr('history.cancel'),function(){entry.close();}); cancelBtn.setAttribute('data-i18n', 'history.cancel');
+    var confirmBtn = button(tr('jobs.mode.full'),function(){entry.close();global.submitBackup(u,get('backupBtn-'+u),'full');},'history-button primary'); confirmBtn.setAttribute('data-i18n', 'jobs.mode.full');
+    actions.append(cancelBtn, confirmBtn);
+    content.append(actions); entry=layer(content,tr('console.advancedBackup'),{titleKey:'console.advancedBackup'});
   }
   function selectSection(u, section) {
     if (['backups','jobs','settings'].indexOf(section) < 0) section = 'backups';
@@ -298,6 +301,7 @@
     layers.forEach(function (entry) {
       if (entry.titleKey && entry.heading) entry.heading.textContent = tr(entry.titleKey);
       if (entry.closeButton) { entry.closeButton.setAttribute('aria-label', closeLabel); entry.closeButton.setAttribute('title', closeLabel); }
+      if (entry.dialog && global.IOSBKI18n && typeof global.IOSBKI18n.apply === 'function') global.IOSBKI18n.apply(entry.dialog);
     });
   });
   global.addEventListener('beforeunload',function(event){

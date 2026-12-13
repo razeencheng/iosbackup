@@ -78,7 +78,7 @@
       </div>
       <div class="iosbk-topbar-actions">
         <div class="menu-wrap">
-          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-haspopup="menu" aria-controls="menuDropdown" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
+          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-controls="menuDropdown" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
           <div id="menuDropdown" class="hidden menu-dropdown">
             <div class="menu-lang-row">
               <span class="menu-lang-label">Language · 语言</span>
@@ -188,18 +188,19 @@ function toggleMenu(){
   if(!d) return;
   var open=d.classList.toggle('hidden')===false;
   if(btn) btn.setAttribute('aria-expanded',String(open));
-  if(!open && window.IOSBKTermHints) window.IOSBKTermHints.close();
+  if(!open && window.IOSBKTermHints) window.IOSBKTermHints.close(d);
 }
 function closeMenu(restoreFocus){
   var d=document.getElementById('menuDropdown'),btn=document.getElementById('menuBtn');
   var wasOpen=!!(d && !d.classList.contains('hidden'));
   if(d) d.classList.add('hidden');
   if(btn) btn.setAttribute('aria-expanded','false');
-  if(window.IOSBKTermHints) window.IOSBKTermHints.close();
+  if(window.IOSBKTermHints) window.IOSBKTermHints.close(d);
   if(restoreFocus && wasOpen && btn) btn.focus();
 }
 document.addEventListener('click', function(e){
   var btn=document.getElementById('menuBtn'), d=document.getElementById('menuDropdown');
+  if(window.IOSBKTermHints && window.IOSBKTermHints.isTooltipTarget && window.IOSBKTermHints.isTooltipTarget(e.target)) return;
   if(d && !d.classList.contains('hidden') && btn && !btn.contains(e.target) && !d.contains(e.target)) closeMenu();
 });
 document.addEventListener('keydown', function(e){

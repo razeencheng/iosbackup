@@ -22,6 +22,7 @@
   --iosbk-ink-secondary:#526476;
   --iosbk-ink-muted:#5F6E7E;
   --iosbk-ink-faint:#697887;
+  --iosbk-ink-disabled:#96A3AE;
   --iosbk-border:#D8E2EA;
   --iosbk-border-subtle:#E7EDF2;
   --iosbk-border-strong:#C2D0DC;
@@ -180,7 +181,7 @@ code,pre{font-family:var(--iosbk-font-mono)}
   transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,box-shadow var(--iosbk-settle) var(--iosbk-ease-soft);
 }
 .iosbk-btn:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
-.iosbk-btn:disabled,.iosbk-btn[aria-disabled="true"]{background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border);color:var(--iosbk-ink-faint);cursor:not-allowed;box-shadow:none}
+.iosbk-btn:disabled,.iosbk-btn[aria-disabled="true"]{background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border);color:var(--iosbk-ink-disabled);cursor:not-allowed;box-shadow:none}
 .iosbk-btn-topbar{height:var(--iosbk-topbar-ctrl-h)}
 .iosbk-btn-sm{height:var(--iosbk-btn-sm-h);padding:0 11px;font-size:var(--iosbk-text-xs);gap:6px}
 .iosbk-btn-sm .ui-icon{width:14px;height:14px}
@@ -199,7 +200,7 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .iosbk-btn-danger-outline:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-danger-soft);border-color:#E0A7A1}
 .iosbk-btn-ghost{background:transparent;border-color:transparent;color:var(--iosbk-ink-secondary)}
 .iosbk-btn-ghost:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-surface-subtle);border-color:transparent;color:var(--iosbk-ink)}
-.iosbk-btn-ghost:disabled{background:transparent;border-color:transparent;color:var(--iosbk-ink-faint)}
+.iosbk-btn-ghost:disabled{background:transparent;border-color:transparent;color:var(--iosbk-ink-disabled)}
 
 /* 统一输入控件与开关 */
 .iosbk-in{
@@ -218,7 +219,7 @@ textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
 .iosbk-in-sm{height:var(--iosbk-input-sm-h);padding:0 10px;font-size:var(--iosbk-text-xs)}
 .iosbk-in:hover:not(:disabled){border-color:var(--iosbk-border-strong)}
 .iosbk-in:focus{border-color:var(--iosbk-brand);box-shadow:0 0 0 3px var(--iosbk-brand-ring)}
-.iosbk-in:disabled{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-faint);cursor:not-allowed}
+.iosbk-in:disabled{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-disabled);cursor:not-allowed}
 .iosbk-in-mono{font-family:var(--iosbk-font-mono);font-size:var(--iosbk-text-sm)}
 .iosbk-code{font-family:var(--iosbk-font-mono);font-size:var(--iosbk-text-xs);background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius-sm);padding:1px 6px;color:var(--iosbk-ink)}
 
