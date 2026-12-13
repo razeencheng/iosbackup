@@ -124,6 +124,7 @@ type backupProgressDTO struct {
 	Local              *backupLocalProgress `json:"local,omitempty"`
 	State              string               `json:"state"`
 	Phase              string               `json:"phase"`
+	UnlockPending      bool                 `json:"unlock_pending,omitempty"`
 	OverallPercent     *float64             `json:"overall_percent,omitempty"`
 	CurrentFilePercent *float64             `json:"current_file_percent,omitempty"`
 	CurrentBytes       *int64               `json:"current_bytes,omitempty"`
@@ -221,6 +222,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 				LastActivityAt:     lastActivityAt,
 				State:              string(progress.State),
 				Phase:              progress.Phase,
+				UnlockPending:      progress.UnlockPending,
 				OverallPercent:     cloneOptionalFloat64(progress.OverallPercent),
 				CurrentFilePercent: cloneOptionalFloat64(progress.CurrentFilePercent),
 				CurrentBytes:       cloneOptionalInt64(progress.CurrentBytes),

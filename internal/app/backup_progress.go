@@ -22,9 +22,12 @@ const (
 )
 
 type backupProgress struct {
-	Local              *backupLocalProgress
-	State              backupProgressState
-	Phase              string
+	Local *backupLocalProgress
+	State backupProgressState
+	Phase string
+	// UnlockPending 表示请求受理后的一次探测已确认设备锁定。
+	// 本地准备阶段会持续覆盖 Phase，因此单独用标记让页面一直提示解锁。
+	UnlockPending      bool
 	OverallPercent     *float64
 	CurrentFilePercent *float64
 	CurrentBytes       *int64
