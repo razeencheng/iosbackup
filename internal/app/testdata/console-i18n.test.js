@@ -10,10 +10,11 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve,reject; const promise=new Promise((a,b)=>{resolve=a;reject=b;}); return {promise,resolve,reject}; }
 function response(data,ok=true,status=ok?200:409) { return {ok,status,json:()=>Promise.resolve(data)}; }
 function page(locale='en',guide=false) {
-  const app=boot(),nodes=dom(app),created=[],timers=new Map(),callbacks=[];
+  const app=boot(),nodes=dom(app),created=[],timers=new Map(),callbacks=[],docListeners={};
   let now=1000,nextTimer=0;
   app.api.register(apiCatalog); app.api.setLocale(locale);
   app.document.contains=()=>false;
+  app.document.addEventListener=(type,fn)=>{(docListeners[type]||=[]).push(fn);};
   const get=nodes.get;
   app.document.getElementById=id=>created.findLast(node=>node.id===id)||get(id);
   app.document.createElement=tag=>{
@@ -38,7 +39,7 @@ function page(locale='en',guide=false) {
     const button=source.match(/<button[^>]*id="removeDeviceConfirm"[^>]*>/)[0];
     const key=button.match(/data-i18n="([^"]+)"/);if(key)get('removeDeviceConfirm').setAttribute('data-i18n',key[1]);
   }
-  const env={...app,nodes,created,events,callbacks,run:code=>vm.runInContext(code,app.context),get:id=>app.document.getElementById(id),advance(ms){now+=ms;for(const [id,timer] of [...timers])if(timer.at<=now){timers.delete(id);timer.fn();}}};
+  const env={...app,nodes,created,events,callbacks,docListeners,setNow(ms){now=ms;},run:code=>vm.runInContext(code,app.context),get:id=>app.document.getElementById(id),advance(ms){now+=ms;for(const [id,timer] of [...timers])if(timer.at<=now){timers.delete(id);timer.fn();}}};
   return env;
 }
 
@@ -372,22 +373,87 @@ for(const [from,to] of [['en','zh-CN'],['zh-CN','en']])test('delete buttons relo
 
 // 无备份设备会把 device.never 写到 #lastbackup-<udid> 这个外层容器上。首次备份到达后
 // 若不清掉这个标记，切语言时 apply() 会命中容器、用「从未备份」覆盖整块内容，把 <time>
-// 和「多久之前」一起拍平。
+// 和「多久之前」一起拍平。这里使用带真实子节点与 textContent 清空语义的轻量节点验证
+// 完整链路：无备份 → 首次备份 → 切语言重渲染 → 切回标签页刷新 → 删除备份回退。
+function makeLastBackupNode(tag,id=''){
+  const attributes={},childNodes=[];
+  let text='',cls='';
+  function matches(node,selector){
+    if(selector==='time')return node.tagName==='TIME';
+    if(selector==='.last-ago')return node.className.split(/\s+/).includes('last-ago');
+    if(selector==='time[data-time]')return node.tagName==='TIME'&&Object.hasOwn(node.attributes,'data-time');
+    const attr=/^\[([^\]]+)\]$/.exec(selector);
+    return attr?Object.hasOwn(node.attributes,attr[1]):false;
+  }
+  function walk(node,selector,out){
+    for(const child of node.childNodes){
+      if(matches(child,selector))out.push(child);
+      walk(child,selector,out);
+    }
+    return out;
+  }
+  const el={
+    id,tagName:tag.toUpperCase(),attributes,childNodes,
+    get className(){return cls;},set className(v){cls=String(v||'');},
+    get textContent(){return childNodes.length?childNodes.map(c=>c.textContent).join(''):text;},
+    set textContent(v){childNodes.length=0;text=String(v);},
+    setAttribute(k,v){attributes[k]=String(v);},
+    getAttribute(k){return Object.hasOwn(attributes,k)?attributes[k]:null;},
+    removeAttribute(k){delete attributes[k];},
+    appendChild(child){childNodes.push(child);return child;},
+    querySelector(selector){return walk(el,selector,[])[0]||null;},
+    querySelectorAll(selector){return walk(el,selector,[]);},
+  };
+  return el;
+}
 for(const [from,to] of [['en','zh-CN'],['zh-CN','en']])test('last-backup note survives a locale switch '+from,()=>{
-  const app=page(from),value='2026-11-30T10:00:00Z',lb=app.get('lastbackup-PHONE');
-  lb.setAttribute('data-i18n','device.never');
-  lb.textContent=catalogs[from]['device.never'];
+  const app=page(from),value='2026-11-30T10:00:00Z';
+  const lb=makeLastBackupNode('span','lastbackup-PHONE');
+  const origGetById=app.document.getElementById;
+  const origCreate=app.document.createElement;
+  const origQsa=app.document.querySelectorAll;
+  app.document.getElementById=id=>id==='lastbackup-PHONE'?lb:origGetById(id);
+  app.document.createElement=tag=>(tag==='time'||tag==='span')?makeLastBackupNode(tag):origCreate(tag);
+  app.document.querySelectorAll=selector=>{
+    const out=origQsa(selector);
+    if(selector==='[data-i18n]'&&lb.getAttribute('data-i18n')!==null)out.push(lb);
+    return out.concat(lb.querySelectorAll(selector));
+  };
+  app.setNow(Date.parse('2026-11-30T10:05:00Z'));
+  app.run("patchDevice({udid:'PHONE',conn:'usb',operations_available:true,backing_up:false,last_backup_at:'',last_backup:''})");
+  assert.equal(lb.getAttribute('data-i18n'),'device.never');
+  assert.equal(lb.textContent,catalogs[from]['device.never']);
+  assert.equal(lb.childNodes.length,0);
+
   app.run("patchDevice({udid:'PHONE',conn:'usb',operations_available:true,backing_up:false,last_backup_at:'"+value+"'})");
   assert.equal(lb.getAttribute('data-i18n'),null,'a stale device.never marker would be re-applied on the next locale switch');
+  assert.equal(lb.getAttribute('data-time'),null,'outer container must not carry a duplicate data-time');
+  assert.equal(lb.childNodes.length,2,'<time> and .last-ago must be created');
   const time=lb.querySelector('time'),ago=lb.querySelector('.last-ago');
+  assert.ok(time&&ago);
   assert.equal(time.getAttribute('data-time'),value);
   assert.equal(ago.getAttribute('data-ago'),value);
-  assert.notEqual(time.textContent,'','the absolute time is rendered');
-  assert.notEqual(ago.textContent,'','the relative note is rendered next to it');
+  assert.equal(time.textContent,app.api.formatDate(value));
+  assert.equal(ago.textContent,app.api.t('time.agoSuffix',{ago:app.api.formatRelative(value,Date.parse('2026-11-30T10:05:00Z'))}));
+
   app.api.setLocale(to);
   assert.equal(lb.getAttribute('data-i18n'),null,'switching language must not re-mark the container');
   assert.equal(lb.querySelector('time'),time,'<time> must survive the locale switch');
   assert.equal(lb.querySelector('.last-ago'),ago,'the relative note must survive the locale switch');
-  assert.equal(time.getAttribute('data-time'),value);
-  assert.notEqual(ago.textContent,'');
+  assert.equal(time.textContent,app.api.formatDate(value),'<time> must relocalize on locale switch');
+  const expectedTo5m=app.api.t('time.agoSuffix',{ago:app.api.formatRelative(value,Date.parse('2026-11-30T10:05:00Z'))});
+  assert.equal(ago.textContent,expectedTo5m,'relative note must relocalize into target locale');
+
+  app.setNow(Date.parse('2026-11-30T10:15:00Z'));
+  app.document.hidden=true;
+  (app.docListeners.visibilitychange||[]).forEach(fn=>fn());
+  assert.equal(ago.textContent,expectedTo5m,'hidden tab must skip relative-time refresh');
+  app.document.hidden=false;
+  (app.docListeners.visibilitychange||[]).forEach(fn=>fn());
+  assert.equal(ago.textContent,app.api.t('time.agoSuffix',{ago:app.api.formatRelative(value,Date.parse('2026-11-30T10:15:00Z'))}),'becoming visible must refresh relative note immediately');
+
+  app.run("patchDevice({udid:'PHONE',conn:'usb',operations_available:true,backing_up:false,last_backup_at:'',last_backup:''})");
+  assert.equal(lb.childNodes.length,0,'clearing backup history removes time/ago children');
+  assert.equal(lb.getAttribute('data-i18n'),'device.never');
+  assert.equal(lb.textContent,catalogs[to]['device.never']);
 });

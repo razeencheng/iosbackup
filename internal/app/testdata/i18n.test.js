@@ -48,6 +48,8 @@ assert.equal(relApp.api.formatRelative('2026-11-28T12:00:00Z',relAt),ago('en','d
 assert.equal(relApp.api.formatRelative('2026-08-30T12:00:00Z',relAt),ago('en','month',-3));
 // 345–364 天不能读成「12 个月前」，否则和「1 年前」重叠。
 assert.equal(relApp.api.formatRelative(new Date(relAt-350*86400000).toISOString(),relAt),ago('en','month',-11),'350 days must stay under a year');
+assert.equal(relApp.api.formatRelative(new Date(relAt-364*86400000).toISOString(),relAt),ago('en','month',-11),'364 days must clamp to 11 months instead of 12');
+assert.equal(relApp.api.formatRelative(new Date(relAt-365*86400000).toISOString(),relAt),ago('en','year',-1),'365 days switches to years');
 assert.equal(relApp.api.formatRelative('2024-11-30T12:00:00Z',relAt),ago('en','year',-2));
 assert.equal(relApp.api.formatRelative('2026-11-30T12:05:00Z',relAt),ago('en','minute',5),'clock skew reads as a future time, not a negative past');
 assert.equal(relApp.api.formatRelative('',relAt),'');
@@ -56,6 +58,16 @@ relApp.api.setLocale('zh-CN');
 assert.equal(relApp.api.formatRelative('2026-11-30T11:59:30Z',relAt),'刚刚');
 assert.equal(relApp.api.formatRelative('2026-11-29T12:00:00Z',relAt),ago('zh-CN','day',-1));
 assert.equal(relApp.api.formatRelative('2026-11-30 19:30',relAt),ago('zh-CN','minute',-30),'legacy wall clocks stay Beijing time');
+// 无 Intl.RelativeTimeFormat 时的回退分支：过去时间用目录文案，未来时间返回空串不误报为过去。
+const fbApp=boot({timezone:'Asia/Shanghai'});
+fbApp.context.Intl={DateTimeFormat:Intl.DateTimeFormat};
+fbApp.api.register(JSON.parse(fs.readFileSync(path.join(root,'static/ui-messages.json'),'utf8')));
+assert.equal(fbApp.api.formatRelative('2026-11-30T11:55:00Z',relAt),'5 min ago');
+assert.equal(fbApp.api.formatRelative(new Date(relAt-364*86400000).toISOString(),relAt),'11 mo ago');
+assert.equal(fbApp.api.formatRelative('2026-11-30T12:05:00Z',relAt),'','fallback must omit future clock-skew times instead of reporting them as ago');
+fbApp.api.setLocale('zh-CN');
+assert.equal(fbApp.api.formatRelative('2026-11-30T11:55:00Z',relAt),'5 分钟前');
+assert.equal(fbApp.api.formatRelative('2026-11-30T12:05:00Z',relAt),'');
 utcApp.api.setLocale('zh-CN');
 assert.equal(utcApp.api.getTimezone(),'UTC','browser language cannot alter the timezone');
 utcApp.api.setTimezone('Mars/Olympus');
