@@ -6,27 +6,56 @@
 <meta name="iosbk-csrf" content="{{.CSRFToken}}">
 <title data-i18n="page.notifications">{{t $.Locale "page.notifications"}}</title>
 <link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
+<link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
 <style>
   :root{--iosbk-radius:9px}
-  *{box-sizing:border-box}
-  html,body{margin:0}
-  body{background:#EDF2F6;color:#213041;font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}
-  @keyframes iosbktoast{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}
-  .hidden{display:none !important}
-  #notifTestBtn:disabled,#notifSaveBtn:disabled,#notifBottomSaveBtn:disabled,#notifReloadBtn:disabled{opacity:.55;cursor:not-allowed}
-  .ui-icon{width:16px;height:16px;display:inline-block;flex:none;vertical-align:-3px;overflow:visible;color:inherit}
-  .iosbk-brand-logo{position:relative;display:block;width:42px;height:42px;flex:none;overflow:hidden;border:1px solid #c5daf6;border-radius:var(--iosbk-radius);background:#eef5ff;box-shadow:0 6px 16px rgba(44,98,198,.16)}
-  .iosbk-brand-logo img{position:absolute;display:block;width:128%;height:128%;max-width:none;left:-14%;top:-14%;object-fit:contain}
-  .iosbk-in{border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13.5px;padding:9px 12px;font-family:inherit;color:#213041;background:#fff;outline:none;width:100%}
-  .iosbk-in:focus{border-color:#2C62C6;box-shadow:0 0 0 3px rgba(44,98,198,.14)}
-  .lang-btn{border:none;border-radius:var(--iosbk-radius);padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:#718090}
-  .lang-btn.active{background:#fff;color:#213041;box-shadow:0 1px 2px rgba(35,52,68,.12)}
-  /* unsaved (dirty) indicator */
-  @keyframes iosbkpulse{0%,100%{opacity:1}50%{opacity:.35}}
-  @keyframes iosbkdirty{0%,100%{box-shadow:0 0 0 3px rgba(224,146,47,.32)}50%{box-shadow:0 0 0 6px rgba(224,146,47,.10)}}
-  .dirty-hint{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:#B45309}
-  .dirty-hint .ddot{width:7px;height:7px;border-radius:50%;background:#E0922F;animation:iosbkpulse 1.4s ease-in-out infinite}
-  .save-dirty{animation:iosbkdirty 1.5s ease-in-out infinite}
+  /* 保留内联规则兼容品牌资源校验 */
+  .iosbk-brand-logo{background:#eef5ff}
+  .iosbk-brand-logo img{width:128%;height:128%;left:-14%;top:-14%}
+  .notif-fieldset{border:0;margin:0;padding:0;min-width:0}
+  .notif-card{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);box-shadow:var(--iosbk-shadow-bar);padding:18px 20px;margin-bottom:14px}
+  .notif-card-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .notif-card-title{font-size:var(--iosbk-text-md);font-weight:600;color:var(--iosbk-ink);line-height:1.4}
+  .notif-card-sub{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:3px;line-height:1.5}
+  .notif-lang-select{max-width:320px;width:100%;margin-top:10px}
+  .notif-channel-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+  .notif-channel-id{display:flex;align-items:center;gap:12px;min-width:0}
+  .notif-channel-icon{width:38px;height:38px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;border:1px solid transparent}
+  .notif-entry{border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:14px 16px;margin-top:12px;background:var(--iosbk-surface-muted)}
+  .notif-entry-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+  .notif-entry-title{font-size:var(--iosbk-text-xs);font-weight:600;color:var(--iosbk-ink-secondary)}
+  .notif-entry-controls{display:flex;align-items:center;gap:10px}
+  .notif-entry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  .notif-field-label{display:block;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-bottom:5px;font-weight:500}
+  .notif-entry .iosbk-in{width:100%}
+  .notif-empty{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-faint);padding:12px 2px 2px}
+  .notif-rules-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:14px}
+  .notif-rule-card{border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:14px;background:var(--iosbk-surface-muted)}
+  .notif-rule-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .notif-rule-head span{font-size:var(--iosbk-text-sm);font-weight:600;color:var(--iosbk-ink)}
+  .notif-chip-row{display:flex;flex-wrap:wrap;gap:6px}
+  .notif-chip{height:28px;display:inline-flex;align-items:center;padding:0 10px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-surface);color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);font-weight:600;cursor:pointer;font-family:inherit;transition:background-color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear}
+  .notif-chip:hover{border-color:var(--iosbk-border-strong);color:var(--iosbk-ink)}
+  .notif-chip.active{border-color:var(--iosbk-brand);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
+  .notif-chip-empty{height:28px;display:inline-flex;align-items:center;padding:0 10px;border:1px dashed var(--iosbk-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-surface);color:var(--iosbk-ink-faint);font-size:var(--iosbk-text-xs);cursor:default;font-family:inherit}
+  .notif-vars{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px}
+  .notif-templates-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+  .notif-template-card{display:block;border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:14px;background:var(--iosbk-surface-muted)}
+  .notif-template-card span{display:block;font-size:var(--iosbk-text-sm);font-weight:600;color:var(--iosbk-ink);margin-bottom:8px}
+  .notif-template-card textarea{width:100%;resize:vertical}
+  .notif-test-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .notif-test-controls select{width:auto;min-width:170px}
+  .notif-bottom-bar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;padding:6px 0 0}
+  .notif-icon-del{width:32px;height:32px;padding:0}
+  .notif-clear-secret{color:var(--iosbk-warning)}
+  .notif-meta-tz{display:inline-flex;align-items:center;gap:6px}
+  @media(max-width:600px){
+    .notif-card{padding:16px}
+    .notif-lang-select{max-width:100%}
+    .notif-templates-grid{grid-template-columns:1fr}
+    .notif-test-controls{width:100%}
+    .notif-test-controls select,.notif-test-controls button{flex:1}
+  }
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
 </style>
 <script src="/static/i18n.js?v={{.Version}}"></script>
@@ -34,85 +63,89 @@
 <script src="/static/api-messages.js?v={{.Version}}"></script>
 </head>
 <body>
-<div style="min-height:100vh;padding:22px 16px 64px">
-<div style="max-width:860px;margin:0 auto">
+<div class="iosbk-page">
+<div class="iosbk-container">
 
   <!-- header -->
-  <div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);box-shadow:0 1px 2px rgba(35,52,68,.04);padding:16px 18px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:13px;align-items:center;justify-content:space-between">
-    <div style="display:flex;align-items:center;gap:12px">
-      <a class="iosbk-brand-logo" href="/" data-i18n-aria="common.console" aria-label="{{t $.Locale "common.console"}}"><img src="/static/logo-mark.png" alt=""></a>
-      <div>
-        <div style="font-size:18px;font-weight:700;letter-spacing:-.01em" data-i18n="notif.title">{{t $.Locale "notif.title"}}</div>
-        <div style="font-size:12.5px;color:#6F7E8C;margin-top:2px" data-i18n="notif.subtitle">{{t $.Locale "notif.subtitle"}}</div>
+  <header class="iosbk-topbar">
+    <div class="iosbk-topbar-main">
+      <div class="iosbk-brand">
+        <a class="iosbk-brand-logo" href="/" data-i18n-aria="common.console" aria-label="{{t $.Locale "common.console"}}"><img src="/static/logo-mark.png" alt=""></a>
+        <div class="iosbk-brand-copy">
+          <div class="iosbk-brand-title" data-i18n="notif.title">{{t $.Locale "notif.title"}}</div>
+          <div class="iosbk-brand-sub" data-i18n="notif.subtitle">{{t $.Locale "notif.subtitle"}}</div>
+        </div>
+      </div>
+      <div class="iosbk-topbar-actions">
+        <div class="language-switch" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
+          <button class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+          <button class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+        </div>
+        <a data-back-control href="/" class="iosbk-btn iosbk-btn-topbar"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="notif.back">{{t $.Locale "notif.back"}}</span></a>
+        <span id="notifDirty" class="dirty-hint hidden"><span class="ddot"></span><span data-i18n="notif.unsaved">{{t $.Locale "notif.unsaved"}}</span></span>
+        <button id="notifReloadBtn" type="button" onclick="reloadConfig()" class="iosbk-btn iosbk-btn-topbar"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="notif.reload">{{t $.Locale "notif.reload"}}</span></button>
+        <button id="notifSaveBtn" type="button" onclick="saveConfig()" class="iosbk-btn iosbk-btn-topbar iosbk-btn-primary"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="notif.save">{{t $.Locale "notif.save"}}</span></button>
       </div>
     </div>
-    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-      <div style="display:inline-flex;background:#F3F7FA;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:3px">
-        <button class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
-        <button class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
-      </div>
-      <a data-back-control href="/" style="display:inline-flex;align-items:center;gap:7px;padding:9px 14px;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:600;text-decoration:none;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="notif.back">{{t $.Locale "notif.back"}}</span></a>
-      <span id="notifDirty" class="dirty-hint hidden"><span class="ddot"></span><span data-i18n="notif.unsaved">{{t $.Locale "notif.unsaved"}}</span></span>
-      <button id="notifReloadBtn" onclick="reloadConfig()" style="display:inline-flex;align-items:center;gap:7px;padding:9px 14px;background:#fff;color:#27384A;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:500;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-refresh"></use></svg><span data-i18n="notif.reload">{{t $.Locale "notif.reload"}}</span></button>
-      <button id="notifSaveBtn" onclick="saveConfig()" style="display:inline-flex;align-items:center;gap:7px;padding:9px 16px;background:#2C62C6;color:#fff;border:none;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="notif.save">{{t $.Locale "notif.save"}}</span></button>
+    <div class="iosbk-topbar-meta">
+      <span class="notif-meta-tz"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span data-i18n="header.tz">{{t $.Locale "header.tz" "timezone" $.Timezone}}</span></span>
+      <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
     </div>
-  </div>
+  </header>
 
-  <fieldset id="notifSettings" disabled style="border:0;margin:0;padding:0;min-width:0">
+  <fieldset id="notifSettings" disabled class="notif-fieldset">
   <!-- master switch -->
-  <div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:16px 18px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:14px">
-    <div><div style="font-size:15px;font-weight:600" data-i18n="notif.masterTitle">{{t $.Locale "notif.masterTitle"}}</div><div style="font-size:12.5px;color:#6F7E8C;margin-top:3px" data-i18n="notif.masterBody">{{t $.Locale "notif.masterBody"}}</div></div>
-    <button id="masterToggle" onclick="toggleMaster()"></button>
+  <div class="notif-card notif-card-row">
+    <div><div class="notif-card-title" data-i18n="notif.masterTitle">{{t $.Locale "notif.masterTitle"}}</div><div class="notif-card-sub" data-i18n="notif.masterBody">{{t $.Locale "notif.masterBody"}}</div></div>
+    <button id="masterToggle" type="button" class="tgl b" onclick="toggleMaster()"><span class="tgl-knob"></span></button>
   </div>
 
-  <div style="margin-bottom:18px;padding:14px 18px;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);background:#fff">
-    <label for="notificationLanguage" data-i18n="notif.language" style="display:block;font-weight:600;margin-bottom:8px">{{t $.Locale "notif.language"}}</label>
-    <select id="notificationLanguage" class="iosbk-in" onchange="setNotificationLanguage(this.value)"><option value="en" lang="en">English</option><option value="zh-CN" lang="zh-CN">简体中文</option></select>
-    <p data-i18n="notif.languageHint" style="font-size:12.5px;color:#6F7E8C;margin:8px 0 0">{{t $.Locale "notif.languageHint"}}</p>
+  <div class="notif-card">
+    <label for="notificationLanguage" data-i18n="notif.language" class="notif-card-title" style="display:block">{{t $.Locale "notif.language"}}</label>
+    <p data-i18n="notif.languageHint" class="notif-card-sub" style="margin:3px 0 0">{{t $.Locale "notif.languageHint"}}</p>
+    <select id="notificationLanguage" class="iosbk-in notif-lang-select" onchange="setNotificationLanguage(this.value)"><option value="en" lang="en">English</option><option value="zh-CN" lang="zh-CN">简体中文</option></select>
   </div>
   <div id="channelsArea">
     <div id="channels"></div>
 
     <!-- rules -->
-    <div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:18px;margin-bottom:14px">
-      <div style="font-size:15px;font-weight:600" data-i18n="notif.rulesTitle">{{t $.Locale "notif.rulesTitle"}}</div>
-      <div style="font-size:12.5px;color:#6F7E8C;margin-top:3px;margin-bottom:14px" data-i18n="notif.rulesBody">{{t $.Locale "notif.rulesBody"}}</div>
-      <div id="rules" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px"></div>
+    <div class="notif-card">
+      <div class="notif-card-title" data-i18n="notif.rulesTitle">{{t $.Locale "notif.rulesTitle"}}</div>
+      <div class="notif-card-sub" data-i18n="notif.rulesBody">{{t $.Locale "notif.rulesBody"}}</div>
+      <div id="rules" class="notif-rules-grid"></div>
     </div>
 
-    <div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:18px;margin-bottom:14px">
-      <div style="font-size:15px;font-weight:600" data-i18n="notif.templatesTitle">{{t $.Locale "notif.templatesTitle"}}</div>
-      <div style="font-size:12.5px;color:#6F7E8C;margin-top:3px;margin-bottom:5px" data-i18n="notif.templatesBody">{{t $.Locale "notif.templatesBody"}}</div>
-      <div style="font-size:12px;color:#718090;margin-bottom:14px"><code>${title}</code> · <code>${content}</code> · <code>${device_name}</code> · <code>${device_udid}</code> · <code>${timestamp}</code> · <code>${type}</code> · <code>${level}</code> · <code>${reason}</code> · <code>${diagnostics}</code> · <code>${execution_result}</code> · <code>${check_result}</code> · <code>${history_result}</code></div>
-      <div id="templates" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px"></div>
+    <div class="notif-card">
+      <div class="notif-card-title" data-i18n="notif.templatesTitle">{{t $.Locale "notif.templatesTitle"}}</div>
+      <div class="notif-card-sub" data-i18n="notif.templatesBody">{{t $.Locale "notif.templatesBody"}}</div>
+      <div class="notif-vars"><code class="iosbk-code">${title}</code><code class="iosbk-code">${content}</code><code class="iosbk-code">${device_name}</code><code class="iosbk-code">${device_udid}</code><code class="iosbk-code">${timestamp}</code><code class="iosbk-code">${type}</code><code class="iosbk-code">${level}</code><code class="iosbk-code">${reason}</code><code class="iosbk-code">${diagnostics}</code><code class="iosbk-code">${execution_result}</code><code class="iosbk-code">${check_result}</code><code class="iosbk-code">${history_result}</code></div>
+      <div id="templates" class="notif-templates-grid"></div>
     </div>
 
     <!-- test -->
-    <div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:18px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between">
-      <div style="flex:1;min-width:200px"><div style="font-size:15px;font-weight:600" data-i18n="notif.testTitle">{{t $.Locale "notif.testTitle"}}</div><div style="font-size:12.5px;color:#6F7E8C;margin-top:3px" data-i18n="notif.testUsesSaved">{{t $.Locale "notif.testUsesSaved"}}</div><div id="notifTestHint" role="status" aria-live="polite" style="font-size:12.5px;color:#6F7E8C;margin-top:5px">{{t $.Locale "notif.loading"}}</div></div>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <select id="testType" class="iosbk-in" style="width:auto;min-width:150px"><option value="backup_start" data-i18n="notif.evtStart">{{t $.Locale "notif.evtStart"}}</option><option value="backup_success" data-i18n="notif.evtSuccess">{{t $.Locale "notif.evtSuccess"}}</option><option value="backup_failed" data-i18n="notif.evtFailed">{{t $.Locale "notif.evtFailed"}}</option><option value="backup_check_attention" data-i18n="notif.evtCheck">{{t $.Locale "notif.evtCheck"}}</option><option value="backup_history_attention" data-i18n="notif.evtHistory">{{t $.Locale "notif.evtHistory"}}</option><option value="device_online" data-i18n="notif.evtOnline">{{t $.Locale "notif.evtOnline"}}</option><option value="device_offline" data-i18n="notif.evtOffline">{{t $.Locale "notif.evtOffline"}}</option><option value="system_error" data-i18n="notif.evtError">{{t $.Locale "notif.evtError"}}</option></select>
-        <button id="notifTestBtn" disabled aria-describedby="notifTestHint" onclick="testNotification()" style="display:inline-flex;align-items:center;gap:8px;padding:9px 16px;background:#2E7D5B;color:#fff;border:none;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-send"></use></svg><span data-i18n="notif.test">{{t $.Locale "notif.test"}}</span></button>
+    <div class="notif-card notif-card-row">
+      <div style="flex:1;min-width:220px"><div class="notif-card-title" data-i18n="notif.testTitle">{{t $.Locale "notif.testTitle"}}</div><div class="notif-card-sub" data-i18n="notif.testUsesSaved">{{t $.Locale "notif.testUsesSaved"}}</div><div id="notifTestHint" role="status" aria-live="polite" class="notif-card-sub">{{t $.Locale "notif.loading"}}</div></div>
+      <div class="notif-test-controls">
+        <select id="testType" class="iosbk-in"><option value="backup_start" data-i18n="notif.evtStart">{{t $.Locale "notif.evtStart"}}</option><option value="backup_success" data-i18n="notif.evtSuccess">{{t $.Locale "notif.evtSuccess"}}</option><option value="backup_failed" data-i18n="notif.evtFailed">{{t $.Locale "notif.evtFailed"}}</option><option value="backup_check_attention" data-i18n="notif.evtCheck">{{t $.Locale "notif.evtCheck"}}</option><option value="backup_history_attention" data-i18n="notif.evtHistory">{{t $.Locale "notif.evtHistory"}}</option><option value="device_online" data-i18n="notif.evtOnline">{{t $.Locale "notif.evtOnline"}}</option><option value="device_offline" data-i18n="notif.evtOffline">{{t $.Locale "notif.evtOffline"}}</option><option value="system_error" data-i18n="notif.evtError">{{t $.Locale "notif.evtError"}}</option></select>
+        <button id="notifTestBtn" type="button" disabled aria-describedby="notifTestHint" onclick="testNotification()" class="iosbk-btn iosbk-btn-success"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-send"></use></svg><span data-i18n="notif.test">{{t $.Locale "notif.test"}}</span></button>
       </div>
     </div>
 
-    <div style="display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;padding:14px 2px 0">
+    <div class="notif-bottom-bar">
       <span id="notifBottomDirty" class="dirty-hint hidden"><span class="ddot"></span><span data-i18n="notif.unsaved">{{t $.Locale "notif.unsaved"}}</span></span>
-      <button id="notifBottomSaveBtn" onclick="saveConfig()" style="display:inline-flex;align-items:center;gap:7px;padding:9px 16px;background:#2C62C6;color:#fff;border:none;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="notif.save">{{t $.Locale "notif.save"}}</span></button>
+      <button id="notifBottomSaveBtn" type="button" onclick="saveConfig()" class="iosbk-btn iosbk-btn-primary"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-save"></use></svg><span data-i18n="notif.save">{{t $.Locale "notif.save"}}</span></button>
     </div>
   </div>
 
   </fieldset>
 
-  <div style="text-align:center;margin-top:24px"><a href="/" style="display:inline-flex;align-items:center;gap:5px;color:#6F7E8C;text-decoration:none;font-size:12.5px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="common.console">{{t $.Locale "common.console"}}</span></a></div>
-
 </div>
-<footer style="max-width:860px;margin:22px auto 0;text-align:center;color:#718090;font-size:12px">
-  iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer" style="color:#5B6F91"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
+<footer class="iosbk-footer">
+  iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
 </footer>
 </div>
 
-<div id="toast" class="hidden" style="position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:70;background:#213041;color:#fff;padding:12px 18px;border-radius:var(--iosbk-radius);font-size:13.5px;font-weight:500;box-shadow:0 14px 30px -10px rgba(35,52,68,.5);display:flex;align-items:center;gap:9px">
+<div id="toast" class="hidden iosbk-toast">
   <svg id="toastIcon" class="ui-icon" style="color:#5FD0A0" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check-circle"></use></svg><span id="toastMsg"></span>
 </div>
 
@@ -150,7 +183,7 @@ function toast(payload,isErr,params){
   // 保存消息描述和原到期时刻，切换语言只重新渲染。
   toastState={payload:typeof payload==='string'?{message_code:payload,params:params||{}}:payload,fallbackKey:'common.operationFailed',isError:!!isErr,expiresAt:Date.now()+2600,sequence:sequence};
   renderToast();
-  document.getElementById('toast').style.animation='iosbktoast .25s ease';
+  document.getElementById('toast').style.animation='iosbktoast .24s var(--iosbk-ease)';
   clearTimeout(toastTimer);
   toastTimer=setTimeout(function(){ if(toastState && toastState.sequence===sequence){ toastState=null; document.getElementById('toast').classList.add('hidden'); } },2600);
 }
@@ -165,25 +198,25 @@ let cfg = { enabled:true, language:'zh-CN', telegram_configs:[], email_configs:[
 const CHANNELS = [
   { key:'telegram_configs', type:'Telegram', titleKey:'notif.tg', descKey:'notif.tgDesc', icon:'telegram', color:'#2C62C6', soft:'#EAF1FC', border:'#C5DAF6', dn:'telegram',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'bot_token',lbl:'notif.botToken',type:'password',ph:'123456:ABC…',secret:true},{k:'chat_id',lbl:'notif.chatId',type:'text',ph:'-100…'}] },
-  { key:'email_configs', type:'Email', titleKey:'notif.email', descKey:'notif.emailDesc', icon:'mail', color:'#9F231C', soft:'#FBEBE9', border:'#F1C9C5', dn:'email',
+  { key:'email_configs', type:'Email', titleKey:'notif.email', descKey:'notif.emailDesc', icon:'mail', color:'#9F231C', soft:'#FFF2F1', border:'#F1C9C5', dn:'email',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'smtp_host',lbl:'notif.smtpHost',type:'text',ph:'smtp.gmail.com'},{k:'smtp_port',lbl:'notif.smtpPort',type:'number',ph:'587'},{k:'username',lbl:'notif.username',type:'text'},{k:'password',lbl:'notif.password',type:'password',secret:true},{k:'from',lbl:'notif.from',type:'text'},{k:'to',lbl:'notif.to',type:'text'}] },
   { key:'wecom_configs', type:'Wecom', titleKey:'notif.wecom', descKey:'notif.wecomDesc', icon:'message', color:'#0B7565', soft:'#E2F3EF', border:'#B9E2DA', dn:'wecom',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'webhook_url',lbl:'notif.url',type:'password',ph:'https://qyapi.weixin.qq.com/…',secret:true}] },
-  { key:'bark_configs', type:'Bark', titleKey:'notif.bark', descKey:'notif.barkDesc', icon:'bell', color:'#D26A24', soft:'#FFF0E5', border:'#F3D0B8', dn:'bark',
+  { key:'bark_configs', type:'Bark', titleKey:'notif.bark', descKey:'notif.barkDesc', icon:'bell', color:'#A16012', soft:'#FFF8EB', border:'#EDD5A8', dn:'bark',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'server_url',lbl:'notif.serverUrl',type:'text',ph:'https://api.day.app'},{k:'device_key',lbl:'notif.deviceKey',type:'password',ph:'your-device-key',secret:true}] },
   { key:'webhook_configs', type:'Webhook', titleKey:'notif.webhook', descKey:'notif.webhookDesc', icon:'webhook', color:'#6B4FB8', soft:'#EFEAF8', border:'#D6C9EE', dn:'webhook',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'method',lbl:'notif.method',type:'text',ph:'POST'},{k:'url',lbl:'notif.url',type:'password',ph:'https://…',secret:true}] }
 ];
 
 const RULE_DEFS = [
-  { rk:'backup_start', lbl:'notif.evtStart', icon:'play', color:'#6F7E8C' },
+  { rk:'backup_start', lbl:'notif.evtStart', icon:'play', color:'#718090' },
   { rk:'backup_success', lbl:'notif.evtSuccess', icon:'check-circle', color:'#2E7D5B' },
-  { rk:'backup_failed', lbl:'notif.evtFailed', icon:'x-circle', color:'#BD2C24' },
- {rk:'backup_check_attention',lbl:'notif.evtCheck',icon:'info',color:'#8A5A12'},
- {rk:'backup_history_attention',lbl:'notif.evtHistory',icon:'info',color:'#8A5A12'},
+  { rk:'backup_failed', lbl:'notif.evtFailed', icon:'x-circle', color:'#B8322A' },
+  { rk:'backup_check_attention', lbl:'notif.evtCheck', icon:'info', color:'#A16012' },
+  { rk:'backup_history_attention', lbl:'notif.evtHistory', icon:'info', color:'#A16012' },
   { rk:'device_online', lbl:'notif.evtOnline', icon:'wifi', color:'#0B7565' },
   { rk:'device_offline', lbl:'notif.evtOffline', icon:'power', color:'#718090' },
-  { rk:'system_error', lbl:'notif.evtError', icon:'alert', color:'#B45309' }
+  { rk:'system_error', lbl:'notif.evtError', icon:'alert', color:'#A16012' }
 ];
 
 function notifierNames(){
@@ -240,12 +273,11 @@ function renderRules(){
     var sel=cfg.notification_rules[rd.rk]||[];
     var chips = names.length ? names.map(function(n){
       var on=sel.indexOf(n)>=0;
-      var st='border:1px solid '+(on?'#2C62C6':'#D8E2EA')+';background:'+(on?'#EAF1FC':'#fff')+';color:'+(on?'#2356B8':'#718090')+';border-radius:var(--iosbk-radius);padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:inherit;';
-      return '<button onclick="toggleRule(\''+rd.rk+'\',&quot;'+esc(n)+'&quot;)" style="'+st+'">'+esc(n)+'</button>';
-    }).join('') : '<button style="border:1px dashed #D8E2EA;background:#FBFCFD;color:#ADB9C2;border-radius:var(--iosbk-radius);padding:5px 11px;font-size:11.5px;cursor:default;font-family:inherit;font-style:italic">'+tr('notif.none')+'</button>';
-    return '<div style="border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:13px;background:#FBFCFD">'+
-      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:9px;color:'+rd.color+'">'+iconHTML(rd.icon)+'<span style="font-size:13px;font-weight:600;color:#213041">'+tr(rd.lbl)+'</span></div>'+
-      '<div style="display:flex;flex-wrap:wrap;gap:6px">'+chips+'</div>'+
+      return '<button type="button" onclick="toggleRule(\''+rd.rk+'\',&quot;'+esc(n)+'&quot;)" class="notif-chip'+(on?' active':'')+'">'+esc(n)+'</button>';
+    }).join('') : '<button type="button" class="notif-chip-empty" disabled>'+tr('notif.none')+'</button>';
+    return '<div class="notif-rule-card">'+
+      '<div class="notif-rule-head" style="color:'+rd.color+'">'+iconHTML(rd.icon)+'<span>'+tr(rd.lbl)+'</span></div>'+
+      '<div class="notif-chip-row">'+chips+'</div>'+
     '</div>';
   }).join('');
   document.getElementById('rules').innerHTML = rules_html;
@@ -257,9 +289,9 @@ function renderTemplates(){
   var templates=cfg.notification_templates||{};
   var html=RULE_DEFS.map(function(rd){
     var value=templates[rd.rk]||'';
-    return '<label style="border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:13px;background:#FBFCFD">'+
-      '<span data-i18n="'+rd.lbl+'" style="display:block;font-size:13px;font-weight:600;color:#213041;margin-bottom:8px">'+tr(rd.lbl)+'</span>'+
-      '<textarea class="iosbk-in" rows="3" oninput="setTemplate(\''+rd.rk+'\',this.value)" style="resize:vertical;line-height:1.5">'+esc(value)+'</textarea>'+
+    return '<label class="notif-template-card">'+
+      '<span data-i18n="'+rd.lbl+'">'+tr(rd.lbl)+'</span>'+
+      '<textarea class="iosbk-in" rows="3" oninput="setTemplate(\''+rd.rk+'\',this.value)">'+esc(value)+'</textarea>'+
     '</label>';
   }).join('');
   document.getElementById('templates').innerHTML=html;
@@ -269,36 +301,36 @@ function renderTemplates(){
 function render(){
   document.getElementById('notificationLanguage').value=cfg.language||'zh-CN';
   document.getElementById('masterToggle').outerHTML =
-    '<button data-i18n-aria="notif.masterTitle" aria-label="'+esc(tr('notif.masterTitle'))+'" id="masterToggle" onclick="toggleMaster()" style="width:46px;height:26px;flex:none;border-radius:999px;border:none;cursor:pointer;padding:0;position:relative;background:'+(cfg.enabled?'#2C62C6':'#CAD5DE')+'"><span style="position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(35,52,68,.3);transition:transform .15s;transform:translateX('+(cfg.enabled?'20px':'0')+')"></span></button>';
+    '<button type="button" role="switch" aria-checked="'+(cfg.enabled?'true':'false')+'" data-i18n-aria="notif.masterTitle" aria-label="'+esc(tr('notif.masterTitle'))+'" id="masterToggle" onclick="toggleMaster()" class="tgl b'+(cfg.enabled?' on':'')+'"><span class="tgl-knob"></span></button>';
   document.getElementById('channelsArea').style.cssText = cfg.enabled ? '' : 'opacity:.5;pointer-events:none;';
 
   var ch_html = CHANNELS.map(function(ch){
     var entries=(cfg[ch.key]||[]);
     var entriesHtml = entries.map(function(e,i){
       var fields = ch.fields.map(function(f){
-		var ph=(f.secret&&e.configured)?tr('action.render.configuredLeaveBlankToKeep'):(f.ph||'');
-        return '<div><label data-i18n="'+f.lbl+'" style="display:block;font-size:11.5px;color:#6F7E8C;margin-bottom:4px;font-weight:500">'+tr(f.lbl)+'</label>'+
-		  '<input type="'+f.type+'" value="'+esc(e[f.k])+'" placeholder="'+esc(ph)+'"'+(f.secret&&e.configured?' data-i18n-ph="action.render.configuredLeaveBlankToKeep"':'')+' oninput="setField(\''+ch.key+'\','+i+',\''+f.k+'\',this.value,'+(f.secret?'true':'false')+')" class="iosbk-in"></div>';
+        var ph=(f.secret&&e.configured)?tr('action.render.configuredLeaveBlankToKeep'):(f.ph||'');
+        return '<div><label data-i18n="'+f.lbl+'" class="notif-field-label">'+tr(f.lbl)+'</label>'+
+          '<input type="'+f.type+'" value="'+esc(e[f.k])+'" placeholder="'+esc(ph)+'"'+(f.secret&&e.configured?' data-i18n-ph="action.render.configuredLeaveBlankToKeep"':'')+' oninput="setField(\''+ch.key+'\','+i+',\''+f.k+'\',this.value,'+(f.secret?'true':'false')+')" class="iosbk-in"></div>';
       }).join('');
-      var tg='<button data-i18n-aria="notif.enableChannel" aria-label="'+esc(tr('notif.enableChannel'))+'" onclick="toggleEntry(\''+ch.key+'\','+i+')" style="width:42px;height:24px;flex:none;border-radius:999px;border:none;cursor:pointer;padding:0;position:relative;background:'+(e.enabled?'#2E7D5B':'#CAD5DE')+'"><span style="position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(35,52,68,.3);transition:transform .15s;transform:translateX('+(e.enabled?'18px':'0')+')"></span></button>';
-      return '<div style="border:1px solid #E7EDF2;border-radius:var(--iosbk-radius);padding:14px;margin-top:12px;background:#FBFCFD">'+
-        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">'+
-          '<span id="channelTitle-'+ch.key+'-'+i+'" style="font-size:12.5px;font-weight:600;color:#607181">'+esc(tr(ch.titleKey)+' · '+(e.name||('#'+(i+1))))+'</span>'+
-		  '<div style="display:flex;align-items:center;gap:12px">'+(e.configured?'<button onclick="clearEntrySecret(\''+ch.key+'\','+i+')" style="background:none;border:none;color:#B45309;cursor:pointer;font-size:12px" data-i18n="action.render.clearSecret">'+tr('action.render.clearSecret')+'</button>':'')+tg+
-            '<button data-i18n-aria="notif.deleteChannel" aria-label="'+esc(tr('notif.deleteChannel'))+'" onclick="removeEntry(\''+ch.key+'\','+i+')" style="display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:#BD2C24;cursor:pointer;padding:4px">'+iconHTML('trash')+'</button>'+
+      var tg='<button type="button" role="switch" aria-checked="'+(e.enabled?'true':'false')+'" data-i18n-aria="notif.enableChannel" aria-label="'+esc(tr('notif.enableChannel'))+'" onclick="toggleEntry(\''+ch.key+'\','+i+')" class="tgl g'+(e.enabled?' on':'')+'"><span class="tgl-knob"></span></button>';
+      return '<div class="notif-entry">'+
+        '<div class="notif-entry-head">'+
+          '<span id="channelTitle-'+ch.key+'-'+i+'" class="notif-entry-title">'+esc(tr(ch.titleKey)+' · '+(e.name||('#'+(i+1))))+'</span>'+
+          '<div class="notif-entry-controls">'+(e.configured?'<button type="button" onclick="clearEntrySecret(\''+ch.key+'\','+i+')" class="iosbk-btn iosbk-btn-sm iosbk-btn-ghost notif-clear-secret" data-i18n="action.render.clearSecret">'+tr('action.render.clearSecret')+'</button>':'')+tg+
+            '<button type="button" data-i18n-aria="notif.deleteChannel" aria-label="'+esc(tr('notif.deleteChannel'))+'" onclick="removeEntry(\''+ch.key+'\','+i+')" class="iosbk-btn iosbk-btn-sm iosbk-btn-danger-outline notif-icon-del">'+iconHTML('trash')+'</button>'+
           '</div>'+
         '</div>'+
-        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">'+fields+'</div>'+
+        '<div class="notif-entry-grid">'+fields+'</div>'+
       '</div>';
     }).join('');
-    var emptyHtml = entries.length===0 ? '<div data-i18n="action.render.noneYetTapAdd" style="font-size:12.5px;color:#ADB9C2;font-style:italic;padding:12px 2px 2px">'+tr('action.render.noneYetTapAdd')+'</div>' : '';
-    return '<div style="background:#fff;border:1px solid #D8E2EA;border-radius:var(--iosbk-radius);padding:16px 18px;margin-bottom:14px">'+
-      '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:4px">'+
-        '<div style="display:flex;align-items:center;gap:12px">'+
-          '<span style="width:38px;height:38px;flex:none;border-radius:var(--iosbk-radius);display:flex;align-items:center;justify-content:center;background:'+ch.soft+';border:1px solid '+ch.border+';color:'+ch.color+'">'+iconHTML(ch.icon)+'</span>'+
-          '<div><div data-i18n="'+ch.titleKey+'" style="font-size:15px;font-weight:600">'+tr(ch.titleKey)+'</div><div data-i18n="'+ch.descKey+'" style="font-size:12.5px;color:#6F7E8C">'+tr(ch.descKey)+'</div></div>'+
+    var emptyHtml = entries.length===0 ? '<div data-i18n="action.render.noneYetTapAdd" class="notif-empty">'+tr('action.render.noneYetTapAdd')+'</div>' : '';
+    return '<div class="notif-card">'+
+      '<div class="notif-channel-head">'+
+        '<div class="notif-channel-id">'+
+          '<span class="notif-channel-icon" style="background:'+ch.soft+';border-color:'+ch.border+';color:'+ch.color+'">'+iconHTML(ch.icon)+'</span>'+
+          '<div><div data-i18n="'+ch.titleKey+'" class="notif-card-title">'+tr(ch.titleKey)+'</div><div data-i18n="'+ch.descKey+'" class="notif-card-sub">'+tr(ch.descKey)+'</div></div>'+
         '</div>'+
-        '<button onclick="addEntry(\''+ch.key+'\',\''+ch.dn+'\')" style="display:inline-flex;align-items:center;gap:7px;padding:8px 13px;background:#EAF1FC;color:#2356B8;border:1px solid #C5DAF6;border-radius:var(--iosbk-radius);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">'+iconHTML('plus')+'<span data-i18n="notif.add">'+tr('notif.add')+'</span></button>'+
+        '<button type="button" onclick="addEntry(\''+ch.key+'\',\''+ch.dn+'\')" class="iosbk-btn iosbk-btn-sm iosbk-btn-soft">'+iconHTML('plus')+'<span data-i18n="notif.add">'+tr('notif.add')+'</span></button>'+
       '</div>'+entriesHtml+emptyHtml+
     '</div>';
   }).join('');

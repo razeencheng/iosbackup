@@ -4,32 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#edf4f8">
+  <meta name="theme-color" content="#EDF2F6">
   <title data-i18n="page.onboarding">{{t $.Locale "page.onboarding"}}</title>
-  <link rel="icon" href="/static/favicon.ico?v={{.Version}}">
-  <link rel="stylesheet" href="/static/onboarding.css">
+  <link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
+  <link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
+  <link rel="stylesheet" href="/static/onboarding.css?v={{.Version}}">
   <style>.toast[hidden]{display:none!important}</style>
-<script src="/static/i18n.js?v={{.Version}}"></script>
-<script src="/static/ui-messages.js?v={{.Version}}"></script>
-<script src="/static/api-messages.js?v={{.Version}}"></script>
+  <script src="/static/i18n.js?v={{.Version}}"></script>
+  <script src="/static/ui-messages.js?v={{.Version}}"></script>
+  <script src="/static/api-messages.js?v={{.Version}}"></script>
 </head>
 <body data-csrf="{{.CSRFToken}}" data-version="{{.Version}}">
-  <main class="app">
-    <div class="toast" id="toast" role="status" aria-live="polite" hidden><span></span><b id="toastText"></b></div>
-    <div class="wrap">
-      <header class="topbar">
-        <div class="top-row">
-          <a class="brand" href="/" data-i18n-aria="guide.homeAria" aria-label="{{t $.Locale "guide.homeAria"}}">
-            <span class="brand-mark"><img src="/static/onboarding-logo.png" alt=""></span>
-            <span class="brand-copy"><b>iOS Backup</b><span id="brandSub">{{t $.Locale "guide.brandSub"}}</span></span>
+  <main class="iosbk-page app">
+    <div class="toast iosbk-toast" id="toast" role="status" aria-live="polite" hidden><svg class="ui-icon toast-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg><span id="toastText"></span></div>
+    <div class="iosbk-container wrap">
+      <header class="iosbk-topbar topbar">
+        <div class="iosbk-topbar-main top-row">
+          <a class="iosbk-brand brand" href="/" data-i18n-aria="guide.homeAria" aria-label="{{t $.Locale "guide.homeAria"}}">
+            <span class="iosbk-brand-logo brand-mark"><img src="/static/onboarding-logo.png" alt=""></span>
+            <span class="iosbk-brand-copy brand-copy"><b class="iosbk-brand-title">iOS Backup</b><span class="iosbk-brand-sub" id="brandSub">{{t $.Locale "guide.brandSub"}}</span></span>
           </a>
-          <div class="header-actions">
+          <div class="iosbk-topbar-actions header-actions">
             <span class="connection-badge" id="connectionBadge"><i></i><span>{{t $.Locale "guide.connecting"}}</span></span>
-            <div class="lang" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}"><button type="button" data-lang="en" class="{{if ne $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button><button type="button" data-lang="zh-CN" class="{{if eq $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button></div>
-            <a class="home-button" href="/" id="backConsole">{{t $.Locale "guide.back"}}</a>
+            <div class="language-switch lang" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}"><button type="button" data-lang="en" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button><button type="button" data-lang="zh-CN" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button></div>
+            <a class="iosbk-btn iosbk-btn-topbar home-button" href="/" id="backConsole"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span id="backConsoleLabel">{{t $.Locale "guide.back"}}</span></a>
           </div>
         </div>
-        <div class="status-row"><span id="liveText">{{t $.Locale "guide.connecting"}}</span><span id="tzText">{{t $.Locale "guide.tz" "timezone" $.Timezone}}</span><span class="version">{{.Version}}</span></div>
+        <div class="iosbk-topbar-meta status-row"><span id="liveText">{{t $.Locale "guide.connecting"}}</span><span class="meta-tz"><svg class="ui-icon" style="width:13px;height:13px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-clock"></use></svg><span id="tzText">{{t $.Locale "guide.tz" "timezone" $.Timezone}}</span></span><span class="iosbk-version version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span></div>
       </header>
 
       <section class="hero">
@@ -58,7 +59,7 @@
             <div class="platform-tabs"><button type="button" class="active" data-platform="mac">Mac</button><button type="button" data-platform="windows">Windows</button><button type="button" data-platform="itunes" id="itunesLabel">{{t $.Locale "guide.itunes"}}</button></div>
             <div class="instructions" id="wifiInstructions"><div class="instruction-row"><b>1</b><span>{{t $.Locale "guide.wifiInstructions.mac.0"}}</span></div><div class="instruction-row"><b>2</b><span>{{t $.Locale "guide.wifiInstructions.mac.1"}}</span></div><div class="instruction-row"><b>3</b><span>{{t $.Locale "guide.wifiInstructions.mac.2"}}</span></div></div>
             <div class="callout amber" id="s1Note">{{t $.Locale "guide.s1Note"}}</div>
-            <div class="panel-actions"><button type="button" class="text-button" id="skipWifi">{{t $.Locale "guide.skip"}}</button><button type="button" class="primary" id="completeWifi">{{t $.Locale "guide.complete"}}</button></div>
+            <div class="panel-actions"><button type="button" class="iosbk-btn iosbk-btn-ghost text-button" id="skipWifi">{{t $.Locale "guide.skip"}}</button><button type="button" class="iosbk-btn iosbk-btn-primary primary" id="completeWifi">{{t $.Locale "guide.complete"}}</button></div>
           </section>
 
           <section class="step-panel" data-panel="1">
@@ -67,7 +68,7 @@
             <div class="live-card"><div class="status-symbol" id="usbSymbol">USB</div><div><b id="usbTitle">{{t $.Locale "guide.usbWaiting"}}</b><p id="usbDetail">{{t $.Locale "guide.usbWaitingDetail"}}</p></div><span class="live-state"><i></i><span id="usbState">{{t $.Locale "guide.listening"}}</span></span></div>
             <div class="device-choices" id="deviceChoices" hidden></div>
             <div class="callout blue" id="s2Note">{{t $.Locale "guide.s2Note"}}</div>
-            <div class="panel-actions"><button type="button" class="text-button" data-back="0" id="backStep1">{{t $.Locale "guide.backStep1"}}</button><button type="button" class="primary" id="refreshDevices">{{t $.Locale "guide.refresh"}}</button></div>
+            <div class="panel-actions"><button type="button" class="iosbk-btn iosbk-btn-ghost text-button" data-back="0" id="backStep1">{{t $.Locale "guide.backStep1"}}</button><button type="button" class="iosbk-btn iosbk-btn-primary primary" id="refreshDevices">{{t $.Locale "guide.refresh"}}</button></div>
           </section>
 
           <section class="step-panel" data-panel="2">
@@ -76,7 +77,7 @@
             <div class="live-card"><div class="status-symbol"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check"></use></svg></div><div><b id="pairTitle">{{t $.Locale "guide.pairWaiting"}}</b><p id="pairDetail">{{t $.Locale "guide.pairWaitingDetail"}}</p></div><span class="live-state"><i></i><span id="pairState">{{t $.Locale "guide.waitAction"}}</span></span></div>
             <div class="password-grid"><div class="password-card correct"><b id="correctTitle">{{t $.Locale "guide.correctTitle"}}</b><span id="correctBody">{{t $.Locale "guide.correctBody"}}</span></div><div class="password-card"><b id="wrongTitle">{{t $.Locale "guide.wrongTitle"}}</b><span id="wrongBody">{{t $.Locale "guide.wrongBody"}}</span></div></div>
             <div class="error-card" id="pairError" hidden></div>
-            <div class="panel-actions"><button type="button" class="text-button" data-back="1" id="backStep2">{{t $.Locale "guide.backStep2"}}</button><button type="button" class="primary" id="checkPair">{{t $.Locale "guide.checkPair"}}</button></div>
+            <div class="panel-actions"><button type="button" class="iosbk-btn iosbk-btn-ghost text-button" data-back="1" id="backStep2">{{t $.Locale "guide.backStep2"}}</button><button type="button" class="iosbk-btn iosbk-btn-primary primary" id="checkPair">{{t $.Locale "guide.checkPair"}}</button></div>
           </section>
 
           <section class="step-panel" data-panel="3">
@@ -87,7 +88,7 @@
             <div class="callout amber" id="backupAuth" hidden>{{t $.Locale "guide.auth"}}</div>
             <div class="success-card" id="backupSuccess" hidden><b id="backupSuccessTitle">{{t $.Locale "guide.succeeded"}}</b><p id="backupSuccessBody">{{t $.Locale "guide.backupSuccessBody"}}</p></div>
             <div class="error-card" id="backupError" hidden></div>
-            <div class="panel-actions"><button type="button" class="text-button" data-back="2" id="backStep3">{{t $.Locale "guide.backStep3"}}</button><button type="button" class="primary" id="startBackup">{{t $.Locale "guide.start"}}</button></div>
+            <div class="panel-actions"><button type="button" class="iosbk-btn iosbk-btn-ghost text-button" data-back="2" id="backStep3">{{t $.Locale "guide.backStep3"}}</button><button type="button" class="iosbk-btn iosbk-btn-primary primary" id="startBackup">{{t $.Locale "guide.start"}}</button></div>
           </section>
         </div>
       </section>
@@ -98,9 +99,9 @@
         <div class="conditions"><span><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check"></use></svg><span id="conditionVisible">{{t $.Locale "guide.conditions.0"}}</span></span><span><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check"></use></svg><span id="conditionNetwork">{{t $.Locale "guide.conditions.1"}}</span></span><span><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check"></use></svg><span id="conditionPairing">{{t $.Locale "guide.conditions.2"}}</span></span><span><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check"></use></svg><span id="conditionRules">{{t $.Locale "guide.conditions.3"}}</span></span></div>
       </section>
 
-      <footer>iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only · <span id="footerLocal">{{t $.Locale "guide.footerLocal"}}</span> · <a href="/" id="footerBack">{{t $.Locale "guide.back"}}</a></footer>
+      <footer class="iosbk-footer">iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only · <span id="footerLocal">{{t $.Locale "guide.footerLocal"}}</span> · <a href="/" id="footerBack">{{t $.Locale "guide.back"}}</a></footer>
     </div>
   </main>
-  <script src="/static/onboarding.js" defer></script>
+  <script src="/static/onboarding.js?v={{.Version}}" defer></script>
 </body>
 </html>

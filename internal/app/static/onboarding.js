@@ -92,7 +92,7 @@
   function applyLanguage() {
     var c = t();
     IOSBKI18n.apply();
-    text('brandSub', c.brandSub); text('backConsole', c.back); text('tzText', c.tz); text('heroTitle', c.heroTitle); text('heroLead', c.heroLead); text('progressLabel', c.progress); text('railNote', c.rail); text('optionalLabel', c.optional);
+    text('brandSub', c.brandSub); text(document.getElementById('backConsoleLabel') ? 'backConsoleLabel' : 'backConsole', c.back); text('tzText', c.tz); text('heroTitle', c.heroTitle); text('heroLead', c.heroLead); text('progressLabel', c.progress); text('railNote', c.rail); text('optionalLabel', c.optional);
     text('s1Title', c.s1Title); text('s1Lead', c.s1Lead); text('s1Note', c.s1Note); text('skipWifi', c.skip); text('completeWifi', c.complete); text('itunesLabel', c.itunes);
     text('s2Title', c.s2Title); text('s2Lead', c.s2Lead); text('s2Note', c.s2Note); text('refreshDevices', c.refresh); text('backStep1', c.backStep1);
     text('s3Title', c.s3Title); text('s3Lead', c.s3Lead); text('correctTitle', c.correctTitle); text('correctBody', c.correctBody); text('wrongTitle', c.wrongTitle); text('wrongBody', c.wrongBody); text('backStep2', c.backStep2);

@@ -55,8 +55,12 @@
       var target = options.returnFocus ? options.returnFocus() : prior;
       if (target && target.isConnected && target.getClientRects().length) target.focus();
     }
-    entry.closeButton=button(tr('console.close'),finish,'console-close');
-    header.append(heading,entry.closeButton);
+    var closeLabel = tr('console.close');
+    entry.closeButton = button('', finish, 'console-close');
+    entry.closeButton.setAttribute('aria-label', closeLabel);
+    entry.closeButton.setAttribute('title', closeLabel);
+    entry.closeButton.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg>';
+    header.append(heading, entry.closeButton);
     dialog.append(header, content); content.classList.remove('hidden');
     dialog.addEventListener('cancel', function (event) { event.preventDefault(); finish(); });
     doc.body.append(dialog); layers.push(entry); dialog.showModal();
