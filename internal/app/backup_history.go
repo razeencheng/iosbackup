@@ -199,10 +199,18 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		}
 		return nil, nil
 	}
+	st, err := m.deviceState(job.udid)
+	if err != nil {
+		return nil, err
+	}
+	// 从未建立过历史纪元时关闭历史可直接退回原地备份，不受此前未成功的初始化登记阻塞。
+	if !policy.Enabled && st.EpochID == "" {
+		return nil, nil
+	}
 	if err := m.recoverDevice(job.ctx, job.udid); err != nil {
 		return nil, err
 	}
-	st, err := m.reconcileHistoryLatest(job.udid)
+	st, err = m.reconcileHistoryLatest(job.udid)
 	if err != nil {
 		return nil, err
 	}
@@ -212,9 +220,6 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	st, err = m.deviceState(job.udid)
 	if err != nil {
 		return nil, err
-	}
-	if !policy.Enabled && st.EpochID == "" {
-		return nil, nil
 	}
 	if !job.historyPolicyOnly {
 		app.setHistoryJobState(job, "preparing")
@@ -424,7 +429,9 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 	if st.Phase != "disabling" {
 		st.TransitionSource = "normal"
 		if st.Phase == "enabling" && !st.MigrationDone && st.LatestPoint == "" && st.WritableID == "" {
-			st.TransitionSource = "legacy"
+			if _, err := os.Lstat(filepath.Join(st.Root, job.udid)); !errors.Is(err, os.ErrNotExist) {
+				st.TransitionSource = "legacy"
+			}
 		}
 		if st.Phase == "disabled" && st.WritableID != "" && !st.CurrentDeleted {
 			st.TransitionSource = "current"
@@ -451,6 +458,12 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 	sourceStore, baseline := st.LatestStore, st.LatestPoint
 	if st.CurrentDeleted {
 		sourceStore, baseline = "", ""
+	}
+	legacyMissing := false
+	if previous.TransitionSource == "legacy" {
+		_, rootErr := os.Stat(previous.Root)
+		_, legacyErr := os.Lstat(filepath.Join(previous.Root, job.udid))
+		legacyMissing = rootErr == nil && errors.Is(legacyErr, os.ErrNotExist)
 	}
 	var work backupstore.Work
 	if previous.TransitionSource == "current" && previous.WritableID != "" && !previous.CurrentDeleted {
@@ -483,7 +496,7 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 			_ = target.AbortWork(context.Background(), work.ID)
 			return st, err
 		}
-	} else if previous.TransitionSource == "legacy" {
+	} else if previous.TransitionSource == "legacy" && !legacyMissing {
 		// 兼容旧版本遗留的首次迁移中断：原目录仍是来源，不能改用空副本。
 		target, e := m.store(id)
 		if e != nil {

@@ -182,9 +182,11 @@ type application struct {
 	pairingCheckSequence      uint64
 	backupProgress            map[string]backupProgress
 	backupProgressBroadcast   map[string]time.Time
-	notificationManager       *notificationManager // 通知管理器
-	notificationConfigStore   *notificationConfigStore
-	secretStore               secretStore // 备份密码加密存储（缺密钥时为降级 store；测试中可能为 nil）
+	// currentSizes 缓存历史未开启时的当前备份集大小，测量在后台进行（见 backup_current_size.go）。
+	currentSizes            backupCurrentSizeCache
+	notificationManager     *notificationManager // 通知管理器
+	notificationConfigStore *notificationConfigStore
+	secretStore             secretStore // 备份密码加密存储（缺密钥时为降级 store；测试中可能为 nil）
 	// cmdRunner 可注入的 exec runner（nil 时使用 defaultCmdRunner）；测试时注入 mock
 	cmdRunner cmdRunner
 	// streamCmdRunner 用于长时间/大输出命令；nil 时使用真实流式 exec。
@@ -304,9 +306,11 @@ func (app *application) replaceNotificationManager(manager *notificationManager)
 
 // RefreshDevicesStatus 轻量级设备状态刷新（不执行配对操作）
 // defaultBackupConfig 返回新设备的默认备份配置（唯一来源，避免多处漂移）。
+// 新设备默认开启历史保留：关闭时列表恒为空、合计恒为 0，用户会以为备份丢失；
+// 已有配置不受影响（applyBackupConfigDefaults 不会改动 History.Enabled）。
 func (app *application) defaultBackupConfig(udid, name string) *backupConfig {
 	return &backupConfig{
-		History:           backupstore.Policy{Count: 2},
+		History:           backupstore.Policy{Enabled: true, Count: 2},
 		UDID:              udid,
 		Name:              name,
 		StartTime:         "18:00",

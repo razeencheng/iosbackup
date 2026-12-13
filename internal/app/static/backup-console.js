@@ -188,15 +188,43 @@
     recentJob(u);
     var source=data.current_source||{},storage=data.storage||{},available=storage.state==='available'&&typeof storage.available_bytes==='number';
     text('consoleCount-'+u,tr('console.historyCount',{count:data.total}));
-    text('consoleSize-'+u,bytes(data.logical_bytes));
+    // 无恢复点时区分存储异常、当前备份集（已知/统计中/不可用）、不可读来源与真正为空，避免误报“历史未开启 · 正在统计”或 0 B。
+    var hasCurrent = source.kind === 'current' && source.available;
+    var hasUnavailable = !data.bytes_known || (data.unavailable_stores && data.unavailable_stores.length > 0 && (!hasCurrent || (data.policy && data.policy.enabled)));
+    var sourceError = source.kind !== 'missing' || (source.error_code && source.error_code !== 'api.backup_index_missing');
+    var sizeText, noticeText = '';
+    if (data.total) {
+      sizeText = bytes(data.logical_bytes);
+      noticeText = data.bytes_known ? '' : tr('history.sizePartial');
+    } else if (hasUnavailable) {
+      sizeText = tr('history.sizeUnknown');
+      noticeText = tr('history.sizePartial');
+    } else if (hasCurrent) {
+      if (data.current_bytes_known) {
+        sizeText = bytes(data.current_bytes);
+        noticeText = tr(data.policy && data.policy.enabled ? 'history.sizeCurrentPending' : 'history.sizeCurrentOnly');
+      } else if (data.current_bytes_state === 'measuring') {
+        sizeText = tr('history.sizeUnknown');
+        noticeText = tr('history.sizeMeasuring');
+      } else {
+        sizeText = tr('history.sizeUnknown');
+        noticeText = tr('history.sizeCurrentUnavailable');
+      }
+    } else if (sourceError) {
+      sizeText = tr('history.sizeUnknown');
+      noticeText = tr('history.sizeCurrentUnavailable');
+    } else {
+      sizeText = bytes(0);
+    }
+    text('consoleSize-'+u,sizeText);
     var free=text('consoleFree-'+u,tr('console.freeSpace',{size:available?bytes(storage.available_bytes):tr('history.unknown')}));
     if(free){free.setAttribute('data-hint',tr('console.checkedAt',{time:formatDate(storage.checked_at)})+(available?'':' · '+tr('console.storageUnavailable')));}
-    var notice=text('consoleStorageNotice-'+u,data.bytes_known?'':tr('history.sizePartial'));if(notice)notice.classList.toggle('hidden',!!data.bytes_known);
+    var notice=text('consoleStorageNotice-'+u,noticeText);if(notice)notice.classList.toggle('hidden',!noticeText);
     text('historyPolicySummary-'+u,tr(data.policy.enabled?'history.policySummary':'history.policySummaryOff',{limit:data.policy.count})+(global.IOSBKHistory&&global.IOSBKHistory.policyNotice?' '+global.IOSBKHistory.policyNotice(data):''));
     var currentCard = get('currentBackup-' + u);
     if (currentCard) {
       currentCard.classList.toggle('hidden', source.kind === 'point' && source.available);
-      text('currentBackupState-' + u, tr(source.kind === 'current' && source.available ? 'console.mutableHint' : (source.kind === 'missing' ? 'console.noCurrent' : 'console.sourceUnavailable')));
+      text('currentBackupState-' + u, tr(source.kind === 'current' && source.available ? (data.policy && data.policy.enabled ? 'console.pendingImportHint' : 'console.mutableHint') : (source.kind === 'missing' ? 'console.noCurrent' : 'console.sourceUnavailable')));
       currentCard.querySelector('button').disabled = !source.available;
     }
   }

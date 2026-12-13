@@ -215,7 +215,7 @@ func backupControlFixture(t *testing.T) (*application, http.Handler) {
 	t.Helper()
 	app := timeZoneApp(t, "UTC")
 	app.devices["PHONE"] = &device{UDID: "PHONE", Name: "Phone", IsOnline: true, IsCharging: true, BatteryLevel: 90, Connection: connectionTypeDesc(connectTypeUSB)}
-	cfg := app.defaultBackupConfig("PHONE", "Phone")
+	cfg := inPlaceTestConfig(app.defaultBackupConfig("PHONE", "Phone"))
 	cfg.AutoBackupEnabled = true
 	app.configs["PHONE"] = cfg
 	app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
