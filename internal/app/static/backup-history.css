@@ -59,7 +59,7 @@
   flex:none;
   border-radius:var(--iosbk-radius-pill);
   border:0;
-  background:#CAD5DE;
+  background:var(--iosbk-toggle-off);
   position:relative;
   cursor:pointer;
   transition:background-color var(--iosbk-settle) var(--iosbk-ease-soft);

@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>try{var s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch(_){}</script>
 <meta name="iosbk-hook-token" content="{{.Token}}">
 <title data-i18n="shortcuts.confirmTitle">{{t $.Locale "shortcuts.confirmTitle"}}</title>
 <link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
@@ -32,6 +34,7 @@
 <script src="/static/i18n.js?v={{.Version}}"></script>
 <script src="/static/ui-messages.js?v={{.Version}}"></script>
 <script src="/static/api-messages.js?v={{.Version}}"></script>
+<script src="/static/theme.js?v={{.Version}}"></script>
 </head>
 <body>
 <div class="iosbk-page">
@@ -44,9 +47,12 @@
         <div class="hc-sub" data-i18n="shortcuts.confirmSubtitle">{{t $.Locale "shortcuts.confirmSubtitle"}}</div>
       </div>
     </div>
-    <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
-      <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
-      <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+    <div class="iosbk-header-controls">
+      <button type="button" class="theme-toggle-btn" data-theme-toggle aria-label="{{t $.Locale "theme.toggleToDark"}}" title="{{t $.Locale "theme.toggleToDark"}}"><svg class="ui-icon theme-icon-dark" aria-hidden="true"><use href="/static/ui-icons.svg#icon-moon"></use></svg><svg class="ui-icon theme-icon-light" aria-hidden="true"><use href="/static/ui-icons.svg#icon-sun"></use></svg></button>
+      <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
+        <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+        <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+      </div>
     </div>
   </header>
 
