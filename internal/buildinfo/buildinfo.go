@@ -3,11 +3,11 @@ package buildinfo
 
 // These development defaults can be overridden with go build -ldflags -X.
 var (
-	Version     = "v1.5.7"
+	Version     = "v1.6.0"
 	BuildDate   = "unknown"
 	Commit      = "unknown"
 	SourceURL   = "https://github.com/razeencheng/iosbackup"
-	Description = "Offline Synology DSM 7.2+ SPK packages and toolchain security updates"
+	Description = "Remote USB connector, Shortcuts triggers, trusted devices, unified UI, and backup reliability improvements"
 )
 
 const LicenseID = "AGPL-3.0-only"

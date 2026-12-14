@@ -8,11 +8,11 @@ func TestDevelopmentDefaults(t *testing.T) {
 		got  string
 		want string
 	}{
-		{name: "version", got: Version, want: "v1.5.7"},
+		{name: "version", got: Version, want: "v1.6.0"},
 		{name: "build date", got: BuildDate, want: "unknown"},
 		{name: "commit", got: Commit, want: "unknown"},
 		{name: "source URL", got: SourceURL, want: "https://github.com/razeencheng/iosbackup"},
-		{name: "description", got: Description, want: "Offline Synology DSM 7.2+ SPK packages and toolchain security updates"},
+		{name: "description", got: Description, want: "Remote USB connector, Shortcuts triggers, trusted devices, unified UI, and backup reliability improvements"},
 		{name: "license", got: LicenseID, want: "AGPL-3.0-only"},
 	}
 
