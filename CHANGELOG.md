@@ -24,7 +24,7 @@ This project follows Semantic Versioning. Release dates and source metadata are 
 - Persistent directory layout, pairing records, and existing backup formats remain compatible with v1.5.7; no manual data migration is required.
 - Existing Docker Compose deployments upgrade as usual with `docker compose pull` and `docker compose up -d`; Synology DSM 7.2+ users can upgrade in place with the `v1.6.0` offline `.spk` package.
 - Trusted-device sign-in is **disabled by default**; set `IOSBK_TRUST_DEVICE_ENABLED=true` explicitly to opt in.
-- Remote USB Connector is enabled by default (`IOSBK_CONNECTOR_ENABLED=true`); set `IOSBK_CONNECTOR_ENABLED=false` to disable the connector endpoints and UI entry.
+- The experimental Remote USB Connector is disabled by default. To enable it in Docker Compose, set `IOSBK_CONNECTOR_ENABLED: "true"` under the service's `environment` and recreate the container.
 - Newly discovered devices now enable backup history automatically; existing devices keep their saved backup configuration unchanged.
 
 ### Validation / 验证
@@ -52,7 +52,7 @@ This project follows Semantic Versioning. Release dates and source metadata are 
 - 持久化目录结构、配对记录与现有备份格式与 v1.5.7 完全兼容，无需数据迁移。
 - 已有 Docker Compose 部署继续执行 `docker compose pull` 与 `docker compose up -d` 升级；群晖 DSM 7.2+ 用户可直接使用 `v1.6.0` 离线 `.spk` 套件覆盖升级。
 - 浏览器设备信任**默认关闭**，需显式设置 `IOSBK_TRUST_DEVICE_ENABLED=true` 启用。
-- 远程 USB 连接器默认开启（`IOSBK_CONNECTOR_ENABLED=true`），如不需要可设为 `false` 关闭相关入口与接口。
+- 远程 USB 连接器为实验功能，默认关闭。Docker Compose 用户可在服务的 `environment` 中设置 `IOSBK_CONNECTOR_ENABLED: "true"`，然后重建容器以开启。
 - 新发现的设备将默认开启备份历史保留，已有设备保持原有配置不变。
 
 **Related / 关联**: [#36](https://github.com/razeencheng/iosbackup/pull/36), [#37](https://github.com/razeencheng/iosbackup/pull/37), [#39](https://github.com/razeencheng/iosbackup/pull/39), [#40](https://github.com/razeencheng/iosbackup/pull/40), [#41](https://github.com/razeencheng/iosbackup/pull/41), [#42](https://github.com/razeencheng/iosbackup/pull/42), [#43](https://github.com/razeencheng/iosbackup/pull/43), [#44](https://github.com/razeencheng/iosbackup/pull/44), [#45](https://github.com/razeencheng/iosbackup/pull/45), [#46](https://github.com/razeencheng/iosbackup/pull/46), [#47](https://github.com/razeencheng/iosbackup/pull/47), [#52](https://github.com/razeencheng/iosbackup/pull/52), [#53](https://github.com/razeencheng/iosbackup/pull/53).
