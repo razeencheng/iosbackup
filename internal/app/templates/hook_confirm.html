@@ -62,10 +62,10 @@
     </div>
     <div class="hc-sub" style="margin-top:8px"><span data-i18n="shortcuts.confirmMode">{{t $.Locale "shortcuts.confirmMode"}}</span>: <code class="iosbk-code">{{.Mode}}</code></div>
     {{if .GateMessage}}
-    <div class="hc-notice">{{.GateMessage}}</div>
+    <div class="hc-notice" data-api-code="{{.GateCode}}" data-api-params="{{.GateParamsJSON}}">{{.GateMessage}}</div>
     {{end}}
     <div style="margin-top:14px">
-      <button type="button" id="confirmStartBtn" class="iosbk-btn iosbk-btn-lg iosbk-btn-primary hc-btn-block" data-path="{{.PostPath}}" data-status-path="{{.StatusPath}}" onclick="triggerBackup(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.confirmAction">{{t $.Locale "shortcuts.confirmAction"}}</span></button>
+      <button type="button" id="confirmStartBtn" class="iosbk-btn iosbk-btn-lg iosbk-btn-primary hc-btn-block js-hook-trigger" data-path="{{.PostPath}}" data-status-path="{{.StatusPath}}" onclick="triggerBackup(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.confirmAction">{{t $.Locale "shortcuts.confirmAction"}}</span></button>
     </div>
     {{else if .Candidates}}
     <div class="hc-sub" data-i18n="shortcuts.confirmChooseDevice">{{t $.Locale "shortcuts.confirmChooseDevice"}}</div>
@@ -79,11 +79,11 @@
         <span data-i18n="shortcuts.deviceIdLabel">{{t $.Locale "shortcuts.deviceIdLabel"}}</span>
         <code class="iosbk-code">{{.DeviceID}}</code>
       </div>
-      <button type="button" class="iosbk-btn iosbk-btn-primary hc-btn-block" data-path="{{.PostPath}}" data-status-path="{{.StatusPath}}" onclick="triggerBackup(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.confirmAction">{{t $.Locale "shortcuts.confirmAction"}}</span></button>
+      <button type="button" class="iosbk-btn iosbk-btn-primary hc-btn-block js-hook-trigger" data-path="{{.PostPath}}" data-status-path="{{.StatusPath}}" onclick="triggerBackup(this)"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg><span data-i18n="shortcuts.confirmAction">{{t $.Locale "shortcuts.confirmAction"}}</span></button>
     </div>
     {{end}}
     {{else if .ErrorText}}
-    <div class="hc-notice" style="margin-top:0">{{.ErrorText}}</div>
+    <div class="hc-notice" style="margin-top:0" data-api-code="{{.ErrorCode}}" data-api-params="{{.ErrorParamsJSON}}">{{.ErrorText}}</div>
     {{end}}
 
     <div id="confirmResult" class="hidden" role="status" aria-live="polite"></div>
@@ -123,8 +123,32 @@ function renderConfirmFeedback(){
   box.textContent = text;
 }
 
+function renderServerNotices(){
+  var list = document.querySelectorAll ? document.querySelectorAll('[data-api-code]') : [];
+  for(var i = 0; i < list.length; i++){
+    var el = list[i];
+    var code = el.getAttribute ? el.getAttribute('data-api-code') : '';
+    if(!code){ continue; }
+    var params = null;
+    var rawParams = el.getAttribute ? el.getAttribute('data-api-params') : '';
+    if(rawParams){
+      try { params = JSON.parse(rawParams); } catch (_) { params = null; }
+    }
+    var text = IOSBKI18n.message({message_code: code, params: params}, '');
+    if(text){ el.textContent = text; }
+  }
+}
+
+function setTriggerButtonsDisabled(disabled){
+  var buttons = document.querySelectorAll ? document.querySelectorAll('.js-hook-trigger') : [];
+  for(var i = 0; i < buttons.length; i++){
+    buttons[i].disabled = !!disabled;
+  }
+}
+
 function renderLocale(){
   IOSBKI18n.apply();
+  renderServerNotices();
   renderConfirmFeedback();
 }
 window.addEventListener('iosbk:localechange', renderLocale);
@@ -142,7 +166,8 @@ async function parseJSONSafe(res){
 async function triggerBackup(el){
   if(!el){ return; }
   var postPath = el.dataset.path || '/hooks/backup';
-  activeStatusPath = el.dataset.statusPath || '/hooks/status';
+  var candidateStatusPath = el.dataset.statusPath || '/hooks/status';
+  setTriggerButtonsDisabled(true);
   el.disabled = true;
   lastConfirmFeedback = {ok: true, key: 'shortcuts.confirmStarting'};
   renderConfirmFeedback();
@@ -156,6 +181,7 @@ async function triggerBackup(el){
     lastConfirmFeedback = data ? {ok: res.ok, payload: data, prefix: prefix, jobId: jobId} : {ok: false, key: 'shortcuts.actionFailed'};
     renderConfirmFeedback();
     if(res.ok){
+      activeStatusPath = candidateStatusPath;
       var wrap = document.getElementById('statusActionWrap');
       if(wrap){ wrap.classList.remove('hidden'); }
     }
@@ -163,6 +189,7 @@ async function triggerBackup(el){
     lastConfirmFeedback = {ok: false, key: 'shortcuts.actionFailed'};
     renderConfirmFeedback();
   } finally {
+    setTriggerButtonsDisabled(false);
     el.disabled = false;
   }
 }
@@ -176,8 +203,17 @@ async function checkStatus(){
     if(hookToken){ headers['X-IOSBK-Hook-Token'] = hookToken; }
     var res = await IOSBKI18n.fetch(activeStatusPath, {method: 'GET', headers: headers});
     var data = await parseJSONSafe(res);
-    if(res.ok && data && data.message){
-      lastConfirmFeedback = {ok: true, raw: data.message};
+    if(res.ok && data){
+      var devState = data.device && data.device.state ? data.device.state : '';
+      var statusOK = devState !== 'failed' && devState !== 'stopped' && devState !== 'interrupted';
+      var prefix = (data.device && data.device.name && !(data.message_code && data.message_code.indexOf('api.hook_status_') === 0)) ? data.device.name : '';
+      if(data.message_code){
+        lastConfirmFeedback = {ok: statusOK, payload: data, prefix: prefix};
+      } else if(data.message){
+        lastConfirmFeedback = {ok: statusOK, raw: data.message, prefix: prefix};
+      } else {
+        lastConfirmFeedback = {ok: false, key: 'shortcuts.actionFailed'};
+      }
     } else if(data){
       lastConfirmFeedback = {ok: res.ok, payload: data};
     } else {

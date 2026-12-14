@@ -174,9 +174,10 @@
   }
   function current(u) {
     var source = history[u] && history[u].current_source;
-    if (!source || !source.available) { global.toast('console.sourceUnavailable', true); return; }
+    var content = get('backupOverview-' + u);
+    if (!source || !source.available || !content) { global.toast('console.sourceUnavailable', true); return; }
     closeLayers();
-    var content = get('backupOverview-' + u), check = get('currentCheck-' + u);
+    var check = get('currentCheck-' + u);
     if(check)check.classList.toggle('hidden',source.kind==='point');
     layer(content, tr('console.currentDetails'), {titleKey:'console.currentDetails',drawer:true,close:function(){global.closeBackupFiles(u);}});
     global.openBackupFiles(u);

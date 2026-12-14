@@ -205,7 +205,7 @@ func (app *application) backupCommandEnv(device *device) []string {
 
 func (app *application) runBackupCommand(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) error {
 	udid := device.UDID
-	network := isNetworkConnection(device.Connection)
+	network := isNetworkConnection(device.Connection) && !device.remoteConnection
 	ctx, releaseWriter, err := app.historyWorkWriterContext(ctx, udid, directory)
 	if err != nil {
 		return err

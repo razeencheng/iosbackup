@@ -746,3 +746,44 @@ func TestBackupIndexCheckInProgressCancelLogsReasonAndRecovers(t *testing.T) {
 		t.Fatalf("recovery after check_in_progress failed: complete=%v calls=%d err=%v", got.FileList.Complete, calls.Load(), err)
 	}
 }
+
+func TestBackupIndexFinishingJobGetTriggersRerunAndEncryptionWake(t *testing.T) {
+	app, m, src := indexCoordinatorTestApp(t)
+	// 1) 若旧任务处于 finishing=true 窗口，同源普通 GET (force=false) 必须设置 rerun=true 接手扫描。
+	m.mu.Lock()
+	job := &backupIndexJob{source: src, epoch: 0, done: make(chan struct{}), finishing: true}
+	m.jobs[src.UDID] = job
+	m.mu.Unlock()
+	if !m.request(src, false) {
+		t.Fatal("expected request on finishing job to return true")
+	}
+	m.mu.Lock()
+	rerun := job.rerun
+	delete(m.jobs, src.UDID)
+	m.mu.Unlock()
+	if !rerun {
+		t.Fatal("ordinary GET during finishing window must set job.rerun=true")
+	}
+
+	// 2) acquireDeviceOp 释放后必须唤醒排队的索引扫描。
+	app.mu.Lock()
+	app.devices[src.UDID] = &device{UDID: src.UDID, Connection: connectTypeUSB, IsOnline: true}
+	app.mu.Unlock()
+	_, _, release, err := app.acquireDeviceOp(src.UDID)
+	if err != nil {
+		t.Fatalf("acquireDeviceOp failed: %v", err)
+	}
+	done := make(chan struct{})
+	m.read = func(ctx context.Context, s backupIndexSource) (backupIndexOverview, backupIndexProducer, error) {
+		close(done)
+		return indexTestOverview(), indexTestRows(1), nil
+	}
+	m.request(src, true)
+	release()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("acquireDeviceOp release did not wake queued backup index scan")
+	}
+	waitNoIndexJob(t, m, src.UDID)
+}

@@ -15,10 +15,21 @@ if go test -list . ./... | grep '^TestRealNotice$' >/dev/null; then
     exit 1
 fi
 
-# 运行生产页面的国际化及离线备份浏览行为测试（仅使用 Node 内置模块）。
+# 运行生产页面的国际化及前端行为测试（仅使用 Node 内置模块）。
 echo "📋 运行页面行为测试..."
 node internal/app/testdata/i18n.test.js
 node internal/app/testdata/backup-browser.test.js
+node internal/app/testdata/backup-jobs.test.js
+node --test internal/app/testdata/backup-jobs-persistence.test.js
+node internal/app/testdata/backup-progress.test.js
+node internal/app/testdata/backup-control-ui.test.js
+node --test internal/app/testdata/connector-session.test.js
+node internal/app/testdata/backup-checks.test.js
+node --test internal/app/testdata/backup-check-card.test.js
+node internal/app/testdata/backup-history.test.js
+node internal/app/testdata/history-ui.test.js
+node internal/app/testdata/backup-console.test.js
+node internal/app/testdata/term-hints.test.js
 
 # 运行所有通知相关的测试
 echo "📋 运行通知管理器测试..."

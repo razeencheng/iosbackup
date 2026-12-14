@@ -6,14 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"iosbackup/internal/backupstore"
+	"iosbackup/internal/i18n"
 )
 
 // writeCurrentBackupFixture 造一个最小可扫描的原地备份目录，返回其逻辑字节数。
@@ -774,5 +777,60 @@ func TestDisableHistorySucceedsWhenEnablingNewDeviceHasNoLegacyBackup(t *testing
 	historyCommand(t, a, "finished", "after-disabling-retry", 0, nil)
 	if err := a.PerformBackup("CONTROL"); err != nil {
 		t.Fatalf("backup after disabling+legacy retry failed: %v", err)
+	}
+}
+
+func TestDisableThenReenableHistoryOnEmptyNewDeviceCreatesNoPhantomPoint(t *testing.T) {
+	a := historyTestApp(t)
+	if err := a.initializeSecurity(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.closeHistoryHTTP)
+
+	// 模拟从未备份的新设备：先建立存储并处于 enabling，关闭历史后再重新开启历史。
+	id, err := a.backupStorage.create(context.Background(), a.configs["CONTROL"].BackupDirectory, "CONTROL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.backupStorage.saveDevice("CONTROL", historyDeviceState{
+		EpochID: "0123456789abcdef0123456789abcdef",
+		Phase:   "enabling",
+		Count:   2,
+		Root:    filepath.Clean(a.configs["CONTROL"].BackupDirectory),
+		StoreID: id,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.applyHistoryPolicy(context.Background(), "CONTROL", backupstore.Policy{Enabled: false, Count: 2}, nil); err != nil {
+		t.Fatalf("disable empty device failed: %v", err)
+	}
+	if err := a.applyHistoryPolicy(context.Background(), "CONTROL", backupstore.Policy{Enabled: true, Count: 2}, nil); err != nil {
+		t.Fatalf("re-enable empty device failed: %v", err)
+	}
+	if pts := historyPoints(t, a); len(pts) != 0 {
+		t.Fatalf("expected 0 history points after disable+reenable on empty device, got %d: %+v", len(pts), pts)
+	}
+	// 已激活历史但尚无任何恢复点的空闲新设备，应返回 backup_index_missing 而非 api.busy，
+	// 且 /api/backup-index 应返回 200 missing 而非 400 api.invalid_udid。
+	h := a.setupRoutes()
+	body := consoleResponse(t, a, h, "/api/backup-history/CONTROL")
+	src, _ := body["current_source"].(map[string]any)
+	if src["kind"] != "missing" || src["error_code"] != i18n.BackupIndexMissing {
+		t.Fatalf("expected missing/backup_index_missing for empty active device, got %+v", src)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/backup-index/CONTROL", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"missing"`) {
+		t.Fatalf("expected 200 missing from /api/backup-index for empty active device, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// backupStorage.create 在 m.uncertain=true 时必须拒绝创建。
+	a.backupStorage.mu.Lock()
+	a.backupStorage.uncertain = true
+	a.backupStorage.mu.Unlock()
+	if _, err := a.backupStorage.create(context.Background(), a.configs["CONTROL"].BackupDirectory, "OTHER-1"); !errors.Is(err, backupstore.ErrUncertain) {
+		t.Fatalf("expected ErrUncertain from create when uncertain, got %v", err)
 	}
 }

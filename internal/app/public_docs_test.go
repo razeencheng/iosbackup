@@ -407,6 +407,7 @@ func TestPublicDocsContainNoReleasePlaceholders(t *testing.T) {
 func TestPublicPagesUseInjectedSourceIdentity(t *testing.T) {
 	for _, path := range []string{
 		"templates/index.html", "templates/login.html", "templates/notifications.html", "templates/onboarding.html",
+		"templates/shortcuts.html", "templates/hook_confirm.html",
 	} {
 		data, err := templateFS.ReadFile(path)
 		if err != nil {

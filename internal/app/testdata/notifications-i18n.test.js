@@ -248,6 +248,23 @@ async function run() {
     assert.match(s.nodes.get('toastMsg').textContent, /用户 \{channel\}/, 'user message parameters stay literal');
     assert.equal(s.nodes.get('toastIcon').style.color, '#FF8A80');
   }
+
+  {
+    const s = setup('en');
+    const trickyName = 'Ops "Primary"+alert(1)';
+    await loaded(s, {
+      email_configs: [{name: trickyName, enabled: true, configured: true, smtp_host: 'smtp.example.com', smtp_port: 587, from: 'a@example.com', to: 'b@example.com'}],
+      notification_rules: {backup_start: []}
+    });
+    const html = s.nodes.get('rules').innerHTML;
+    assert.equal(html.includes('onclick='), false, 'rule chips must not interpolate channel names into inline onclick');
+    assert.ok(html.includes('data-rule="backup_start"'), 'rule chips carry data-rule');
+    assert.ok(html.includes('data-channel="Email_Ops &quot;Primary&quot;+alert(1)"'), 'rule chips HTML-escape quotes in data-channel');
+    assert.ok(html.includes('aria-pressed="false"'), 'inactive rule chips expose aria-pressed=false');
+    s.evaluate(`handleRuleChipClick({target:{dataset:{rule:'backup_start',channel:'Email_${trickyName.replace(/"/g, '\\"')}'}}})`);
+    assert.deepEqual(JSON.parse(s.evaluate('JSON.stringify(cfg.notification_rules.backup_start)')), [`Email_${trickyName}`], 'delegated click toggles channel names containing double quotes');
+    assert.ok(s.nodes.get('rules').innerHTML.includes('aria-pressed="true"'), 'active rule chips expose aria-pressed=true');
+  }
   console.log('notification saved configuration, draft races and localized feedback checks passed');
 }
 module.exports = run;

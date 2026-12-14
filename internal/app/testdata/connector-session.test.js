@@ -295,3 +295,50 @@ test('copyConnectorCommand verifies clipboard and fallback result before marking
   assert.deepEqual(toasts,[{key:'connector.copyFailed',isErr:true}]);
   p.run("if(connectorCopiedTimer){clearTimeout(connectorCopiedTimer);connectorCopiedTimer=null;}");
 });
+
+test('connected session without code shows connected label, disables copy without code, handles 404, and ignores stale downgrade',async()=>{
+  const p=page();
+  // 1) 已连接的 SSE 快照（无 code）不能误标为「正在生成配对码…」，且隐藏空白配对码。
+  p.run("window.IOSBKConnector.onStatus({session_id:'s-conn',state:'connected',udid:''});");
+  assert.equal(p.get('connectorSessionStateText').getAttribute('data-i18n'),'connector.sessionConnected');
+  assert.equal(p.get('connectorSessionCodeWrap').classList.contains('hidden'),true);
+  assert.equal(p.get('connectorCopyBtn').disabled,true);
+
+  // 2) 未生成/过期配对码时 copyConnectorCommand 不执行复制。
+  let copied=0;
+  p.app.window.navigator={clipboard:{writeText:()=>{ copied++; return Promise.resolve(); }}};
+  p.run("connectorSessionState=null;connectorSelectedPlatform='linux';renderConnectorModalState();copyConnectorCommand();");
+  assert.equal(p.get('connectorCopyBtn').disabled,true);
+  assert.equal(copied,0);
+
+  // 3) connected 会话遇到 404 时清空会话并恢复重新生成按钮。
+  p.app.window.fetch=()=>Promise.resolve({ok:false,status:404,json:()=>Promise.resolve({})});
+  p.run("openConnectorModal();connectorSelectedPlatform='linux';connectorSessionState={session_id:'s-gone',state:'connected',code_used:true};renderConnectorModalState();");
+  assert.equal(p.get('connectorRegenerateBtn').classList.contains('hidden'),true);
+  p.run("pollConnectorSessionOnce();");
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(p.run('connectorSessionState'),null);
+  assert.equal(p.get('connectorRegenerateBtn').classList.contains('hidden'),false);
+
+  // 4) 已到达 paired 终态的会话不会被迟到的 waiting 轮询降级回 Step 2。
+  p.run("connectorSessionState={session_id:'s-term',state:'waiting',code:'TERM2345'};connectorCurrentStep=2;");
+  p.run("window.IOSBKConnector.onStatus({session_id:'s-term',state:'paired',udid:'U-1'});");
+  assert.equal(p.run('connectorCurrentStep'),3);
+  p.run("window.IOSBKConnector.onStatus({session_id:'s-term',state:'waiting',code_used:false,udid:''});");
+  assert.equal(p.run('connectorSessionState.state'),'paired');
+  assert.equal(p.run('connectorCurrentStep'),3);
+
+  // 5) 断开按钮携带 session_id，成功返回后立即从列表移除对应行。
+  const calls=[];
+  p.app.window.fetch=(url,opts)=>{ calls.push({url,opts}); return Promise.resolve({ok:true,status:200,json:()=>Promise.resolve({disconnected:true})}); };
+  p.run("window.IOSBKConnector.onActiveConnectors([{session_id:'s-a',hostname:'MAC-A',os:'darwin',arch:'arm64'}]);");
+  const btn=p.get('connectorActiveList').children.list[0].children.list[1];
+  btn.handlers.click();
+  await new Promise(r=>setImmediate(r));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(calls.length,1);
+  assert.deepEqual(JSON.parse(calls[0].opts.body),{session_id:'s-a'});
+  assert.equal(p.get('connectorActiveCount').textContent,'0');
+  p.run("closeConnectorModal();");
+});

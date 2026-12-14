@@ -177,7 +177,7 @@ func (app *application) pairDeviceAndUpdateInfoInTask(device device, generation 
 	var needSaveConfig bool
 	app.mu.Lock()
 	if app.deviceRefreshGeneration == generation && app.connectionEpochUnsafe(&device) == epoch {
-		if current, exists := app.devices[device.UDID]; exists && current.Connection == device.Connection {
+		if current, exists := app.devices[device.UDID]; exists && current.Connection == device.Connection && current.remoteConnection == device.remoteConnection {
 			current.Name = device.Name
 			current.nameIsFallback = device.nameIsFallback
 			current.DeviceType = device.DeviceType

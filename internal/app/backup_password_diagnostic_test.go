@@ -541,3 +541,21 @@ func TestManagedHistoryEncryptedCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestBackupListFailureDoesNotLeakCSVRowsIntoDiagDetail(t *testing.T) {
+	app := newBackupControlTestApp(t)
+	app.streamCmdRunner = streamRunnerFunc(func(_ context.Context, _ string, _, _ []string, stdout, _ io.Writer) error {
+		// 首行诊断后紧跟正常 CSV 行和文件名含 ErrorCode 208 的 CSV 行，最后异常退出。
+		_, _ = io.WriteString(stdout, "ErrorCode 205: transient notice\n")
+		_, _ = io.WriteString(stdout, "HomeDomain,private/secret-tax-return.pdf,1024\n")
+		_, _ = io.WriteString(stdout, "ErrorCode 208: notes,HomeDomain,64\n")
+		return exitStatus(t, 1)
+	})
+	_, err := app.streamBackupList(context.Background(), "CONTROL", func([]string) error { return nil })
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "secret-tax-return.pdf") || strings.Contains(err.Error(), "ErrorCode 208: notes") {
+		t.Fatalf("CSV file rows must not leak into error detail: %v", err)
+	}
+}

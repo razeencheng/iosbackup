@@ -35,6 +35,19 @@ assert.equal(api.canDeleteCurrent({phase:'active',current_source:{kind:'point',a
 assert.equal(api.canDeleteCurrent({phase:'enabling',current_source:{kind:'current',available:true}}),false);
 assert.equal(api.canDeleteCurrent({phase:'disabled',current_source:{kind:'current',available:true}}),true,'an isolated ordinary current copy retains its delete action');
 assert.equal(api.canDeleteCurrent({current_source:{kind:'current',available:true}}),true,'legacy current backups retain their delete action');
+{
+  const toasts = [];
+  const archivedWin = {
+    document: { addEventListener() {}, getElementById: () => null },
+    addEventListener() {},
+    IOSBKI18n: { t: k => k },
+    toast: (key, err) => toasts.push([key, !!err]),
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../static/backup-console.js'), 'utf8'), { window: archivedWin });
+  archivedWin.IOSBKConsole.updateHistory({ udid: 'REMOVED', data: { total: 1, policy: { enabled: true, count: 2 }, current_source: { kind: 'point', point_id: 'p1', available: true } } });
+  assert.doesNotThrow(() => archivedWin.IOSBKConsole.current('REMOVED'), 'archived removed device without backupOverview card must not throw');
+  assert.deepEqual(toasts, [['console.sourceUnavailable', true]]);
+}
 console.log('console group saves, task filtering and current-source identity passed');
 
 // 执行实际卡片／页签切换代码，只模拟 DOM、存储和数据读取边界。

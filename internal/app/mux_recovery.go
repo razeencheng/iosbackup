@@ -307,7 +307,9 @@ func (app *application) connectionProcessStarted(target int) {
 	app.requestConnectionRefreshUnsafe()
 	for udid, d := range app.devices {
 		logical := connectionUSB
-		if isNetworkConnection(d.Connection) {
+		if d.remoteConnection {
+			logical = connectionRemote
+		} else if isNetworkConnection(d.Connection) {
 			logical = connectionWiFi
 		}
 		if app.connectionBackend(logical) == target {
@@ -376,7 +378,7 @@ func (app *application) pairingPublisher(d *device, automatic bool) func(string,
 		current := app.devices[udid]
 		state := app.deviceOperationStates[udid]
 		if state.pairingCheck != check || app.connectionEpochUnsafe(d) != epoch || app.deviceRemovalBlockedUnsafe(udid) != nil ||
-			(current != nil && (current.Connection != d.Connection || current.PresenceUnknown)) ||
+			(current != nil && (current.Connection != d.Connection || current.remoteConnection != d.remoteConnection || current.PresenceUnknown)) ||
 			(automatic && (current == nil || !current.IsOnline || app.connectionAdmissionUnsafe(current) != nil)) {
 			app.mu.Unlock()
 			return false

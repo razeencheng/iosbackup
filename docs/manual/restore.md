@@ -10,7 +10,7 @@ The route after losing a phone or deleting data is: **identify the source in iOS
 
 1. Expand the **source device** card. Record its name, UDID, and last successful backup time. In Backup Settings, record Save Location, disable automatic backup, and save. Match the UDID to the folder, rather than relying on a device nickname.
 2. Confirm the backup predates the deletion. Newly added devices enable [historical backups](backup-history.md) with two normal versions by default; when history is off for a device, the project updates the same backup set in place without retaining a version for every run. If a later backup already includes the deletion, look for an earlier historical restore point (or a NAS snapshot / independent copy). A recent success record does not mean the deleted data remains.
-3. Wait for backup, unpack, restore, and other active jobs on **all devices** to finish, then stop the iOS Backup container to keep files stable during copying. Disabling a schedule does not cancel an active job. On Synology, stop the container in Container Manager. With Compose, run this from the actual deployment directory:
+3. If you plan to **export a historical restore point from the Web UI**, keep the container running and export it from the device's **Backups** list first (the export acquires a read lease without stopping other devices). If you instead copy files **directly from the NAS/Linux host**, wait for backup, unpack, restore, and other active jobs on **all devices** to finish, then stop the iOS Backup container to keep files stable during copying. Disabling a schedule does not cancel an active job. On Synology, stop the container in Container Manager. With Compose, run this from the actual deployment directory:
 
    ```bash
    docker compose stop iosbackup
@@ -24,10 +24,10 @@ If the Web UI is unavailable, locate the backup through deployment mounts direct
 
 Save Location is the **backup parent directory inside the container**. You can export any historical point directly from the Web UI; if locating files on the host manually, note that history-enabled devices store points under `<Save Location>/.iosbackup-history/v1/<SOURCE-UDID>/objects/<POINT-ID>/<SOURCE-UDID>/` (and disabled-after-use devices keep their writable current set under `.../work/<WORK-ID>/<SOURCE-UDID>/`), whereas devices that never enabled history use `<Save Location>/<SOURCE-UDID>`. Official Compose maps `./data/backups:/backups`, with `./` relative to the deployment directory. UDIDs below are placeholders:
 
-| Web UI Save Location | Complete backup inside the container | Complete backup on the NAS/Linux host |
+| Web UI Save Location | History enabled (new-device default) | Never enabled history |
 | --- | --- | --- |
-| `/backups` | `/backups/<SOURCE-UDID>` | `<deployment>/data/backups/<SOURCE-UDID>` |
-| `/backups/family` | `/backups/family/<SOURCE-UDID>` | `<deployment>/data/backups/family/<SOURCE-UDID>` |
+| `/backups` | `<deployment>/data/backups/.iosbackup-history/v1/<SOURCE-UDID>/objects/<POINT-ID>/<SOURCE-UDID>` | `<deployment>/data/backups/<SOURCE-UDID>` |
+| `/backups/family` | `<deployment>/data/backups/family/.iosbackup-history/v1/<SOURCE-UDID>/objects/<POINT-ID>/<SOURCE-UDID>` | `<deployment>/data/backups/family/<SOURCE-UDID>` |
 
 For example, a deployment at `/volume1/docker/iosbackup` has the default source at `/volume1/docker/iosbackup/data/backups/<SOURCE-UDID>`. This Synology example does not replace your actual mount configuration. Inspect custom mounts in Container Manager, or run this host command, which prints mount paths only (replace `iosbackup` if the container has another name):
 

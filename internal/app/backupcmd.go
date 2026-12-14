@@ -510,7 +510,7 @@ func (app *application) streamBackupListCommand(ctx context.Context, device *dev
 		if !holdingDiag && total == 0 && (diag.hasSignal() || !isCSVDataRecord(record)) {
 			holdingDiag = true
 		}
-		if diag.hasSignal() || (holdingDiag && stdoutDiag.hasSignal()) {
+		if diag.hasSignal() || (holdingDiag && stdoutDiag.hasSignal() && !isCSVDataRecord(record) && !looksLikeCSVLine(stripToolStatusPrefix(record))) {
 			_, _ = io.WriteString(diagDetail, strings.TrimSpace(record)+"\n")
 		}
 		if holdingDiag {

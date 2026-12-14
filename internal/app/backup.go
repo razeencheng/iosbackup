@@ -265,7 +265,7 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	if manager := app.notificationManagerSnapshot(); manager != nil {
 		manager.SendBackupStart(device.Name, udid)
 	}
-	network := isNetworkConnection(device.Connection)
+	network := isNetworkConnection(device.Connection) && !device.remoteConnection
 	releasePowerAssertion, err := app.guardWiFiBackupPowerAssertion(job.ctx, job.cancel, udid, network)
 	if err == nil {
 		defer releasePowerAssertion()
@@ -401,6 +401,22 @@ func (app *application) PerformBackupWithConnection(udid, connectionType string)
 
 func (app *application) performBackupWithConnection(udid, connectionType, sessionID string) error {
 	job, err := app.beginBackupJob(udid, connectionType, sessionID, true)
+	if err != nil {
+		return err
+	}
+	return app.runBackupJob(job)
+}
+
+func (app *application) performBackupWithConnectionTransport(udid, connectionType string, remoteConnection bool, sessionID string) error {
+	job, err := app.beginBackupJobWithOptions(udid, connectionType, sessionID, backupJobOptions{
+		automatic:           true,
+		source:              "automatic",
+		resumeHold:          false,
+		checkBusyProbe:      false,
+		remoteConnectionSet: true,
+		remoteConnection:    remoteConnection,
+		request:             backupRequest{Mode: "auto"},
+	})
 	if err != nil {
 		return err
 	}

@@ -439,10 +439,14 @@ func (m *Manager) ActiveTunnel() *TunnelInfo {
 }
 
 // DisconnectActiveTunnel 返回当前在线隧道连接供调用方主动关闭，不覆盖已配对会话的 paired 终态。
-func (m *Manager) DisconnectActiveTunnel() (*WSConn, bool) {
+// 若提供非空 expectedSessionID，则仅在当前活跃隧道匹配该会话时返回连接，避免过期页面误断新隧道。
+func (m *Manager) DisconnectActiveTunnel(expectedSessionID ...string) (*WSConn, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.bridge == nil || m.tunnel == nil {
+		return nil, false
+	}
+	if len(expectedSessionID) > 0 && expectedSessionID[0] != "" && m.tunnelSID != expectedSessionID[0] {
 		return nil, false
 	}
 	return m.tunnel, true

@@ -45,11 +45,13 @@ func (job *backupJob) storageMode() string {
 }
 
 type backupJobOptions struct {
-	automatic      bool
-	source         string
-	resumeHold     bool
-	checkBusyProbe bool
-	request        backupRequest
+	automatic           bool
+	source              string
+	resumeHold          bool
+	checkBusyProbe      bool
+	remoteConnectionSet bool
+	remoteConnection    bool
+	request             backupRequest
 }
 
 func (app *application) beginBackupJob(udid, connection, sessionID string, automatic bool, requests ...backupRequest) (*backupJob, error) {
@@ -110,6 +112,11 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 	app.mu.Unlock()
 	if connection != "" {
 		d.Connection = connection
+		if opts.remoteConnectionSet {
+			d.remoteConnection = opts.remoteConnection && !isNetworkConnection(connection)
+		} else if isNetworkConnection(connection) {
+			d.remoteConnection = false
+		}
 	}
 	if !app.backupSem.tryAcquire() {
 		return nil, i18n.NewError(i18n.BackupBusy, nil)

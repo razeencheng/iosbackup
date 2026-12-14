@@ -291,6 +291,18 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 	app.connectionRevision++
 	revision := app.connectionRevision
 	usb, network, valid := app.connectionListsUnsafe()
+	newlyRemote := false
+	if backend == connectionRemote && result.err == nil {
+		for udid, d := range usb {
+			if d != nil && d.remoteConnection && !app.isDeviceRemovedUnsafe(udid) && !app.deviceRemovalPending[udid] {
+				cur := app.devices[udid]
+				if cur == nil || !cur.remoteConnection || !cur.IsOnline {
+					newlyRemote = true
+					break
+				}
+			}
+		}
+	}
 	app.mu.Unlock()
 	if notifyFailure {
 		name := "USB"
@@ -306,7 +318,7 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 		_ = app.saveConfigs()
 	}
 	if backend == connectionRemote && result.err == nil {
-		app.scheduleRemotePairing(newOnline)
+		app.scheduleRemotePairing(newOnline || newlyRemote)
 	}
 	if result.err != nil && previous != "suspect" && previous != "unhealthy" {
 		app.addWarnLog("SYSTEM", fmt.Sprintf("event=connection.query_failed backend=%d generation=%d scan=%d code=%s", backend, result.generation, result.sequence, result.code))

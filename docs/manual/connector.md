@@ -55,7 +55,7 @@ When enabled, an **Add remote device** item appears in the top-bar menu and in t
      ```
    The installer downloads `iosbk-connector` and `iosbk-connector-sha256sums.txt` from the matching GitHub Release tag (falling back to `releases/latest/download` for non-release builds, or using `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL` when configured), verifies the SHA-256 checksum, reuses an already-installed matching version when present, and runs `iosbk-connector connect`.
 3. **On the iPhone or iPad**, tap **Trust** and enter the device passcode when prompted.
-4. **In the Web UI**, wait until the dialog reports **Pairing complete**. Keep the cable connected if you want to run the first full USB backup over the tunnel, or unplug the cable and continue with [Wi-Fi backups](wifi.md).
+4. **In the Web UI**, wait until the dialog reports **Pairing complete**. Keep the USB cable connected to finish the first full USB backup (allowing Wi-Fi sync setup and pairing-record transfer to complete), then unplug and continue with [Wi-Fi backups](wifi.md).
 
 ## Manage the connected connector
 

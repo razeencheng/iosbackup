@@ -168,6 +168,9 @@ func (m *backupStorage) save() error {
 func (m *backupStorage) create(ctx context.Context, backupRoot, udid string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.uncertain {
+		return "", backupstore.ErrUncertain
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -306,6 +309,10 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		return backupstore.Work{}, report, err
 	}
 	m.mu.Lock()
+	if m.uncertain {
+		m.mu.Unlock()
+		return backupstore.Work{}, report, backupstore.ErrUncertain
+	}
 	store, err := m.stores[id], m.unavailable[id]
 	m.mu.Unlock()
 	if err != nil {
