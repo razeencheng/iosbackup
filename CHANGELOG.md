@@ -2,6 +2,63 @@
 
 This project follows Semantic Versioning. Release dates and source metadata are frozen in [`release/manifest.env`](release/manifest.env); this file does not duplicate the current release date.
 
+## v1.6.0
+
+### English
+
+**v1.6.0 — Remote USB Connector, iOS Shortcuts triggers, trusted devices, unified UI, and backup reliability improvements**
+
+- **Remote USB Connector (`iosbk-connector`, experimental)**: Designed for hosts without USB ports or where plugging in a phone is inconvenient (such as VMs, rack-mounted NAS, or headless servers). Connect your iPhone or iPad to a desktop Mac, Windows, or Linux computer to pair over a secure one-time-code tunnel and enable Wi-Fi Sync automatically without plugging the device into the NAS. Includes 5-platform release binaries and SHA-256 verified install scripts (`install.sh` / `install.ps1`).
+- **iOS Shortcuts trigger and status hooks (`/shortcuts`, `/hooks/backup`, `/hooks/status`)**: Generate a dedicated high-entropy bearer/query token with per-device hashed IDs, scannable QR codes, a mobile-friendly HTML confirmation page with live language switching, and localized JSON or plain-text status reporting (including failed/stopped/locked backup diagnostics).
+- **Opt-in trusted-device sign-in**: Add `IOSBK_TRUST_DEVICE_ENABLED` (default `false`) and `IOSBK_TRUST_DEVICE_DAYS` (default `90`, max `365`) to issue an `HttpOnly` password-bound device cookie (`iosbk_device`) that silently renews expired sessions and revokes immediately on `/logout` or administrator password rotation. Also compare administrator password digests in constant time.
+- **Unified UI design system, motion polish, and relative timestamps**: Standardize typography, surfaces, modals, drawers, subpage navigation, and top-right gear menu across the console, login, onboarding, notifications, and shortcuts pages; add reduced-motion handling, interactive term hints, and live-relocalizing relative last-backup timestamps.
+- **Backup, history, and index reliability**:
+  - Enable backup history by default for newly discovered devices while skipping empty-directory migration and cleanly reporting empty active history without false `api.busy` or `400` errors.
+  - Surface clear encrypted-backup password errors instead of raw `exit status 49`, keep CSV file rows out of error diagnostics, and classify `-256` authorization-wait aborts as `device_locked`.
+  - Automatically retry cancelled backup-index scans with a bounded retry budget, close finishing-window rerun gaps, and wake indexing after encryption operations complete.
+  - Isolate remote USB connector routing from local `usbmuxd` recovery, trigger remote pairing when a Wi-Fi-online device connects through a remote USB connector, and fix removed-device archived history browsing and `/notifications` rule chip XSS hardening.
+- **Toolchain, CI, and documentation**: Upgrade Go toolchain and builder image to `1.27.5`, refresh pinned GitHub Actions SHAs, wire all frontend JS test suites and `gencodes -check` into `release.yml` and `scripts/run_tests.sh`, and sync bilingual manuals and `THIRD_PARTY_NOTICES.md`.
+
+### Upgrade notes
+
+- Persistent directory layout, pairing records, and existing backup formats remain compatible with v1.5.7; no manual data migration is required.
+- Existing Docker Compose deployments upgrade as usual with `docker compose pull` and `docker compose up -d`; Synology DSM 7.2+ users can upgrade in place with the `v1.6.0` offline `.spk` package.
+- Trusted-device sign-in is **disabled by default**; set `IOSBK_TRUST_DEVICE_ENABLED=true` explicitly to opt in.
+- Remote USB Connector is enabled by default (`IOSBK_CONNECTOR_ENABLED=true`); set `IOSBK_CONNECTOR_ENABLED=false` to disable the connector endpoints and UI entry.
+- Newly discovered devices now enable backup history automatically; existing devices keep their saved backup configuration unchanged.
+
+### Validation / 验证
+
+- Complete CI and release pre-checks passed on Go `1.27.5` (`go vet`, `gofmt`, `gencodes -check`, zero external Go module dependencies, full `go test -race -count=1 ./...` across all 13 packages, all 18 Node frontend test suites / 192 assertions, licensing, public repository, sensitive-content, and release workflow contract checks).
+- Verified end-to-end on ARM64 Linux (`linux/arm64`) with real paired iPhones: trusted-device login/renewal/revocation, `iosbk-connector` WebSocket tunnel and session-bound disconnect, iOS Shortcuts trigger and localized status reporting against a live Wi-Fi backup run, encrypted backup overview and empty active history state, and read-only Chromium UI verification across desktop and `375px` mobile viewports with zero console or network errors.
+
+### 中文
+
+**v1.6.0 — 远程 USB 连接器、iOS 快捷指令触发、可选浏览器信任、统一界面设计及备份可靠性改进**
+
+- **远程 USB 连接器（`iosbk-connector`，实验性）**：适用于无 USB 接口或不方便插拔 USB 的部署环境（如虚拟机、机柜 NAS 或无头服务器）。只需把 iPhone/iPad 插在日常电脑（macOS / Windows / Linux）上，即可通过一次性配对码建立安全隧道，远程完成配对并自动开启 Wi-Fi 同步，无需将手机插到 NAS。随版本提供 5 平台客户端及经过 SHA-256 校验的一键安装脚本（`install.sh` / `install.ps1`）。
+- **iOS 快捷指令触发与状态查询（`/shortcuts`、`/hooks/backup`、`/hooks/status`）**：提供独立高熵令牌、按设备哈希生成的专属链接与二维码、支持中英文即时切换的移动端确认页，以及本地化 JSON / 纯文本状态反馈（完整呈现失败、停止与锁屏等终端状态）。
+- **可选的浏览器设备信任**：新增 `IOSBK_TRUST_DEVICE_ENABLED`（默认关闭 `false`）与 `IOSBK_TRUST_DEVICE_DAYS`（默认 `90`，上限 `365`），开启后签发与管理员密码绑定的 `HttpOnly` 设备令牌（`iosbk_device`），支持会话过期静默续签并在 `/logout` 或修改密码后立即失效；同时将管理员密码摘要校验改为常量时间比较。
+- **统一界面设计体系、动效优化与相对时间展示**：统一主控制台、登录、引导、通知与快捷指令页面的设计规范、弹窗/抽屉交互与右上角设置菜单；支持系统减弱动态效果（`prefers-reduced-motion`）、术语提示以及随语言实时更新的“上次备份距今时间”。
+- **备份、历史记录与索引可靠性增强**：
+  - 新接入设备默认开启备份历史保留；修复空目录误迁移出 0 B 占位点以及无历史备份时误报 `api.busy` / `400` 的问题。
+  - 加密备份密码缺失或错误时给出明确诊断而非原始 `exit status 49`；防止 CSV 文件清单行渗入失败诊断信息；准确将授权等待阶段的 `-256` 中断识别为 `device_locked`。
+  - 被取消的备份索引扫描支持带上限的自动重试，补齐收尾窗口竞争并支持加密操作结束后自动唤醒索引。
+  - 区分远程 USB 连接与 Wi-Fi 连接路由，避免本地 `usbmuxd` 恢复误伤远程 USB 备份，支持 Wi-Fi 在线设备切换远程 USB 时触发配对；修复已移除设备历史归档的文件浏览报错及通知页规则开关的 XSS 隐患。
+- **工具链、CI 与文档同步**：将 Go 工具链及构建基础镜像升级至 `1.27.5`，更新固定的 GitHub Actions 提交哈希，将全部前端 JS 测试套件与 `gencodes -check` 纳入发布流水线及测试脚本，并同步中英文手册与 `THIRD_PARTY_NOTICES.md`。
+
+### 升级须知
+
+- 持久化目录结构、配对记录与现有备份格式与 v1.5.7 完全兼容，无需数据迁移。
+- 已有 Docker Compose 部署继续执行 `docker compose pull` 与 `docker compose up -d` 升级；群晖 DSM 7.2+ 用户可直接使用 `v1.6.0` 离线 `.spk` 套件覆盖升级。
+- 浏览器设备信任**默认关闭**，需显式设置 `IOSBK_TRUST_DEVICE_ENABLED=true` 启用。
+- 远程 USB 连接器默认开启（`IOSBK_CONNECTOR_ENABLED=true`），如不需要可设为 `false` 关闭相关入口与接口。
+- 新发现的设备将默认开启备份历史保留，已有设备保持原有配置不变。
+
+**Related / 关联**: [#36](https://github.com/razeencheng/iosbackup/pull/36), [#37](https://github.com/razeencheng/iosbackup/pull/37), [#39](https://github.com/razeencheng/iosbackup/pull/39), [#40](https://github.com/razeencheng/iosbackup/pull/40), [#41](https://github.com/razeencheng/iosbackup/pull/41), [#42](https://github.com/razeencheng/iosbackup/pull/42), [#43](https://github.com/razeencheng/iosbackup/pull/43), [#44](https://github.com/razeencheng/iosbackup/pull/44), [#45](https://github.com/razeencheng/iosbackup/pull/45), [#46](https://github.com/razeencheng/iosbackup/pull/46), [#47](https://github.com/razeencheng/iosbackup/pull/47), [#52](https://github.com/razeencheng/iosbackup/pull/52), [#53](https://github.com/razeencheng/iosbackup/pull/53).
+
+**Full changelog / 完整变更**: https://github.com/razeencheng/iosbackup/compare/v1.5.7...v1.6.0
+
 ## v1.5.7
 
 ### English
