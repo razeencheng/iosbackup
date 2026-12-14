@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -729,10 +730,15 @@ func TestCompleteConnectorPairingDoesNotLoopRefresh(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(app.lockdownDir, udid+".plist"), []byte("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>HostID</key><string>H</string></dict></plist>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app.cmdRunner = func(_ context.Context, name string, args []string, _ []string) ([]byte, error) {
+	remoteSocketEnv := "USBMUXD_SOCKET_ADDRESS=UNIX:" + app.remoteBridgeSocketPath()
+	app.cmdRunner = func(_ context.Context, name string, _ []string, env []string) ([]byte, error) {
 		switch name {
 		case cmdIdeviceID:
-			return []byte(udid + " (USB)\n"), nil
+			// A locally enumerated copy would take precedence over the remote device.
+			if slices.Contains(env, remoteSocketEnv) {
+				return []byte(udid + " (USB)\n"), nil
+			}
+			return nil, nil
 		case cmdIdevicePair:
 			return []byte("SUCCESS: Validated pairing"), nil
 		case cmdIdeviceWiFiSync:
@@ -743,25 +749,43 @@ func TestCompleteConnectorPairingDoesNotLoopRefresh(t *testing.T) {
 		return nil, nil
 	}
 
-	app.requestConnectionRefresh()
-	// 首次刷新完成配对与 Wi-Fi 同步，会请求一次后续刷新。
-	app.refreshRecoveredConnections()
-	// 第二次刷新时会话已 paired 且 Wi-Fi 同步已开启，不得再递增 connectionRefreshRevision，刷新标志必须归零。
-	app.refreshRecoveredConnections()
-	app.mu.RLock()
-	pending := app.connectionRefreshPending
-	revAfter2 := app.connectionRefreshRevision
-	app.mu.RUnlock()
-	if pending {
-		t.Fatalf("connectionRefreshPending stayed true after second recovery refresh (revision=%d)", revAfter2)
+	waitForRemotePairing := func() {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			app.remotePairingMu.Lock()
+			app.remotePairingMu.Unlock()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("background remote pairing did not finish")
+		}
 	}
+	refreshState := func() (bool, uint64) {
+		app.mu.RLock()
+		defer app.mu.RUnlock()
+		return app.connectionRefreshPending, app.connectionRefreshRevision
+	}
+
+	app.requestConnectionRefresh()
 	app.refreshRecoveredConnections()
-	app.mu.RLock()
-	pending3 := app.connectionRefreshPending
-	revAfter3 := app.connectionRefreshRevision
-	app.mu.RUnlock()
-	if pending3 || revAfter3 != revAfter2 {
-		t.Fatalf("subsequent refresh re-armed pending flag: pending=%v rev=%d->%d", pending3, revAfter2, revAfter3)
+	// Enumerating a remote device can schedule background pairing. The scheduler
+	// takes remotePairingMu before starting the worker, which releases it only
+	// after pairing and Wi-Fi sync have had a chance to request another refresh.
+	waitForRemotePairing()
+	pending, revision := refreshState()
+	if !pending || revision <= 1 {
+		t.Fatalf("initial pairing did not request a follow-up refresh: pending=%v revision=%d", pending, revision)
+	}
+
+	for round := 2; round <= 3; round++ {
+		app.refreshRecoveredConnections()
+		waitForRemotePairing()
+		if pending, got := refreshState(); pending || got != revision {
+			t.Fatalf("recovery refresh %d re-armed or left pending work: pending=%v revision=%d->%d", round, pending, revision, got)
+		}
 	}
 }
 
