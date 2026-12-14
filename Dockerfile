@@ -74,9 +74,11 @@ RUN git clone https://github.com/libimobiledevice/libplist.git && \
     make install
 
 # Clone and build libimobiledevice-glue
+COPY third_party/patches/libimobiledevice-glue/linux-tcp-autotuning.patch /build/patches/libimobiledevice-glue-linux-tcp-autotuning.patch
 ARG LIBGLUE_REF
 RUN git clone https://github.com/libimobiledevice/libimobiledevice-glue.git && \
     cd libimobiledevice-glue && { [ -z "$LIBGLUE_REF" ] || git checkout "$LIBGLUE_REF"; } && \
+    patch -p1 < /build/patches/libimobiledevice-glue-linux-tcp-autotuning.patch && \
     ./autogen.sh && \
     make && \
     make install

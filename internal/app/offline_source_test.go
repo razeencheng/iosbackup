@@ -151,6 +151,23 @@ func repoTestPath(t *testing.T, name string) string {
 	return filepath.Join(findModuleRoot(t), filepath.FromSlash(name))
 }
 
+func TestDockerBuildAppliesLockedLibGlueTCPAutoTuningPatch(t *testing.T) {
+	dockerfile := readRepoFile(t, "Dockerfile")
+	lock := readRepoFile(t, "third_party/components.lock.json")
+	patchPath := "third_party/patches/libimobiledevice-glue/linux-tcp-autotuning.patch"
+
+	if !strings.Contains(dockerfile, "patch -p1 < /build/patches/libimobiledevice-glue-linux-tcp-autotuning.patch") {
+		t.Fatal("Dockerfile must apply the locked libimobiledevice-glue Linux TCP auto-tuning patch")
+	}
+	if !strings.Contains(lock, patchPath) {
+		t.Fatalf("component lock must record %s", patchPath)
+	}
+	patch := readRepoFile(t, patchPath)
+	if !strings.Contains(patch, "#ifndef __linux__") || !strings.Contains(patch, "SO_RCVBUF") {
+		t.Fatal("TCP auto-tuning patch must guard SO_RCVBUF/SO_SNDBUF overrides on Linux")
+	}
+}
+
 func TestDockerBuildAppliesLockedAFCReceivePatch(t *testing.T) {
 	dockerfile := readRepoFile(t, "Dockerfile")
 	lock := readRepoFile(t, "third_party/components.lock.json")

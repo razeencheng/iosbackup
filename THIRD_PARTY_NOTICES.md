@@ -9,7 +9,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 | Component | Pinned commit | Upstream | License | Patches |
 |-----------|--------------|----------|---------|---------|
 | libplist | `32428aba...` | https://github.com/libimobiledevice/libplist | LGPL-2.1 | 无 |
-| libimobiledevice-glue | `da770a76...` | https://github.com/libimobiledevice/libimobiledevice-glue | LGPL-2.1 | 无 |
+| libimobiledevice-glue | `da770a76...` | https://github.com/libimobiledevice/libimobiledevice-glue | LGPL-2.1 | `linux-tcp-autotuning.patch` |
 | libusbmuxd | `93eb168b...` | https://github.com/libimobiledevice/libusbmuxd | LGPL-2.1 | 无 |
 | libtatsu | `60a39f36...` | https://github.com/libimobiledevice/libtatsu | LGPL-2.1 | 无 |
 | libimobiledevice | `fa0f7919...` | https://github.com/libimobiledevice/libimobiledevice | LGPL-2.1 | `afc-return-after-receive-error.patch`, `backup-activity-records.patch` |
@@ -21,6 +21,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 
 本地补丁位于 `third_party/patches/`。每个补丁都记录在对应组件的 `patches` 数组中。补丁内容：
 
+- **libimobiledevice-glue/linux-tcp-autotuning.patch** ：跳过 Linux TCP 连接上的固定 128 KiB `SO_SNDBUF`/`SO_RCVBUF` 覆盖，保留内核缓冲区自动调优以解除 Wi-Fi 备份吞吐瓶颈
 - **libimobiledevice/afc-return-after-receive-error.patch** ：修复 AFC 接收错误后的返回处理
 - **libimobiledevice/backup-activity-records.patch** ：为备份任务增加可选的无载荷协议活动计数和阶段标记，供无活动超时判断使用
 - **usbmuxd2/client-disconnect-exception.patch** ：修复客户端断开时的异常处理

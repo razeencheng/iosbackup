@@ -1,0 +1,66 @@
+From: iosbackup maintainers
+Subject: socket: preserve Linux TCP buffer auto-tuning on TCP connections
+
+Calling setsockopt(SO_RCVBUF / SO_SNDBUF, 0x20000) on Linux sets
+SOCK_RCVBUF_LOCK / SOCK_SNDBUF_LOCK and disables tcp_moderate_rcvbuf
+auto-tuning. That caps the advertised TCP receive window to ~64 KiB and
+throttles Wi-Fi backups to ~4-5 MB/s on typical 11-16 ms WLAN RTTs.
+
+Skip the fixed 128 KiB buffer override on Linux TCP connections so the
+kernel can auto-tune receive and send windows up to net.ipv4.tcp_rmem /
+tcp_wmem.
+
+--- a/src/socket.c
++++ b/src/socket.c
+@@ -1038,7 +1038,9 @@ int socket_connect_addr(struct sockaddr* addr, uint16_t port)
+ {
+ 	int sfd = -1;
+ 	int yes = 1;
++#ifndef __linux__
+ 	int bufsize = 0x20000;
++#endif
+ 	int addrlen = 0;
+ #ifdef _WIN32
+ 	u_long l_yes = 1;
+@@ -1160,6 +1162,7 @@ int socket_connect_addr(struct sockaddr* addr, uint16_t port)
+ 		SOCKET_ERR(1, "Could not set TCP_NODELAY on socket: %s\n", strerror(errno));
+ 	}
+ 
++#ifndef __linux__
+ 	if (setsockopt(sfd, SOL_SOCKET, SO_SNDBUF, (void*)&bufsize, sizeof(int)) == -1) {
+ #ifdef _WIN32
+ 		errno = WSAError_to_errno(WSAGetLastError());
+@@ -1173,6 +1176,7 @@ int socket_connect_addr(struct sockaddr* addr, uint16_t port)
+ #endif
+ 		SOCKET_ERR(1, "Could not set receive buffer for socket: %s\n", strerror(errno));
+ 	}
++#endif
+ 
+ 	return sfd;
+ }
+@@ -1181,7 +1185,9 @@ int socket_connect(const char *addr, uint16_t port)
+ {
+ 	int sfd = -1;
+ 	int yes = 1;
++#ifndef __linux__
+ 	int bufsize = 0x20000;
++#endif
+ 	struct addrinfo hints;
+ 	struct addrinfo *result, *rp;
+ 	char portstr[8];
+@@ -1286,6 +1292,7 @@ int socket_connect(const char *addr, uint16_t port)
+ 		SOCKET_ERR(1, "Could not set TCP_NODELAY on socket: %s\n", strerror(errno));
+ 	}
+ 
++#ifndef __linux__
+ 	if (setsockopt(sfd, SOL_SOCKET, SO_SNDBUF, (void*)&bufsize, sizeof(int)) == -1) {
+ #ifdef _WIN32
+ 		errno = WSAError_to_errno(WSAGetLastError());
+@@ -1299,6 +1306,7 @@ int socket_connect(const char *addr, uint16_t port)
+ #endif
+ 		SOCKET_ERR(1, "Could not set receive buffer for socket: %s\n", strerror(errno));
+ 	}
++#endif
+ 
+ 	return sfd;
+ }
