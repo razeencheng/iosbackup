@@ -720,7 +720,7 @@
         <div id="connectorSessionBox" class="connector-session-box hidden" role="status" aria-live="polite">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
             <strong style="font-size:13px;color:var(--iosbk-ink)" data-i18n="connector.sessionTitle">{{t $.Locale "connector.sessionTitle"}}</strong>
-            <span style="font-size:12px;color:var(--iosbk-ink-secondary)"><span data-i18n="connector.sessionCodeLabel">{{t $.Locale "connector.sessionCodeLabel"}}</span>: <code id="connectorSessionCode" class="iosbk-code" style="font-weight:700;color:var(--iosbk-brand-text)"></code></span>
+            <span id="connectorSessionCodeWrap" style="font-size:12px;color:var(--iosbk-ink-secondary)"><span data-i18n="connector.sessionCodeLabel">{{t $.Locale "connector.sessionCodeLabel"}}</span>: <code id="connectorSessionCode" class="iosbk-code" style="font-weight:700;color:var(--iosbk-brand-text)"></code></span>
           </div>
           <div id="connectorSessionStateText" style="margin-top:6px;font-size:12px;color:var(--iosbk-ink-secondary)" data-i18n="connector.sessionWaiting">{{t $.Locale "connector.sessionWaiting"}}</div>
         </div>
@@ -1069,7 +1069,7 @@ function pollConnectorSessionOnce(){
     connectorSessionPollInFlight=false;
     if(!res || !connectorSessionState || connectorSessionState.session_id!==sid){ syncConnectorSessionPoll(); return; }
     if(res.notFound){
-      if(connectorSessionState.state==='waiting'){
+      if(connectorSessionState.state==='waiting' || connectorSessionState.state==='connected'){
         connectorSessionState=null;
         stopConnectorSessionPoll();
         renderConnectorModalState();
@@ -1242,11 +1242,17 @@ function markConnectorCopied(){
     renderConnectorCopyButton();
   },2000);
 }
+function canCopyConnectorCommand(s){
+  return !!(s && s.code && !connectorCreatingSession && isConnectorSessionReusable(s));
+}
 function renderConnectorCopyButton(){
+  var btn=document.getElementById('connectorCopyBtn');
   var label=document.getElementById('connectorCopyLabel'), icon=document.getElementById('connectorCopyIcon');
-  var key=connectorIsCopied?'connector.copied':'connector.copy';
+  var ready=canCopyConnectorCommand(connectorSessionState);
+  if(btn) btn.disabled=!ready;
+  var key=(ready && connectorIsCopied)?'connector.copied':'connector.copy';
   if(label){ label.setAttribute('data-i18n',key); label.textContent=tr(key); }
-  if(icon) icon.setAttribute('href','/static/ui-icons.svg#icon-'+(connectorIsCopied?'check':'pair'));
+  if(icon) icon.setAttribute('href','/static/ui-icons.svg#icon-'+((ready && connectorIsCopied)?'check':'pair'));
 }
 function fallbackCopyConnectorText(text){
   var ok=false;
@@ -1276,6 +1282,7 @@ function handleConnectorCopyFailed(cmdEl){
 }
 function copyConnectorCommand(){
   var cmdEl=document.getElementById('connectorCommandText');
+  if(!canCopyConnectorCommand(connectorSessionState)){ return; }
   var text=cmdEl?cmdEl.textContent:'';
   if(!text){ handleConnectorCopyFailed(cmdEl); return; }
   if(window.navigator && window.navigator.clipboard && typeof window.navigator.clipboard.writeText==='function'){
@@ -1294,22 +1301,26 @@ function connectorOSDisplay(osName, arch){
   if(label && arch) return label+' · '+arch;
   return label||String(arch||'');
 }
-function disconnectActiveConnector(){
+function disconnectActiveConnector(sessionID){
   if(connectorDisconnecting) return;
   connectorDisconnecting=true;
   connectorDisconnectErrorKey='';
   renderConnectorActiveList();
-  csrfFetch('/api/connector/disconnect',{method:'POST'}).then(function(r){
+  var sid=typeof sessionID==='string'?sessionID.trim():'';
+  var payload=sid?{session_id:sid}:{};
+  csrfFetch('/api/connector/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(function(r){
     return r.json().catch(function(){ return null; }).then(function(data){ return {ok:!!(r && r.ok), data:data}; });
   }).then(function(res){
     connectorDisconnecting=false;
     if(!res.ok){
       connectorDisconnectErrorKey='connector.disconnectFailed';
     }else{
-      if(res.data && res.data.disconnected===false){
+      if(sid){
+        connectorActiveConnectors=(connectorActiveConnectors||[]).filter(function(item){ return !item || item.session_id!==sid; });
+      }else if(res.data && res.data.disconnected===false){
         connectorActiveConnectors=[];
       }
-      if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState)){
+      if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState) && (!sid || connectorSessionState.session_id===sid)){
         connectorSessionState=null;
         stopConnectorSessionPoll();
       }
@@ -1397,7 +1408,7 @@ function renderConnectorActiveList(){
     btn.className='connector-disconnect-btn';
     btn.disabled=connectorDisconnecting;
     btn.textContent=tr(connectorDisconnecting?'connector.disconnecting':'connector.disconnect');
-    btn.addEventListener('click',disconnectActiveConnector);
+    btn.addEventListener('click',function(){ disconnectActiveConnector(item && item.session_id ? item.session_id : ''); });
     row.appendChild(btn);
     listEl.appendChild(row);
   });
@@ -1433,15 +1444,17 @@ function renderConnectorModalState(){
   }
 
   var sessionBox=document.getElementById('connectorSessionBox');
+  var sessionCodeWrap=document.getElementById('connectorSessionCodeWrap');
   var sessionCode=document.getElementById('connectorSessionCode');
   var sessionText=document.getElementById('connectorSessionStateText');
   if(sessionCode) sessionCode.textContent=code;
+  if(sessionCodeWrap) sessionCodeWrap.classList.toggle('hidden',!code);
   if(sessionBox){
     var showSession=!!(s && (s.active || s.state));
     sessionBox.classList.toggle('hidden',!showSession);
   }
   var state=(s && s.state)||'waiting';
-  var stateKey=!code?'connector.sessionGenerating':(state==='connected'?'connector.sessionConnected':(state==='paired'?'connector.sessionPaired':(state==='failed'?'connector.sessionFailed':'connector.sessionWaiting')));
+  var stateKey=state==='connected'?'connector.sessionConnected':(state==='paired'?'connector.sessionPaired':(state==='failed'?'connector.sessionFailed':(!code?'connector.sessionGenerating':'connector.sessionWaiting')));
   var errMsg=connectorErrorMessage(s);
   if(sessionText){
     if(state==='failed' && errMsg){
@@ -1531,7 +1544,7 @@ window.IOSBKConnector={
   },
   onStatus:function(s){
     if(!s || typeof s!=='object'){
-      if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState) && connectorSessionState.state==='waiting'){
+      if(connectorSessionState && !isConnectorSessionReusable(connectorSessionState) && (connectorSessionState.state==='waiting' || connectorSessionState.state==='connected')){
         connectorSessionState=null;
         stopConnectorSessionPoll();
         renderConnectorModalState();
@@ -1541,6 +1554,10 @@ window.IOSBKConnector={
     if(connectorCreatingSession) return;
     if(connectorSessionState && connectorSessionState.session_id){
       if(s.session_id!==connectorSessionState.session_id) return;
+      // 同一会话的迟到轮询不得把已到达的终态（paired/failed）降级回 waiting/connected。
+      var prevTerminal=connectorSessionState.state==='paired' || connectorSessionState.state==='failed';
+      var nextTerminal=s.state==='paired' || s.state==='failed';
+      if(prevTerminal && !nextTerminal) return;
       connectorSessionState.state=s.state;
       connectorSessionState.code_used=!!s.code_used;
       connectorSessionState.udid=s.udid;

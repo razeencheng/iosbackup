@@ -130,6 +130,54 @@ async function run() {
   assert.equal(catalogs.en['jobs.source.shortcut'], 'Shortcut backup');
   assert.equal(catalogs['zh-CN']['jobs.source.shortcut'], '快捷指令备份');
 
+  // 6. hook_confirm.html re-translates server notices & status results on live locale switch, and marks failed status as bad.
+  {
+    const app = boot({stored: {iosbk_lang: 'en'}});
+    const nodes = dom(app);
+    app.api.register(apiCatalog);
+    const notice = nodes.get('gateNotice');
+    notice.setAttribute('data-api-code', 'api.low_battery');
+    notice.setAttribute('data-api-params', JSON.stringify({battery: 12, min_battery: 20}));
+    const btnA = nodes.get('btnA');
+    btnA.dataset.path = '/hooks/backup/aaa';
+    btnA.dataset.statusPath = '/hooks/status/aaa';
+    const btnB = nodes.get('btnB');
+    btnB.dataset.path = '/hooks/backup/bbb';
+    btnB.dataset.statusPath = '/hooks/status/bbb';
+    app.document.querySelector = sel => sel === 'meta[name="iosbk-hook-token"]' ? {content: 'tok'} : null;
+    app.document.querySelectorAll = sel => {
+      if (sel === '[data-api-code]') return [notice];
+      if (sel === '.js-hook-trigger') return [btnA, btnB];
+      return [];
+    };
+    const requests = [];
+    let nextResp = null;
+    app.window.fetch = (url, opts) => {
+      requests.push({url, opts});
+      return Promise.resolve(nextResp);
+    };
+    vm.runInContext(pageScript('hook_confirm.html'), app.context);
+    vm.runInContext('renderLocale()', app.context);
+    assert.match(notice.textContent, /12%/);
+    app.api.setLocale('zh-CN');
+    assert.match(notice.textContent, /12%/);
+    assert.notEqual(notice.textContent, apiCatalog.en['api.low_battery'].replace('{battery}', '12').replace('{min_battery}', '20'));
+
+    nextResp = {ok: true, text: async () => JSON.stringify({ok: true, message_code: 'api.backup_started', device: {name: 'My iPhone'}, backup_job_id: 'job-1'})};
+    await vm.runInContext("triggerBackup(document.getElementById('btnA'))", app.context);
+    assert.equal(btnA.disabled, false);
+    assert.equal(btnB.disabled, false);
+
+    nextResp = {ok: true, text: async () => JSON.stringify({ok: true, message_code: 'api.storage_unavailable', message: 'disk full', device: {name: 'My iPhone', state: 'failed'}})};
+    await vm.runInContext('checkStatus()', app.context);
+    assert.equal(requests.at(-1).url, '/hooks/status/aaa');
+    const box = nodes.get('confirmResult');
+    assert.equal(box.classList.contains('bad'), true, 'failed backup status must not render as green ok');
+    assert.equal(box.textContent, 'My iPhone · ' + apiCatalog['zh-CN']['api.storage_unavailable']);
+    app.api.setLocale('en');
+    assert.equal(box.textContent, 'My iPhone · ' + apiCatalog.en['api.storage_unavailable'], 'status feedback must re-translate on live locale switch');
+  }
+
   console.log('shortcuts page localization, POST trigger, error display and HTTP copy fallback checks passed');
 }
 

@@ -157,6 +157,7 @@ services:
 | `auto_backup_enabled` | `false` | 保存后由后续调度检查决定是否启动，不是立即执行按钮。 |
 | `backup_directory` | `/backups` | 默认是备份根目录；填写容器路径，不能使用宿主机路径或逃出根目录。 |
 | `network_address` | `空 / empty` | 可选设备 IP 字面量，不接受域名和回环等特殊地址。 |
+| `history` | `enabled: true, count: 2` | 每设备历史备份保留策略；新设备默认开启并保留最近 2 份正常备份（已有设备保持原有设置）。 |
 | `restore_enabled` | `false` | 独立的每设备整机恢复许可；常规备份保持关闭。 |
 
 `udid`、`name`、`device_type` 为设备身份/展示信息；`last_backup`、`last_backup_connection` 为最近成功记录；`removed_at` 记录移除状态。它们不应作为调度开关手动修改。重新添加已移除设备后，原有自动计划可能继续执行。

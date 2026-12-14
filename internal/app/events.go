@@ -633,7 +633,7 @@ func (app *application) refreshDetails() {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	for _, copy := range copies {
-		if d := app.devices[copy.UDID]; d != nil && d.IsOnline && !d.PresenceUnknown && d.Connection == copy.Connection && app.connectionEpochUnsafe(d) == epochs[d.UDID] {
+		if d := app.devices[copy.UDID]; d != nil && d.IsOnline && !d.PresenceUnknown && d.Connection == copy.Connection && d.remoteConnection == copy.remoteConnection && app.connectionEpochUnsafe(d) == epochs[d.UDID] {
 			d.Name, d.DeviceType, d.BatteryLevel, d.IsCharging = copy.Name, copy.DeviceType, copy.BatteryLevel, copy.IsCharging
 			d.nameIsFallback = copy.nameIsFallback
 		}

@@ -121,7 +121,7 @@
   var download=el('div');download.id='historyDownload-'+u;detail.appendChild(download);
   var related=el('section',undefined,'console-related');related.setAttribute('aria-label',tr('console.related'));
   if(p.job_id){var job=el('button',tr('console.openGeneratingJob'),'console-navigation-row');job.type='button';job.dataset.consoleAction='job';job.dataset.udid=u;job.dataset.job=p.job_id;related.appendChild(job);}
-  if(global.IOSBKConsole&&global.IOSBKConsole.isCurrentPoint(data,p)){var files=el('button',tr('console.browseCurrent'),'console-navigation-row');files.type='button';files.dataset.consoleAction='current';files.dataset.udid=u;related.appendChild(files);}
+  if(global.IOSBKConsole&&global.IOSBKConsole.isCurrentPoint(data,p)&&doc.getElementById('backupOverview-'+u)){var files=el('button',tr('console.browseCurrent'),'console-navigation-row');files.type='button';files.dataset.consoleAction='current';files.dataset.udid=u;related.appendChild(files);}
   detail.appendChild(related);
   var remove=button(tr('history.delete'),'delete',pending||!p.can_delete);remove.classList.add('console-point-delete');detail.appendChild(remove);
   var actions=el('footer',undefined,'history-actions console-point-footer');actions.appendChild(button(tr(p.pinned?'history.unpin':'history.pin'),'pin',pending||!p.can_pin));var exportButton=button(tr('history.export'),'export',pending||!p.can_export);exportButton.classList.add('primary');actions.appendChild(exportButton);detail.appendChild(actions);

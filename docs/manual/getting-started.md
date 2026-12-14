@@ -29,6 +29,6 @@ Keep a [complete deployment copy](instance-recovery.md) and protect your backup 
 - [Encryption and passwords](encryption.md): understand the existing encryption state and preserve the original password.
 - [Notifications](notifications.md): follow outcomes and verify delivery.
 
-A schedule starts a job when conditions are met, but the device may still ask for its passcode. The same device backup set is updated incrementally; each run does not create an independent historical version. Keep consistent separate copies or NAS snapshots for older states.
+A schedule starts a job when conditions are met, but the device may still ask for its passcode. Newly added devices enable [historical backups](backup-history.md) with the latest two normal backups retained by default (existing devices keep their saved setting). Keep separate copies or NAS snapshots for longer retention or disaster recovery.
 
 If something fails, use [troubleshooting](troubleshooting.md) to check connectivity, permission prompts, and storage before sharing sanitized information for help.

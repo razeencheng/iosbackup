@@ -54,6 +54,7 @@ func (app *application) acquireDeviceOp(udid string) (device *device, dir string
 		app.mu.Lock()
 		delete(app.backupInProgress, udid)
 		app.mu.Unlock()
+		app.wakeBackupIndex()
 	}
 	return &devCopy, dir, release, nil
 }

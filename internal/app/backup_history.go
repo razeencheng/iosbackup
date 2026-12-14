@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -176,8 +177,16 @@ func (app *application) historySourceRoot(udid, root string) (string, error) {
 func (app *application) prepareBackupHistory(job *backupJob, root string) (*backupHistoryRun, error) {
 	if job.config.HistoryPolicyPending && !job.historyPolicyOnly {
 		// 重启或迁移中断后先完成已保存的目标策略，不能按旧来源模式开始写手机数据。
-		transition := *job
-		transition.historyPolicyOnly = true
+		// 仅拷贝不可变任务上下文，避免与 app.mu 保护的 stopAccepted 等字段产生数据竞争。
+		transition := backupJob{
+			id:                job.id,
+			udid:              job.udid,
+			automatic:         job.automatic,
+			ctx:               job.ctx,
+			config:            job.config,
+			request:           job.request,
+			historyPolicyOnly: true,
+		}
 		if _, err := app.prepareBackupHistory(&transition, root); err != nil {
 			return nil, err
 		}
@@ -460,7 +469,7 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 		sourceStore, baseline = "", ""
 	}
 	legacyMissing := false
-	if previous.TransitionSource == "legacy" {
+	if previous.TransitionSource == "legacy" && !legacyMissing {
 		_, rootErr := os.Stat(previous.Root)
 		_, legacyErr := os.Lstat(filepath.Join(previous.Root, job.udid))
 		legacyMissing = rootErr == nil && errors.Is(legacyErr, os.ErrNotExist)
@@ -539,7 +548,7 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 		st.RetiredStore, st.RetiredWork = previous.WritableStore, previous.WritableID
 	}
 	st.CurrentReset = st.CurrentDeleted
-	if previous.TransitionSource == "legacy" {
+	if previous.TransitionSource == "legacy" && !legacyMissing {
 		st.WritableGeneration, err = app.importHistoryGeneration(ctx, job.udid, work.Directory, previous)
 		if err != nil {
 			return st, err
@@ -565,6 +574,22 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 	}
 	return m.deviceState(job.udid)
 }
+func isDirEmpty(dir string) (bool, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(1)
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return true, nil
+		}
+		return false, err
+	}
+	return len(entries) == 0, nil
+}
+
 func (app *application) migrateHistorySource(ctx context.Context, job *backupJob, st historyDeviceState, gen backupstore.Generation) (historyDeviceState, error) {
 	m := app.backupStorage
 	source := filepath.Join(st.Root, job.udid)
@@ -590,6 +615,14 @@ func (app *application) migrateHistorySource(ctx context.Context, job *backupJob
 		return st, m.saveDevice(job.udid, st)
 	} else if err != nil {
 		return st, err
+	}
+	if st.WritableID != "" {
+		// 关闭历史时为从未备份的新设备准备的空工作目录不含任何备份数据，
+		// 重新开启历史时跳过迁移，避免生成永久保留的 0 B 异常历史点。
+		if empty, emptyErr := isDirEmpty(source); emptyErr == nil && empty {
+			st.LegacyState = "missing"
+			return st, m.saveDevice(job.udid, st)
+		}
 	}
 	app.reportHistoryPreparation(job, backupstore.CopyReport{Phase: "scanning"})
 	result := app.checkBackupSourceAt(ctx, job.udid, filepath.Dir(source), "quick")
@@ -980,6 +1013,9 @@ func (app *application) acquireHistorySource(udid, configuredRoot string) (strin
 	}
 	if st.LatestPoint == "" {
 		source.Kind = "missing"
+		if st.Phase == "active" {
+			return "", nil, source, os.ErrNotExist
+		}
 		return "", nil, source, backupstore.ErrBusy
 	}
 	source.Kind, source.PointID, source.StoreID = "point", st.LatestPoint, st.LatestStore

@@ -10,7 +10,7 @@
 
 1. 展开**来源设备**的卡片，记录设备名称、UDID、最近成功备份时间。在“备份设置”记录“保存位置”，关闭“自动备份”并保存。UDID 对应磁盘上的设备目录名，不要只凭设备昵称挑文件夹。
 2. 确认备份时间早于误删时间。新加入的设备默认开启[历史备份](backup-history.zh-CN.md)并保留 2 份正常版本；若某台设备已关闭历史，项目会原地更新同一份备份集，**不会自动保留每次运行的历史版本**。若已备份过删除后的状态，请查看更早的历史恢复点（或 NAS 快照 / 独立副本）；新的成功记录不代表旧数据仍在。
-3. 等所有设备的备份、解包、恢复等活动任务结束，再停止 iOS Backup 容器，避免复制期间变化。关闭计划不会取消正在运行的任务。群晖可在 Container Manager 停止对应容器；Compose 部署可在实际部署目录运行：
+3. 若直接通过 **Web UI 导出历史恢复点**，保持容器运行并在设备「备份」列表中导出即可（导出会持只读租约，无需停服）。若改为**直接从 NAS/Linux 宿主机复制文件**，请先等所有设备的备份、解包、恢复等活动任务结束，再停止 iOS Backup 容器，避免复制期间变化。关闭计划不会取消正在运行的任务。群晖可在 Container Manager 停止对应容器；Compose 部署可在实际部署目录运行：
 
    ```bash
    docker compose stop iosbackup
@@ -24,10 +24,10 @@ Web UI 不可用时，可根据部署挂载直接找到备份；不需要为了�
 
 “保存位置”是**容器内的备份父目录**。你也可以直接在 Web UI 导出历史恢复点；若需在宿主机手工定位，开启历史时各版本位于 `<保存位置>/.iosbackup-history/v1/<来源UDID>/objects/<点ID>/<来源UDID>/`（开启后又关闭时可写当前集位于 `.../work/<工作ID>/<来源UDID>/`），从未开启历史的设备直接位于 `<保存位置>/<来源UDID>`。官方 Compose 映射 `./data/backups:/backups`；`./` 相对于部署目录。以下 UDID 均为占位符：
 
-| Web UI 保存位置 | 容器里的完整备份 | NAS/Linux 宿主机上的完整备份 |
+| Web UI 保存位置 | 已开启历史（新设备默认） | 从未开启历史 |
 | --- | --- | --- |
-| `/backups` | `/backups/<来源UDID>` | `<部署目录>/data/backups/<来源UDID>` |
-| `/backups/family` | `/backups/family/<来源UDID>` | `<部署目录>/data/backups/family/<来源UDID>` |
+| `/backups` | `<部署目录>/data/backups/.iosbackup-history/v1/<来源UDID>/objects/<点ID>/<来源UDID>` | `<部署目录>/data/backups/<来源UDID>` |
+| `/backups/family` | `<部署目录>/data/backups/family/.iosbackup-history/v1/<来源UDID>/objects/<点ID>/<来源UDID>` | `<部署目录>/data/backups/family/<来源UDID>` |
 
 例如部署目录为 `/volume1/docker/iosbackup`，默认来源就是 `/volume1/docker/iosbackup/data/backups/<来源UDID>`。这只是群晖示例，以实际挂载为准。自定义挂载可在 Container Manager 的卷设置查看，或在主机上执行只显示挂载关系的命令（容器名不同时替换 `iosbackup`）：
 

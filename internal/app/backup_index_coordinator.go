@@ -21,13 +21,15 @@ type backupIndexBrief struct {
 	ListStatus     string `json:"list_status"`
 }
 type backupIndexJob struct {
-	source  backupIndexSource
-	epoch   uint64
-	cancel  context.CancelFunc
-	done    chan struct{}
-	rerun   bool
-	next    *backupIndexSource
-	refresh backupIndexRefresh
+	source    backupIndexSource
+	epoch     uint64
+	cancel    context.CancelFunc
+	done      chan struct{}
+	rerun     bool
+	finishing bool
+	failedErr error
+	next      *backupIndexSource
+	refresh   backupIndexRefresh
 }
 type backupIndexWrite struct {
 	epoch   uint64
@@ -188,11 +190,12 @@ func (m *backupIndexCoordinator) request(src backupIndexSource, force bool) bool
 		delete(m.cancelRetries, src.Key)
 	}
 	if job := m.jobs[src.UDID]; job != nil {
-		m.cancelPendingRetryUnsafe(src.UDID)
 		if job.source.Key != src.Key {
+			m.cancelPendingRetryUnsafe(src.UDID)
 			job.next = &src
 			job.cancel()
-		} else if force {
+		} else if force || job.finishing {
+			m.cancelPendingRetryUnsafe(src.UDID)
 			job.rerun = true
 		}
 		m.mu.Unlock()
@@ -216,12 +219,74 @@ func (m *backupIndexCoordinator) run(ctx context.Context, j *backupIndexJob) {
 		m.mu.Lock()
 		next := j.next
 		rerun := j.rerun && !m.closed && m.epochs[j.source.UDID] == j.epoch && m.writes[j.source.UDID] == nil
+		failedErr := j.failedErr
+		var pending *backupIndexPendingRetry
+		var delay time.Duration
+		var waitFn func(time.Duration) (<-chan time.Time, func())
+		if failedErr != nil {
+			cancelled := errors.Is(failedErr, context.Canceled)
+			token := backupIndexAttemptToken(j.source)
+			superseded := m.closed ||
+				m.jobs[j.source.UDID] != j ||
+				m.epochs[j.source.UDID] != j.epoch ||
+				m.writes[j.source.UDID] != nil ||
+				next != nil ||
+				rerun ||
+				!m.configMatchesUnsafe(j.source)
+			if cancelled && !superseded && m.cancelRetryBudgetAvailableUnsafe(j.source.Key, j.epoch, token) {
+				m.cancelPendingRetryUnsafe(j.source.UDID)
+				pending = &backupIndexPendingRetry{
+					source: j.source,
+					epoch:  j.epoch,
+					token:  token,
+					stop:   make(chan struct{}),
+				}
+				if m.pendingRetries == nil {
+					m.pendingRetries = map[string]*backupIndexPendingRetry{}
+				}
+				m.pendingRetries[j.source.UDID] = pending
+				m.workers.Add(1)
+				delay = m.cancelDelay
+				if delay <= 0 {
+					delay = backupIndexCancelRetryDelay
+				}
+				waitFn = m.retryAfter
+			}
+		}
+		m.mu.Unlock()
+		if failedErr != nil {
+			m.app.addWarnLog(j.source.UDID, "event=backup_index.cancelled reason="+backupIndexErrorCode(failedErr)+fmt.Sprintf(" retry=%t detail=%v", pending != nil, failedErr))
+			m.app.broadcastStatus()
+		}
+		// 日志与状态广播完成后再删除 m.jobs[udid]，避免等待任务结束的调用方先看到
+		// m.jobs[udid]==nil 却尚未落盘取消日志，同时复查收尾窗口内新到达的请求。
+		m.mu.Lock()
+		if j.next != nil {
+			next = j.next
+		}
+		if j.rerun && !m.closed && m.epochs[j.source.UDID] == j.epoch && m.writes[j.source.UDID] == nil {
+			rerun = true
+		}
+		startPending := false
+		if pending != nil {
+			if m.pendingRetries[j.source.UDID] == pending && next == nil && !rerun && !m.closed {
+				startPending = true
+			} else {
+				if m.pendingRetries[j.source.UDID] == pending {
+					m.cancelPendingRetryUnsafe(j.source.UDID)
+				}
+				m.workers.Done()
+			}
+		}
 		if m.jobs[j.source.UDID] == j {
 			delete(m.jobs, j.source.UDID)
 		}
-		close(j.done)
 		m.signalUnsafe()
 		m.mu.Unlock()
+		if startPending {
+			go m.runPendingRetry(pending, delay, waitFn)
+		}
+		close(j.done)
 		if next != nil {
 			m.request(*next, true)
 		} else if rerun {
@@ -412,7 +477,10 @@ func (m *backupIndexCoordinator) finishFailed(j *backupIndexJob, err error) {
 	// 取消不是「这次来源已经扫过」的结论：无论是来源瞬时不可解析、被只读校验/解包
 	// 打断，还是被后续失败的备份抢占，未发布结果的取消都不应留下已尝试标记，
 	// 否则之后同一来源的普通 GET 请求会被去重挡回，文件列表永久停在空状态。
-	// finishFailed 总在 run 的 defer 移除 m.jobs[udid] 之前执行，不会误删新任务标记。
+	// 真正移除 m.jobs[udid]、广播状态与拉起延迟重试在 run 的 defer 中原子收尾，
+	// 避免普通 GET 在旧任务退出前取消重试却不接手扫描。
+	j.finishing = true
+	j.failedErr = err
 	cancelled := errors.Is(err, context.Canceled)
 	token := backupIndexAttemptToken(j.source)
 	if cancelled && m.attempted[j.source.Key] == token {
@@ -421,35 +489,6 @@ func (m *backupIndexCoordinator) finishFailed(j *backupIndexJob, err error) {
 	if !cancelled {
 		delete(m.cancelRetries, j.source.Key)
 		m.cancelPendingRetryUnsafe(j.source.UDID)
-	}
-	superseded := m.closed ||
-		m.jobs[j.source.UDID] != j ||
-		m.epochs[j.source.UDID] != j.epoch ||
-		m.writes[j.source.UDID] != nil ||
-		j.next != nil ||
-		j.rerun ||
-		!m.configMatchesUnsafe(j.source)
-	var pending *backupIndexPendingRetry
-	var delay time.Duration
-	var waitFn func(time.Duration) (<-chan time.Time, func())
-	if cancelled && !superseded && m.cancelRetryBudgetAvailableUnsafe(j.source.Key, j.epoch, token) {
-		m.cancelPendingRetryUnsafe(j.source.UDID)
-		pending = &backupIndexPendingRetry{
-			source: j.source,
-			epoch:  j.epoch,
-			token:  token,
-			stop:   make(chan struct{}),
-		}
-		if m.pendingRetries == nil {
-			m.pendingRetries = map[string]*backupIndexPendingRetry{}
-		}
-		m.pendingRetries[j.source.UDID] = pending
-		m.workers.Add(1)
-		delay = m.cancelDelay
-		if delay <= 0 {
-			delay = backupIndexCancelRetryDelay
-		}
-		waitFn = m.retryAfter
 	}
 	if m.jobs[j.source.UDID] == j && m.epochs[j.source.UDID] == j.epoch {
 		refresh := j.refresh
@@ -463,11 +502,6 @@ func (m *backupIndexCoordinator) finishFailed(j *backupIndexJob, err error) {
 		m.setBriefUnsafe(j.source, refresh.Revision, refresh, "", "")
 	}
 	m.mu.Unlock()
-	m.app.addWarnLog(j.source.UDID, "event=backup_index.cancelled reason="+backupIndexErrorCode(err)+fmt.Sprintf(" retry=%t detail=%v", pending != nil, err))
-	m.app.broadcastStatus()
-	if pending != nil {
-		go m.runPendingRetry(pending, delay, waitFn)
-	}
 }
 
 // runPendingRetry 为「未被取代」的取消执行有限次短延迟自动重试。

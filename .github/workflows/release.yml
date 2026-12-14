@@ -45,6 +45,20 @@ jobs:
           test "$(go list -m all)" = "iosbackup"
           go vet ./...
           go test -count=1 -run '^TestPackageDependencyDirection$' ./internal/app
+          go run ./internal/i18n/cmd/gencodes -dir internal/i18n -check
+          node internal/app/testdata/i18n.test.js
+          node internal/app/testdata/backup-browser.test.js
+          node internal/app/testdata/backup-jobs.test.js
+          node --test internal/app/testdata/backup-jobs-persistence.test.js
+          node internal/app/testdata/backup-progress.test.js
+          node internal/app/testdata/backup-control-ui.test.js
+          node --test internal/app/testdata/connector-session.test.js
+          node internal/app/testdata/backup-checks.test.js
+          node --test internal/app/testdata/backup-check-card.test.js
+          node internal/app/testdata/backup-history.test.js
+          node internal/app/testdata/history-ui.test.js
+          node internal/app/testdata/backup-console.test.js
+          node internal/app/testdata/term-hints.test.js
           go test -count=1 ./...
           ./scripts/check_public_repo_test.sh
           ./scripts/check_sensitive_content_test.sh

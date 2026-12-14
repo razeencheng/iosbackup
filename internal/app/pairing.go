@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"iosbackup/internal/connector"
 	"iosbackup/internal/i18n"
 )
 
@@ -70,7 +71,7 @@ func (app *application) checkAutomaticBackupPairing(d *device) bool {
 	return state == pairingStatePaired && app.connectionEpochUnsafe(d) == epoch &&
 		app.deviceOperationStates[d.UDID].PairingState == pairingStatePaired &&
 		app.connectionAdmissionUnsafe(d) == nil && app.deviceRemovalBlockedUnsafe(d.UDID) == nil &&
-		current != nil && current.IsOnline && !current.PresenceUnknown && current.Connection == d.Connection
+		current != nil && current.IsOnline && !current.PresenceUnknown && current.Connection == d.Connection && current.remoteConnection == d.remoteConnection
 }
 
 // 校验失败不等于未配对；只有工具明确确认信任记录无效时才允许 USB pair。
@@ -341,13 +342,19 @@ func (app *application) scheduleRemotePairing(force bool) {
 	if !app.remotePairingMu.TryLock() {
 		return
 	}
+	connectorAwaitingPair := false
+	if app.connector != nil {
+		if snap := app.connector.Snapshot(app.nowTime()); snap != nil && snap.State == connector.StateConnected {
+			connectorAwaitingPair = true
+		}
+	}
 	app.mu.RLock()
 	need := false
 	for udid, d := range app.devices {
 		if d == nil || !d.remoteConnection || !d.IsOnline || d.PresenceUnknown {
 			continue
 		}
-		if force {
+		if force || connectorAwaitingPair {
 			need = true
 			break
 		}

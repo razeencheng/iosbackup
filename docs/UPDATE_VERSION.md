@@ -110,6 +110,6 @@ git diff --check
 
 成功流程构建 `linux/amd64` 与 `linux/arm64` 镜像，记录多架构 index 和各平台 digest，生成每平台 SPDX SBOM 与 BuildKit SLSA provenance，在两个镜像仓库使用 Cosign 签名 index、证明各平台 SBOM，并验证结果。
 
-GitHub Release 正文来自 CHANGELOG；附件包括 **12 个发行文件** ：9 个供应链证据文件（两份 SBOM、两份 provenance、平台 manifest 列表、index digest、三份 Cosign 验证结果）以及 3 个群晖 DSM 7.2+ 离线套件附件（`iosbackup-synology-x86_64.spk`、`iosbackup-synology-armv8.spk` 与 `iosbackup-synology-spk-sha256sums.txt`）。中间 Actions artifact 另含发布说明，共 13 个文件，当前仅保留 1 天。没有独立 Go 可执行文件或裸镜像 tar 发行附件。
+GitHub Release 正文来自 CHANGELOG；附件包括 **18 个发行文件** ：9 个供应链证据文件（两份 SBOM、两份 provenance、平台 manifest 列表、index digest、三份 Cosign 验证结果）、3 个群晖 DSM 7.2+ 离线套件附件（`iosbackup-synology-x86_64.spk`、`iosbackup-synology-armv8.spk` 与 `iosbackup-synology-spk-sha256sums.txt`），以及 6 个远程 USB 连接器附件（`iosbk-connector-{windows-amd64.exe,darwin-amd64,darwin-arm64,linux-amd64,linux-arm64}` 与 `iosbk-connector-sha256sums.txt`）。中间 Actions artifact 另含发布说明，共 19 个文件，当前仅保留 1 天。没有独立服务端 Go 可执行文件或裸镜像 tar 发行附件。
 
 发布后按实际 digest 检查两架构镜像及构建身份，保存工作流运行和验证证据；参照用户[升级与回滚](manual/upgrade.zh-CN.md)进行受控验收。同时验证匿名源码访问和匿名镜像拉取；最高正式版本还需核对两个仓库的 `latest` 与版本标签是否均指向同一个多架构 index digest。USB、加密读取、恢复等能力的证据分别记录，未验证项继续按[功能状态](FEATURE_STATUS.zh-CN.md)标注，不能由打包或签名成功推断。

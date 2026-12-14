@@ -326,20 +326,33 @@ function syncNotifierNameUI(key,i){
   renderRules();
 }
 
+let rulesClickBound=false;
+function handleRuleChipClick(e){
+  var target=e&&e.target&&e.target.closest?e.target.closest('button[data-rule][data-channel]'):e&&e.target;
+  if(!target||!target.dataset||!target.dataset.rule||!target.dataset.channel) return;
+  toggleRule(target.dataset.rule, target.dataset.channel);
+}
+
 function renderRules(){
   var names=notifierNames();
   var rules_html = RULE_DEFS.map(function(rd){
     var sel=cfg.notification_rules[rd.rk]||[];
     var chips = names.length ? names.map(function(n){
       var on=sel.indexOf(n)>=0;
-      return '<button type="button" onclick="toggleRule(\''+rd.rk+'\',&quot;'+esc(n)+'&quot;)" class="notif-chip'+(on?' active':'')+'">'+esc(n)+'</button>';
+      return '<button type="button" data-rule="'+esc(rd.rk)+'" data-channel="'+esc(n)+'" aria-pressed="'+(on?'true':'false')+'" class="notif-chip'+(on?' active':'')+'">'+esc(n)+'</button>';
     }).join('') : '<button type="button" class="notif-chip-empty" disabled>'+tr('notif.none')+'</button>';
     return '<div class="notif-rule-card">'+
       '<div class="notif-rule-head" style="color:'+rd.color+'">'+iconHTML(rd.icon)+'<span>'+tr(rd.lbl)+'</span></div>'+
       '<div class="notif-chip-row">'+chips+'</div>'+
     '</div>';
   }).join('');
-  document.getElementById('rules').innerHTML = rules_html;
+  var rulesEl=document.getElementById('rules');
+  if(!rulesEl) return;
+  if(!rulesClickBound && rulesEl.addEventListener){
+    rulesEl.addEventListener('click', handleRuleChipClick);
+    rulesClickBound=true;
+  }
+  rulesEl.innerHTML = rules_html;
 }
 
 function setTemplate(eventType, value){ if(!notifLoaded) return; cfg.notification_templates[eventType]=value; markNotifDirty(); }

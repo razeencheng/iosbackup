@@ -8,9 +8,10 @@ import (
 
 // DeviceStatus 设备状态信息
 type deviceStatus struct {
-	UDID       string
-	Connection string // connectionTypeDesc 返回的连接描述，与 device.Connection 一致
-	IsOnline   bool
+	UDID             string
+	Connection       string // connectionTypeDesc 返回的连接描述，与 device.Connection 一致
+	RemoteConnection bool
+	IsOnline         bool
 }
 
 // getOnlineDevicesWithStatus 通过双 socket 查询获取在线设备状态（USB 优先）。
@@ -22,9 +23,10 @@ func (app *application) getOnlineDevicesWithStatus() map[string]*deviceStatus {
 	devices := make(map[string]*deviceStatus, len(merged))
 	for udid, dev := range merged {
 		devices[udid] = &deviceStatus{
-			UDID:       udid,
-			Connection: dev.Connection,
-			IsOnline:   true,
+			UDID:             udid,
+			Connection:       dev.Connection,
+			RemoteConnection: dev.remoteConnection,
+			IsOnline:         true,
 		}
 	}
 	return devices
@@ -136,6 +138,7 @@ func (app *application) checkAndBackup(udid string, config backupConfig, deviceS
 
 	// 到期检查先验证信任。离线/超时不触发配对，也不产生备份失败通知。
 	device.Connection = deviceStatus.Connection
+	device.remoteConnection = deviceStatus.RemoteConnection
 	device.IsOnline = deviceStatus.IsOnline
 	if !app.checkAutomaticBackupPairing(device) {
 		return
@@ -162,13 +165,14 @@ func (app *application) checkAndBackup(udid string, config backupConfig, deviceS
 	app.addLog(udid, backupSessionLog(sessionID, fmt.Sprintf("event=backup.scheduled connection=%s battery=%d%% charging=%v",
 		deviceStatus.Connection, updatedDevice.BatteryLevel, updatedDevice.IsCharging)))
 
-	app.performBackupWithConnection(udid, deviceStatus.Connection, sessionID)
+	app.performBackupWithConnectionTransport(udid, deviceStatus.Connection, deviceStatus.RemoteConnection, sessionID)
 }
 
 // updateDeviceStatusForBackup 更新设备状态用于备份检查
 func (app *application) updateDeviceStatusForBackup(device *device, deviceStatus deviceStatus) *device {
 	// 只修改当前 goroutine 拥有的副本；慢命令完成后再短锁提交。
 	device.Connection = deviceStatus.Connection
+	device.remoteConnection = deviceStatus.RemoteConnection
 	device.IsOnline = deviceStatus.IsOnline
 	epoch := app.connectionEpoch(device)
 	app.getDeviceInfo(device)
@@ -177,7 +181,8 @@ func (app *application) updateDeviceStatusForBackup(device *device, deviceStatus
 		app.mu.Unlock()
 		return nil
 	}
-	if current, ok := app.devices[device.UDID]; ok && !current.PresenceUnknown && current.Connection == deviceStatus.Connection {
+	if current, ok := app.devices[device.UDID]; ok && !current.PresenceUnknown &&
+		current.Connection == deviceStatus.Connection && current.remoteConnection == deviceStatus.RemoteConnection {
 		current.Name = device.Name
 		current.nameIsFallback = device.nameIsFallback
 		current.DeviceType = device.DeviceType

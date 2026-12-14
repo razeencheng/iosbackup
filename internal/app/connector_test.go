@@ -835,3 +835,118 @@ func TestHandleConnectorPairRecordWriteFailureAllowsRetryAndWarns(t *testing.T) 
 		t.Fatalf("expected save failure warning cleared after retry success, got %+v", view)
 	}
 }
+
+func TestConnectorExchangeRateLimited(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	handler := app.setupRoutes()
+	for i := 0; i < hookFailLimit; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/connector/exchange", strings.NewReader(`{"code":"INVALID1"}`))
+		req.RemoteAddr = "192.0.2.50:12345"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("attempt %d: status=%d, want 404", i+1, w.Code)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/connector/exchange", strings.NewReader(`{"code":"INVALID1"}`))
+	req.RemoteAddr = "192.0.2.50:12345"
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 with Retry-After, got status=%d retry=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+}
+
+func TestRemoteConnectionRoutingAndLocalUSBMuxdRestartIsolation(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	const udid = "REMOTE-ROUTE-0001"
+	remoteDev := &device{UDID: udid, Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	app.mu.Lock()
+	app.devices[udid] = remoteDev
+	app.mu.Unlock()
+
+	// 1) 本地 usbmuxd 重启不得把健康的远程 USB 设备标为 PresenceUnknown。
+	app.connectionProcessStarted(connectionUSB)
+	app.mu.RLock()
+	unknown := app.devices[udid].PresenceUnknown
+	app.mu.RUnlock()
+	if unknown {
+		t.Fatal("local usbmuxd restart must not mark remote USB device PresenceUnknown")
+	}
+
+	// 2) 即使意外出现 Connection=network + remoteConnection=true，ideviceCommand 也不得同时传 -n 与远端 socket。
+	hybrid := &device{UDID: udid, Connection: connectTypeNetwork, IsOnline: true, remoteConnection: true}
+	_, cancel, args, env := app.ideviceCommand(context.Background(), cmdKindShort, hybrid, nil, cmdIdeviceInfo, nil)
+	cancel()
+	for _, a := range args {
+		if a == "-n" {
+			t.Fatalf("remoteConnection device must not receive -n flag: %v", args)
+		}
+	}
+	foundRemote := false
+	for _, e := range env {
+		if strings.HasPrefix(e, "USBMUXD_SOCKET_ADDRESS=UNIX:") {
+			foundRemote = true
+		}
+	}
+	if !foundRemote {
+		t.Fatalf("expected remote USBMUXD_SOCKET_ADDRESS in env: %v", env)
+	}
+}
+
+func TestWiFiOnlineDeviceSwitchingToRemoteUSBTriggersPairing(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	sid := attachTestConnectorTunnel(t, app)
+	const udid = "WIFI-TO-REMOTE-0001"
+
+	// 设备此前已通过 Wi-Fi 在线且已完成配对。
+	app.mu.Lock()
+	app.devices[udid] = &device{UDID: udid, Connection: connectTypeNetwork, IsOnline: true, remoteConnection: false}
+	app.deviceOperationStates[udid] = deviceOperationState{PairingState: pairingStatePaired}
+	app.mu.Unlock()
+
+	var pairCalls atomic.Int32
+	app.cmdRunner = func(_ context.Context, name string, _ []string, _ []string) ([]byte, error) {
+		switch name {
+		case cmdIdevicePair:
+			pairCalls.Add(1)
+			return []byte("SUCCESS: Validated pairing"), nil
+		case cmdIdeviceWiFiSync:
+			return []byte("EnableWifiConnections=true\n"), nil
+		default:
+			return nil, nil
+		}
+	}
+
+	// 切换到远程 USB 后，即便原本已在线且 PairingState=paired，仍必须触发远程配对并推进会话到 paired。
+	app.mu.Lock()
+	app.devices[udid].Connection = connectTypeUSB
+	app.devices[udid].remoteConnection = true
+	app.mu.Unlock()
+
+	app.scheduleRemotePairing(false)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		view, _ := app.connector.GetSession(sid, time.Now())
+		if view.State == connector.StatePaired && pairCalls.Load() > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	view, _ := app.connector.GetSession(sid, time.Now())
+	t.Fatalf("expected remote pairing to run and mark session paired, state=%s pairCalls=%d", view.State, pairCalls.Load())
+}
+
+func TestConnectorDisconnectRequiresMatchingSessionID(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	sid := attachTestConnectorTunnel(t, app)
+
+	// 过期 session_id 不得断开当前活跃隧道。
+	if _, ok := app.connector.DisconnectActiveTunnel("stale-session-id"); ok {
+		t.Fatal("stale session_id must not disconnect active tunnel")
+	}
+	// 空 session_id 或匹配 session_id 才允许返回目标隧道（当前测试 attach 的 ws=nil 故返回 false；用 Manager 确认匹配语义）。
+	if active := app.connector.ActiveTunnel(); active == nil || active.SessionID != sid {
+		t.Fatalf("expected active tunnel %q to remain intact, got %+v", sid, active)
+	}
+}

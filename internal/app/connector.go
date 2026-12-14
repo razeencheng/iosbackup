@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -127,15 +129,37 @@ func (app *application) handleConnectorExchange(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusForbidden, i18n.ConnectorDisabled)
 		return
 	}
+	// 公开免登录端点：在获取连接器锁前按 IP 限流，防止暴力枚举 8 位配对码。
+	ip := remoteHostIP(r.RemoteAddr)
+	now := app.connectorExchangeGuard.currentTime(app.nowTime)
+	if !app.connectorExchangeGuard.allow(ip, now) {
+		seconds := app.connectorExchangeGuard.retryAfterSeconds(ip, now)
+		if seconds < 1 {
+			seconds = int(hookFailWindow.Seconds())
+		}
+		minutes := (seconds + 59) / 60
+		if minutes < 1 {
+			minutes = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		writeJSON(w, http.StatusTooManyRequests, apiMessage(w, i18n.HookRateLimited, map[string]any{"minutes": minutes}, true))
+		return
+	}
 	var body struct {
 		Code string `json:"code"`
 	}
 	if err := decodeRequestJSON(r, &body); err != nil {
+		if app.connectorExchangeGuard.fail(ip, now) {
+			app.addWarnLog("SYSTEM", fmt.Sprintf("event=connector.exchange_rate_limited ip=%q", ip))
+		}
 		writeError(w, http.StatusBadRequest, i18n.InvalidJSON)
 		return
 	}
 	sid, token, err := app.connector.ExchangeCode(strings.TrimSpace(body.Code), app.nowTime())
 	if err != nil {
+		if app.connectorExchangeGuard.fail(ip, now) {
+			app.addWarnLog("SYSTEM", fmt.Sprintf("event=connector.exchange_rate_limited ip=%q", ip))
+		}
 		switch {
 		case errors.Is(err, connector.ErrSessionConsumed):
 			writeError(w, http.StatusConflict, i18n.ConnectorCodeConsumed)
@@ -237,7 +261,25 @@ func (app *application) handleConnectorDisconnect(w http.ResponseWriter, r *http
 		writeError(w, http.StatusForbidden, i18n.ConnectorDisabled)
 		return
 	}
-	tunnel, ok := app.connector.DisconnectActiveTunnel()
+	var expectedSessionID string
+	if r.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, i18n.InvalidJSON)
+			return
+		}
+		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+			var body struct {
+				SessionID string `json:"session_id"`
+			}
+			if err := json.Unmarshal([]byte(trimmed), &body); err != nil {
+				writeError(w, http.StatusBadRequest, i18n.InvalidJSON)
+				return
+			}
+			expectedSessionID = strings.TrimSpace(body.SessionID)
+		}
+	}
+	tunnel, ok := app.connector.DisconnectActiveTunnel(expectedSessionID)
 	if ok && tunnel != nil {
 		app.addInfoLog("SYSTEM", "event=connector.disconnect_requested")
 		_ = tunnel.WriteClose(1000, "disconnected")

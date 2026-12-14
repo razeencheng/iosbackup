@@ -179,8 +179,8 @@ func (app *application) ideviceCommand(ctx context.Context, kind cmdKind, device
 	// 判断是否是列表命令（idevice_id -l，不需要 -u）
 	needUDID := device != nil && !isListCommand(bin, extraArgs)
 
-	// 是否是网络设备
-	isNetwork := device != nil && device.Connection == connectionTypeDesc(connectTypeNetwork)
+	// 是否是网络设备（与远端 USB 隧道互斥）
+	isNetwork := device != nil && !device.remoteConnection && device.Connection == connectionTypeDesc(connectTypeNetwork)
 
 	// 构造参数
 	var args []string

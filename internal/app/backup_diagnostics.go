@@ -224,7 +224,7 @@ func classifyStdoutRecord(record string, csvMode bool) toolDiagnosticState {
 		return toolDiagnosticState{}
 	}
 	if code, ok := parseExplicitDeviceErrorCode(clean); ok {
-		if code == errCodeEncryptedBackup && csvMode && looksLikeCSVLine(clean) {
+		if csvMode && looksLikeCSVLine(clean) {
 			return toolDiagnosticState{}
 		}
 		return toolDiagnosticState{

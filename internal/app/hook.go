@@ -400,13 +400,17 @@ func (app *application) authorizeHookRequest(w http.ResponseWriter, r *http.Requ
 	return nil, hookCarrierNone, false
 }
 
-// hookDeviceRefs 返回全部已知设备（含离线），按名称与设备 ID 稳定排序。
+// hookDeviceRefs 返回全部已知受管设备（含离线，排除已移除或正在移除的设备），按名称与设备 ID 稳定排序。
 func (app *application) hookDeviceRefs() []hookDeviceRef {
 	app.mu.RLock()
 	refs := make([]hookDeviceRef, 0, len(app.devices))
-	for _, device := range app.devices {
-		ref, _ := app.hookDeviceRefUnsafe(device)
-		refs = append(refs, ref)
+	for udid, device := range app.devices {
+		if device == nil || app.isDeviceRemovedUnsafe(udid) || app.deviceRemovalPending[udid] {
+			continue
+		}
+		if ref, ok := app.hookDeviceRefUnsafe(device); ok {
+			refs = append(refs, ref)
+		}
 	}
 	app.mu.RUnlock()
 	sort.Slice(refs, func(i, j int) bool {
@@ -644,21 +648,34 @@ type hookConfirmCandidate struct {
 }
 
 type hookConfirmPageData struct {
-	Locale      string
-	Timezone    string
-	Version     string
-	Commit      string
-	SourceURL   string
-	Token       string
-	Mode        string
-	Target      *hookDeviceRef
-	PostPath    string
-	StatusPath  string
-	GateCode    string
-	GateMessage string
-	ErrorCode   string
-	ErrorText   string
-	Candidates  []hookConfirmCandidate
+	Locale          string
+	Timezone        string
+	Version         string
+	Commit          string
+	SourceURL       string
+	Token           string
+	Mode            string
+	Target          *hookDeviceRef
+	PostPath        string
+	StatusPath      string
+	GateCode        string
+	GateParamsJSON  string
+	GateMessage     string
+	ErrorCode       string
+	ErrorParamsJSON string
+	ErrorText       string
+	Candidates      []hookConfirmCandidate
+}
+
+func marshalHookParamsJSON(params map[string]any) string {
+	if len(params) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 // renderHookConfirmPage 渲染扫码或浏览器打开触发链接时的二次确认页；绝不在 GET 中启动备份。
@@ -705,6 +722,7 @@ func (app *application) renderHookConfirmPage(w http.ResponseWriter, r *http.Req
 			if errors.As(err, &ambiguous) {
 				code, params := hookAmbiguousMessage(ambiguous)
 				data.ErrorCode = code
+				data.ErrorParamsJSON = marshalHookParamsJSON(params)
 				data.ErrorText = i18n.Text(locale, code, params)
 				for _, candidate := range ambiguous.devices {
 					data.Candidates = append(data.Candidates, hookConfirmCandidate{
@@ -719,6 +737,7 @@ func (app *application) renderHookConfirmPage(w http.ResponseWriter, r *http.Req
 				var translated *i18n.Error
 				if errors.As(err, &translated) {
 					data.ErrorCode = translated.Code
+					data.ErrorParamsJSON = marshalHookParamsJSON(translated.Params)
 					data.ErrorText = i18n.Text(locale, translated.Code, translated.Params)
 				} else {
 					data.ErrorCode = i18n.OperationFailed
@@ -730,8 +749,10 @@ func (app *application) renderHookConfirmPage(w http.ResponseWriter, r *http.Req
 			data.PostPath = hookRelativePath("/hooks/backup", ref.DeviceID, data.Mode)
 			data.StatusPath = hookRelativePath("/hooks/status", ref.DeviceID, "")
 			if gateCode, battery, minBattery := app.backupGateReason(ref.UDID); gateCode != "" {
-				data.GateCode = gateCode
-				data.GateMessage = i18n.Text(locale, "api."+gateCode, map[string]any{"battery": battery, "min_battery": minBattery})
+				gateParams := map[string]any{"battery": battery, "min_battery": minBattery}
+				data.GateCode = "api." + gateCode
+				data.GateParamsJSON = marshalHookParamsJSON(gateParams)
+				data.GateMessage = i18n.Text(locale, data.GateCode, gateParams)
 			}
 		}
 	}
@@ -843,20 +864,28 @@ func (app *application) handleHookStatus(w http.ResponseWriter, r *http.Request)
 		"backup_in_progress": activeBackups,
 		"devices":            entries,
 	}
+	var summaryCode string
+	var summaryParams map[string]any
 	if query != "" {
 		payload["device"] = entries[0]
-		payload["message"] = hookDeviceStatusSummary(locale, selected[0])
+		summaryCode, summaryParams = hookDeviceStatusMessage(selected[0])
 	} else {
-		payload["message"] = i18n.Text(locale, i18n.HookStatusFleet, map[string]any{
+		summaryCode = i18n.HookStatusFleet
+		summaryParams = map[string]any{
 			"online": onlineCount,
 			"total":  len(selected),
 			"active": activeBackups,
-		})
+		}
 	}
+	payload["message_code"] = summaryCode
+	if len(summaryParams) > 0 {
+		payload["params"] = summaryParams
+	}
+	payload["message"] = i18n.Text(locale, summaryCode, summaryParams)
 	writeHookResponse(w, r, http.StatusOK, payload)
 }
 
-func hookDeviceStatusSummary(locale string, device deviceStatusDTO) string {
+func hookDeviceStatusMessage(device deviceStatusDTO) (string, map[string]any) {
 	name := device.Name
 	if name == "" {
 		name = hookDeviceID(device.UDID)
@@ -864,17 +893,29 @@ func hookDeviceStatusSummary(locale string, device deviceStatusDTO) string {
 	if device.BackupJobActive {
 		if device.BackupProgress != nil && device.BackupProgress.OverallPercent != nil {
 			percent := strconv.FormatFloat(*device.BackupProgress.OverallPercent, 'f', 1, 64)
-			return i18n.Text(locale, i18n.HookStatusDeviceRunning, map[string]any{
+			return i18n.HookStatusDeviceRunning, map[string]any{
 				"name":    name,
 				"percent": percent,
-			})
+			}
 		}
-		return i18n.Text(locale, i18n.HookStatusDeviceBackingUp, map[string]any{"name": name})
+		return i18n.HookStatusDeviceBackingUp, map[string]any{"name": name}
+	}
+	switch device.BackupState {
+	case backupStateFailed, backupStateInterrupted:
+		if device.LastBackupMessageCode != "" && i18n.HasCode(device.LastBackupMessageCode) {
+			return device.LastBackupMessageCode, device.LastBackupMessageParams
+		}
+		if device.BackupState == backupStateInterrupted {
+			return i18n.BackupCancelled, nil
+		}
+		return i18n.BackupFailed, nil
+	case backupStateStopped:
+		return i18n.BackupStoppedByUser, nil
 	}
 	if device.Online {
-		return i18n.Text(locale, i18n.HookStatusDeviceOnline, map[string]any{"name": name})
+		return i18n.HookStatusDeviceOnline, map[string]any{"name": name}
 	}
-	return i18n.Text(locale, i18n.HookStatusDeviceOffline, map[string]any{"name": name})
+	return i18n.HookStatusDeviceOffline, map[string]any{"name": name}
 }
 
 func hookStatusEntry(device deviceStatusDTO, locale string) map[string]any {

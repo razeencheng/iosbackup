@@ -788,3 +788,52 @@ func TestHookConfigExposesPerDeviceLinks(t *testing.T) {
 		t.Fatalf("/api/hook 响应不应暴露原始 UDID: %s", rr.Body.String())
 	}
 }
+
+func TestHookStatusFailedSummaryAndRemovedDeviceFiltered(t *testing.T) {
+	app := newHookTestApp(t)
+	now := time.Now()
+	app.mu.Lock()
+	app.devices["REMOVED-1"] = &device{UDID: "REMOVED-1", Name: "Old Phone", IsOnline: true, Connection: connectTypeNetwork}
+	app.configs["REMOVED-1"] = &backupConfig{UDID: "REMOVED-1", Name: "Old Phone", RemovedAt: &now}
+	app.deviceOperationStates["CONTROL"] = deviceOperationState{
+		BackupState:           backupStateFailed,
+		BackupErrorCode:       "storage_unavailable",
+		LastBackupMessageCode: i18n.StorageUnavailable,
+	}
+	app.mu.Unlock()
+
+	for _, ref := range app.hookDeviceRefs() {
+		if ref.UDID == "REMOVED-1" {
+			t.Fatalf("hookDeviceRefs 不应包含已移除设备: %+v", ref)
+		}
+	}
+
+	creds, _, err := app.rotateHookToken(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.setupRoutes()
+	controlID := hookDeviceID("CONTROL")
+
+	// 备份失败后的状态摘要必须返回失败原因与 message_code，而非“在线，空闲”。
+	rr := hookRequest(handler, http.MethodGet, "/hooks/status/"+controlID+"?token="+creds.Token)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
+	}
+	payload := hookPayload(t, rr)
+	if payload["message_code"] != i18n.StorageUnavailable {
+		t.Fatalf("message_code = %v, want %s (payload=%+v)", payload["message_code"], i18n.StorageUnavailable, payload)
+	}
+
+	// 浏览器打开 GET 确认页遇到门禁告警时，应输出可由客户端实时重译的 data-api-code 属性。
+	app.mu.Lock()
+	app.devices["CONTROL"].IsOnline = false
+	app.mu.Unlock()
+	req := httptest.NewRequest(http.MethodGet, "/hooks/backup/"+controlID+"?token="+creds.Token, nil)
+	req.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `data-api-code="api.offline"`) {
+		t.Fatalf("确认页应输出 data-api-code 供前端切语言重译，code=%d body=%s", w.Code, w.Body.String())
+	}
+}

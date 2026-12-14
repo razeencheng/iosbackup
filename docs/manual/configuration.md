@@ -156,7 +156,8 @@ Edit these through Backup settings; see [automatic backups](scheduling.md) for a
 | `only_when_charging` | `true` | Start backups only while charging. |
 | `auto_backup_enabled` | `false` | After saving, later scheduler checks decide whether to start; this is not a run-now button. |
 | `backup_directory` | `/backups` | Defaults to the backup root; use a container path, not a host path or a path outside that root. |
-| `network_address` | `空 / empty` | Optional device IP literal; hostnames and special addresses such as loopback are rejected. |
+| `network_address` | `empty` | Optional device IP literal; hostnames and special addresses such as loopback are rejected. |
+| `history` | `enabled: true, count: 2` | Per-device historical backup retention policy; new devices default to keeping the latest 2 normal backups (existing devices keep their saved setting). |
 | `restore_enabled` | `false` | Separate per-device restore permission; leave off for routine backup. |
 
 `udid`, `name` and `device_type` identify/display a device; `last_backup` and `last_backup_connection` record the most recent success; `removed_at` records removal. Do not edit them to control scheduling. Re-adding a removed device may resume its saved automatic schedule.
@@ -177,7 +178,7 @@ Host paths below are relative to the Compose deployment directory; customized mo
 | `data/configs/secret_key` | `/configs/secret_key` | Automatically generated and reused default master key, 0600; back up with secrets.enc. Back up explicit external sources separately. |
 | `data/configs/csrf_secret.json` | `/configs/csrf_secret.json` | CSRF secret for state-changing requests. |
 | `data/lockdown/` | `/var/lib/lockdown` | Sensitive device trust/pairing records; do not clear them as routine troubleshooting. |
-| `compose.yaml` | `无 / none` | Image, process parameters, and mounts; back up with data directories. Also save any additional Compose configuration files in use. |
+| `compose.yaml` | `none` | Image, process parameters, and mounts; back up with data directories. Also save any additional Compose configuration files in use. |
 
 Compose mounts `/tmp` and `/var/run` as temporary memory filesystems; neither is a backup location. Application logs go to standard output; there is no public log-download API.
 

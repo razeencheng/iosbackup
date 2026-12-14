@@ -214,6 +214,7 @@ type application struct {
 	lastSnapshotJSON           string
 	deviceRefreshGeneration    uint64
 	backupSem                  *backupSem // 全局备份并发闸：限制同时运行的 idevicebackup2 数量
+	connectorExchangeGuard     *hookGuard
 	activeDeviceCommands       map[string]*activeDeviceCommand
 	deviceOfflineSince         map[string]time.Time
 	devicePresenceMissingSince map[string]time.Time
@@ -258,6 +259,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		backupProgressBroadcast:      make(map[string]time.Time),
 		backupSem:                    newBackupSem(cfg.MaxHeavyJobs),
 		hookGuard:                    newHookGuard(),
+		connectorExchangeGuard:       newHookGuard(),
 		activeDeviceCommands:         make(map[string]*activeDeviceCommand),
 		deviceOfflineSince:           make(map[string]time.Time),
 		devicePresenceMissingSince:   make(map[string]time.Time),

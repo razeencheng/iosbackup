@@ -46,6 +46,10 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 - `third_party/runtime-closure-linux-amd64.txt` (linux/amd64)
 - `third_party/runtime-closure-linux-arm64.txt` (linux/arm64)
 
+### 本仓库附带的 C 辅助工具
+
+- `tools/idevice_wifi_sync.c`（编译为镜像内 `/usr/local/bin/idevice_wifi_sync`，动态链接上述 LGPL `libimobiledevice` / `libplist`）：参考 `JerryGHT04/ios-backup-station` 的 `wifi_sync.c` 思路编写，随本项目按 `AGPL-3.0-only` 发布。
+
 ## LGPL source and relinking materials
 
 镜像中的 C/C++ 辅助程序动态链接 LGPL 库。用于重新构建或替换这些库的材料包括：

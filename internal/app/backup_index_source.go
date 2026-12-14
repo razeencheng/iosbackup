@@ -49,6 +49,13 @@ func (app *application) resolveBackupIndexSource(ctx context.Context, udid strin
 	}
 	actualRoot, releaseSource, err := app.acquireHistoryRead(udid, root)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			absolute, absErr := filepath.Abs(root)
+			if absErr != nil {
+				return backupIndexSource{}, absErr
+			}
+			return backupIndexSource{UDID: udid, Key: indexDigest(filepath.Clean(absolute) + "\x00" + udid)}, indexReadError(i18n.BackupIndexMissing, errBackupIndexMissing, nil)
+		}
 		return backupIndexSource{}, err
 	}
 	defer releaseSource()
