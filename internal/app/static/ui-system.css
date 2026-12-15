@@ -1,6 +1,6 @@
 /* 全站共享设计系统：令牌、排版、页面骨架、顶栏、按钮、表单、标签、弹窗/抽屉与全局反馈。 */
 :root{
-  color-scheme:light dark;
+  color-scheme:light;
   --iosbk-font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
   --iosbk-font-mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
   --iosbk-text-2xs:11px;
@@ -27,16 +27,27 @@
   --iosbk-border:#D8E2EA;
   --iosbk-border-subtle:#E7EDF2;
   --iosbk-border-strong:#C2D0DC;
+  --iosbk-input-border:#7D8FA0;
+  --iosbk-input-border-hover:#5F7387;
   --iosbk-brand:#2C62C6;
   --iosbk-brand-hover:#2352AA;
   --iosbk-brand-text:#2356B8;
+  --iosbk-brand-text-hover:#1B4699;
   --iosbk-brand-soft:#EAF1FC;
   --iosbk-brand-soft-hover:#DCE8FA;
   --iosbk-brand-border:#C5DAF6;
   --iosbk-brand-border-hover:#AFCBF2;
   --iosbk-brand-ring:rgba(44,98,198,.16);
+  --iosbk-focus:#2C62C6;
+  --iosbk-segmented-active-bg:#FFFFFF;
+  --iosbk-segmented-active-border:#748698;
+  --iosbk-segmented-active-ink:#213041;
+  --iosbk-progress-fill:#2C62C6;
+  --iosbk-progress-scan:#4E80DB;
   --iosbk-success:#2E7D5B;
   --iosbk-success-hover:#24684B;
+  --iosbk-success-solid:#2E7D5B;
+  --iosbk-success-solid-hover:#24684B;
   --iosbk-success-ink:#406B58;
   --iosbk-success-soft:#EEF8F3;
   --iosbk-success-border:#B9E2DA;
@@ -44,6 +55,8 @@
   --iosbk-teal-soft:#E2F3EF;
   --iosbk-warning:#A16012;
   --iosbk-warning-hover:#8A510E;
+  --iosbk-warning-solid:#A16012;
+  --iosbk-warning-solid-hover:#8A510E;
   --iosbk-warning-ink:#7D4F16;
   --iosbk-warning-soft:#FFF8EB;
   --iosbk-warning-border:#EDD5A8;
@@ -57,9 +70,9 @@
   --iosbk-purple:#6B4FB8;
   --iosbk-purple-soft:#EFEAF8;
   --iosbk-purple-border:#D6C9EE;
-  --iosbk-toggle-off:#CAD5DE;
+  --iosbk-toggle-off:#7D8FA0;
+  --iosbk-toggle-on:#2C62C6;
   --iosbk-track:#E4EBF2;
-  --iosbk-logo-bg:#EEF5FF;
   --iosbk-link-muted:#5B6F91;
   --iosbk-toast-bg:#213041;
   --iosbk-toast-ink:#FFFFFF;
@@ -87,141 +100,81 @@
   --iosbk-settle:.22s;
   accent-color:var(--iosbk-brand);
 }
-:root:has(> head > meta[name="color-scheme"][content="dark"]){color-scheme:dark}
-:root:has(> head > meta[name="color-scheme"][content="light"]){color-scheme:light}
-@media(prefers-color-scheme:dark){
-  :root{
-    --iosbk-bg:#0D131B;
-    --iosbk-surface:#151E2A;
-    --iosbk-surface-subtle:#1B2635;
-    --iosbk-surface-muted:#121A24;
-    --iosbk-surface-hover:#212E40;
-    --iosbk-ink:#E7EEF6;
-    --iosbk-ink-secondary:#BAC8D8;
-    --iosbk-ink-muted:#95A7BC;
-    --iosbk-ink-faint:#8496AB;
-    --iosbk-ink-disabled:#5C6E82;
-    --iosbk-border:#2A384A;
-    --iosbk-border-subtle:#222E3E;
-    --iosbk-border-strong:#3B4D64;
-    --iosbk-brand:#3A72D8;
-    --iosbk-brand-hover:#4C82E5;
-    --iosbk-brand-text:#7FB0FF;
-    --iosbk-brand-soft:#17263D;
-    --iosbk-brand-soft-hover:#1E3250;
-    --iosbk-brand-border:#29446B;
-    --iosbk-brand-border-hover:#36598A;
-    --iosbk-brand-ring:rgba(91,147,245,.28);
-    --iosbk-success:#3FA377;
-    --iosbk-success-hover:#348B65;
-    --iosbk-success-ink:#8CD9B5;
-    --iosbk-success-soft:#132A22;
-    --iosbk-success-border:#245243;
-    --iosbk-teal:#4CC9B0;
-    --iosbk-teal-soft:#122B28;
-    --iosbk-warning:#C98225;
-    --iosbk-warning-hover:#B2701B;
-    --iosbk-warning-ink:#F3C174;
-    --iosbk-warning-soft:#2A2012;
-    --iosbk-warning-border:#59421E;
-    --iosbk-danger:#D1473F;
-    --iosbk-danger-hover:#BA3830;
-    --iosbk-danger-ink:#F28B82;
-    --iosbk-danger-text:#E6A6A0;
-    --iosbk-danger-soft:#2E1617;
-    --iosbk-danger-border:#632B2C;
-    --iosbk-danger-border-hover:#823B3C;
-    --iosbk-purple:#B59CF6;
-    --iosbk-purple-soft:#231B36;
-    --iosbk-purple-border:#44346B;
-    --iosbk-toggle-off:#37475B;
-    --iosbk-track:#243244;
-    --iosbk-logo-bg:#1A2A42;
-    --iosbk-link-muted:#8FA8CC;
-    --iosbk-toast-bg:#223042;
-    --iosbk-toast-ink:#F2F6FA;
-    --iosbk-toast-border:rgba(255,255,255,.14);
-    --iosbk-tooltip-bg:#223042;
-    --iosbk-tooltip-ink:#F2F6FA;
-    --iosbk-dot-warning-ring:rgba(213,149,66,.26);
-    --iosbk-dot-success-ring:rgba(63,163,119,.28);
-    --iosbk-backdrop:rgba(4,9,15,.68);
-    --iosbk-shadow-bar:0 1px 2px rgba(0,0,0,.35);
-    --iosbk-shadow-card:0 1px 2px rgba(0,0,0,.3),0 16px 34px -24px rgba(0,0,0,.65);
-    --iosbk-shadow-popover:0 16px 36px -12px rgba(0,0,0,.62);
-    --iosbk-shadow-dialog:0 28px 72px -16px rgba(0,0,0,.72);
-  }
-}
-@supports(color:light-dark(white,black)){
-  :root{
-    --iosbk-bg:light-dark(#EDF2F6,#0D131B);
-    --iosbk-surface:light-dark(#FFFFFF,#151E2A);
-    --iosbk-surface-subtle:light-dark(#F4F7FA,#1B2635);
-    --iosbk-surface-muted:light-dark(#FBFCFD,#121A24);
-    --iosbk-surface-hover:light-dark(#EEF3F8,#212E40);
-    --iosbk-ink:light-dark(#213041,#E7EEF6);
-    --iosbk-ink-secondary:light-dark(#526476,#BAC8D8);
-    --iosbk-ink-muted:light-dark(#5F6E7E,#95A7BC);
-    --iosbk-ink-faint:light-dark(#697887,#8496AB);
-    --iosbk-ink-disabled:light-dark(#96A3AE,#5C6E82);
-    --iosbk-border:light-dark(#D8E2EA,#2A384A);
-    --iosbk-border-subtle:light-dark(#E7EDF2,#222E3E);
-    --iosbk-border-strong:light-dark(#C2D0DC,#3B4D64);
-    --iosbk-brand:light-dark(#2C62C6,#3A72D8);
-    --iosbk-brand-hover:light-dark(#2352AA,#4C82E5);
-    --iosbk-brand-text:light-dark(#2356B8,#7FB0FF);
-    --iosbk-brand-soft:light-dark(#EAF1FC,#17263D);
-    --iosbk-brand-soft-hover:light-dark(#DCE8FA,#1E3250);
-    --iosbk-brand-border:light-dark(#C5DAF6,#29446B);
-    --iosbk-brand-border-hover:light-dark(#AFCBF2,#36598A);
-    --iosbk-brand-ring:light-dark(rgba(44,98,198,.16),rgba(91,147,245,.28));
-    --iosbk-success:light-dark(#2E7D5B,#3FA377);
-    --iosbk-success-hover:light-dark(#24684B,#348B65);
-    --iosbk-success-ink:light-dark(#406B58,#8CD9B5);
-    --iosbk-success-soft:light-dark(#EEF8F3,#132A22);
-    --iosbk-success-border:light-dark(#B9E2DA,#245243);
-    --iosbk-teal:light-dark(#0B7565,#4CC9B0);
-    --iosbk-teal-soft:light-dark(#E2F3EF,#122B28);
-    --iosbk-warning:light-dark(#A16012,#C98225);
-    --iosbk-warning-hover:light-dark(#8A510E,#B2701B);
-    --iosbk-warning-ink:light-dark(#7D4F16,#F3C174);
-    --iosbk-warning-soft:light-dark(#FFF8EB,#2A2012);
-    --iosbk-warning-border:light-dark(#EDD5A8,#59421E);
-    --iosbk-danger:light-dark(#B8322A,#D1473F);
-    --iosbk-danger-hover:light-dark(#9F231C,#BA3830);
-    --iosbk-danger-ink:light-dark(#9F231C,#F28B82);
-    --iosbk-danger-text:light-dark(#89514D,#E6A6A0);
-    --iosbk-danger-soft:light-dark(#FFF2F1,#2E1617);
-    --iosbk-danger-border:light-dark(#F1C9C5,#632B2C);
-    --iosbk-danger-border-hover:light-dark(#E0A7A1,#823B3C);
-    --iosbk-purple:light-dark(#6B4FB8,#B59CF6);
-    --iosbk-purple-soft:light-dark(#EFEAF8,#231B36);
-    --iosbk-purple-border:light-dark(#D6C9EE,#44346B);
-    --iosbk-toggle-off:light-dark(#CAD5DE,#37475B);
-    --iosbk-track:light-dark(#E4EBF2,#243244);
-    --iosbk-logo-bg:light-dark(#EEF5FF,#1A2A42);
-    --iosbk-link-muted:light-dark(#5B6F91,#8FA8CC);
-    --iosbk-toast-bg:light-dark(#213041,#223042);
-    --iosbk-toast-ink:light-dark(#FFFFFF,#F2F6FA);
-    --iosbk-toast-border:light-dark(rgba(255,255,255,.08),rgba(255,255,255,.14));
-    --iosbk-tooltip-bg:light-dark(#213041,#223042);
-    --iosbk-tooltip-ink:light-dark(#FFFFFF,#F2F6FA);
-    --iosbk-dot-warning-ring:light-dark(#F8EAD5,rgba(213,149,66,.26));
-    --iosbk-dot-success-ring:light-dark(#DFF0E7,rgba(63,163,119,.28));
-    --iosbk-backdrop:light-dark(rgba(23,40,59,.42),rgba(4,9,15,.68));
-  }
-}
-:root:has(> head > meta[name="color-scheme"][content="dark"]){
+/* 深色模式令牌（统一由 <html data-theme="dark"> 驱动，兼容全浏览器且单一真源） */
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --iosbk-bg:#0D131B;
+  --iosbk-surface:#151E2A;
+  --iosbk-surface-subtle:#1B2635;
+  --iosbk-surface-muted:#121A24;
+  --iosbk-surface-hover:#212E40;
+  --iosbk-ink:#E7EEF6;
+  --iosbk-ink-secondary:#BAC8D8;
+  --iosbk-ink-muted:#95A7BC;
+  --iosbk-ink-faint:#8496AB;
+  --iosbk-ink-disabled:#5C6E82;
+  --iosbk-border:#2A384A;
+  --iosbk-border-subtle:#222E3E;
+  --iosbk-border-strong:#3B4D64;
+  --iosbk-input-border:#60748B;
+  --iosbk-input-border-hover:#788FA9;
+  --iosbk-brand:#2E64C8;
+  --iosbk-brand-hover:#3870D6;
+  --iosbk-brand-text:#7FB0FF;
+  --iosbk-brand-text-hover:#9EC5FF;
+  --iosbk-brand-soft:#17263D;
+  --iosbk-brand-soft-hover:#1E3250;
+  --iosbk-brand-border:#29446B;
+  --iosbk-brand-border-hover:#36598A;
+  --iosbk-brand-ring:rgba(91,147,245,.28);
+  --iosbk-focus:#6EA4FF;
+  --iosbk-segmented-active-bg:#243958;
+  --iosbk-segmented-active-border:#6A9BF0;
+  --iosbk-segmented-active-ink:#FFFFFF;
+  --iosbk-progress-fill:#5B93F5;
+  --iosbk-progress-scan:#9CC0FF;
+  --iosbk-success:#3FA377;
+  --iosbk-success-hover:#348B65;
+  --iosbk-success-solid:#247652;
+  --iosbk-success-solid-hover:#2B835D;
+  --iosbk-success-ink:#8CD9B5;
+  --iosbk-success-soft:#132A22;
+  --iosbk-success-border:#245243;
+  --iosbk-teal:#4CC9B0;
+  --iosbk-teal-soft:#122B28;
+  --iosbk-warning:#C98225;
+  --iosbk-warning-hover:#B2701B;
+  --iosbk-warning-solid:#965A0E;
+  --iosbk-warning-solid-hover:#A66511;
+  --iosbk-warning-ink:#F3C174;
+  --iosbk-warning-soft:#2A2012;
+  --iosbk-warning-border:#59421E;
+  --iosbk-danger:#C23A32;
+  --iosbk-danger-hover:#CF463E;
+  --iosbk-danger-ink:#F28B82;
+  --iosbk-danger-text:#E6A6A0;
+  --iosbk-danger-soft:#2E1617;
+  --iosbk-danger-border:#632B2C;
+  --iosbk-danger-border-hover:#823B3C;
+  --iosbk-purple:#B59CF6;
+  --iosbk-purple-soft:#231B36;
+  --iosbk-purple-border:#44346B;
+  --iosbk-toggle-off:#60748B;
+  --iosbk-toggle-on:#417AE0;
+  --iosbk-track:#243244;
+  --iosbk-link-muted:#8FA8CC;
+  --iosbk-toast-bg:#223042;
+  --iosbk-toast-ink:#F2F6FA;
+  --iosbk-toast-border:rgba(255,255,255,.14);
+  --iosbk-tooltip-bg:#223042;
+  --iosbk-tooltip-ink:#F2F6FA;
+  --iosbk-dot-warning-ring:rgba(213,149,66,.26);
+  --iosbk-dot-success-ring:rgba(63,163,119,.28);
+  --iosbk-backdrop:rgba(4,9,15,.68);
   --iosbk-shadow-bar:0 1px 2px rgba(0,0,0,.35);
   --iosbk-shadow-card:0 1px 2px rgba(0,0,0,.3),0 16px 34px -24px rgba(0,0,0,.65);
   --iosbk-shadow-popover:0 16px 36px -12px rgba(0,0,0,.62);
   --iosbk-shadow-dialog:0 28px 72px -16px rgba(0,0,0,.72);
-}
-:root:has(> head > meta[name="color-scheme"][content="light"]){
-  --iosbk-shadow-bar:0 1px 2px rgba(35,52,68,.05);
-  --iosbk-shadow-card:0 1px 2px rgba(35,52,68,.04),0 14px 32px -26px rgba(35,52,68,.22);
-  --iosbk-shadow-popover:0 14px 32px -12px rgba(23,40,59,.28);
-  --iosbk-shadow-dialog:0 28px 72px -16px rgba(23,40,59,.34);
 }
 
 *,*::before,*::after{box-sizing:border-box}
@@ -277,7 +230,7 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .iosbk-row2-right .iosbk-version{margin-left:0}
 .iosbk-back-link{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 8px 0 0;margin-left:-1px;border:0;border-radius:var(--iosbk-radius-sm);background:transparent;color:var(--iosbk-ink-secondary);font-size:var(--iosbk-text-sm);font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap;transition:color var(--iosbk-quick) linear}
 .iosbk-back-link .ui-icon{width:15px;height:15px;transition:transform var(--iosbk-quick) var(--iosbk-ease-soft)}
-.iosbk-back-link:hover{color:var(--iosbk-brand)}
+.iosbk-back-link:hover{color:var(--iosbk-brand-text)}
 .iosbk-back-link:hover .ui-icon{transform:translateX(-2px)}
 .iosbk-meta-status{display:inline-flex;align-items:center;gap:7px;color:var(--iosbk-ink-secondary)}
 .iosbk-status-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--iosbk-success)}
@@ -297,21 +250,21 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .menu-item-title{font-size:var(--iosbk-text-sm);font-weight:600;display:block;line-height:1.35;color:var(--iosbk-ink)}
 .menu-item-hint{font-size:var(--iosbk-text-2xs);color:var(--iosbk-ink-muted);line-height:1.45;display:block;margin-top:2px}
 .menu-count{min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;margin-left:auto;padding:0 7px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);font-size:var(--iosbk-text-2xs);font-weight:700}
-.menu-check{margin-left:auto;color:var(--iosbk-brand);font-size:var(--iosbk-text-sm);font-weight:700;align-self:center}
+.menu-check{margin-left:auto;color:var(--iosbk-brand-text);font-size:var(--iosbk-text-sm);font-weight:700;align-self:center}
 .menu-sep{height:1px;background:var(--iosbk-border-subtle);margin:5px 6px}
-.menu-lang-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px}
-.menu-lang-label{font-size:var(--iosbk-text-xs);font-weight:600;color:var(--iosbk-ink-muted)}
+.menu-lang-row,.menu-control-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px}
+.menu-lang-label,.menu-control-label{font-size:var(--iosbk-text-xs);font-weight:600;color:var(--iosbk-ink-muted)}
 .menu-meta-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted)}
 .menu-meta-value{display:inline-flex;align-items:center;gap:4px;color:var(--iosbk-ink-secondary);font-weight:500}
 .menu-meta-row .term-hint::after{inset:-6px}
 
-/* 语言切换器与顶栏图标按钮（严格 40px 等高） */
-.language-switch,.theme-switch{height:var(--iosbk-topbar-ctrl-h);display:inline-flex;align-items:center;gap:2px;background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);padding:3px}
-.lang-btn{height:calc(var(--iosbk-topbar-ctrl-h) - 8px);border:0;border-radius:var(--iosbk-radius-sm);padding:0 11px;font-size:var(--iosbk-text-xs);font-weight:600;line-height:1;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:var(--iosbk-ink-muted);display:inline-flex;align-items:center;justify-content:center;transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,box-shadow var(--iosbk-quick) linear}
-.lang-btn:hover:not(.active){color:var(--iosbk-ink)}
-.lang-btn.active{background:var(--iosbk-surface);color:var(--iosbk-ink);box-shadow:0 1px 3px rgba(23,40,59,.12)}
-.language-switch.iosbk-lang-compact,.theme-switch.iosbk-lang-compact{height:32px;padding:2px}
-.language-switch.iosbk-lang-compact .lang-btn,.theme-switch.iosbk-lang-compact .lang-btn{height:26px;padding:0 9px;font-size:var(--iosbk-text-2xs)}
+/* 语言/主题分段切换器与顶栏图标按钮（严格 40px 等高） */
+.language-switch,.segmented-switch{height:var(--iosbk-topbar-ctrl-h);display:inline-flex;align-items:center;gap:2px;background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);padding:3px}
+.lang-btn,.segmented-btn{height:calc(var(--iosbk-topbar-ctrl-h) - 8px);border:1px solid transparent;border-radius:var(--iosbk-radius-sm);padding:0 11px;font-size:var(--iosbk-text-xs);font-weight:600;line-height:1;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:var(--iosbk-ink-muted);display:inline-flex;align-items:center;justify-content:center;transition:background-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,box-shadow var(--iosbk-quick) linear}
+.lang-btn:hover:not(.active),.segmented-btn:hover:not(.active){color:var(--iosbk-ink)}
+.lang-btn.active,.segmented-btn.active{background:var(--iosbk-segmented-active-bg);border-color:var(--iosbk-segmented-active-border);color:var(--iosbk-segmented-active-ink);box-shadow:var(--iosbk-shadow-bar)}
+.language-switch.iosbk-lang-compact,.segmented-switch.segmented-compact{height:32px;padding:2px}
+.language-switch.iosbk-lang-compact .lang-btn,.segmented-switch.segmented-compact .segmented-btn{height:26px;padding:0 9px;font-size:var(--iosbk-text-2xs)}
 .toolbar-icon-btn{width:var(--iosbk-topbar-ctrl-h);height:var(--iosbk-topbar-ctrl-h);padding:0;display:inline-flex;align-items:center;justify-content:center;background:var(--iosbk-surface);color:var(--iosbk-ink);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);cursor:pointer;transition:background-color var(--iosbk-quick) linear,border-color var(--iosbk-quick) linear,color var(--iosbk-quick) linear}
 .toolbar-icon-btn:hover{background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
 .toolbar-icon-btn[aria-expanded="true"]{background:var(--iosbk-brand-soft);border-color:var(--iosbk-brand-border);color:var(--iosbk-brand-text)}
@@ -320,12 +273,8 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .theme-toggle-btn:hover{background:var(--iosbk-surface-hover);border-color:var(--iosbk-border-strong);color:var(--iosbk-ink)}
 .theme-toggle-btn .ui-icon{width:15px;height:15px}
 .theme-toggle-btn .theme-icon-light{display:none}
-@media(prefers-color-scheme:dark){
-  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-toggle-btn .theme-icon-dark{display:none}
-  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-toggle-btn .theme-icon-light{display:inline-block}
-}
-:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-toggle-btn .theme-icon-dark{display:none}
-:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-toggle-btn .theme-icon-light{display:inline-block}
+:root[data-theme="dark"] .theme-toggle-btn .theme-icon-dark{display:none}
+:root[data-theme="dark"] .theme-toggle-btn .theme-icon-light{display:inline-block}
 .iosbk-header-controls{display:inline-flex;align-items:center;gap:6px;flex:none}
 
 /* 统一按钮体系（3 尺寸 × 5 变体） */
@@ -359,10 +308,10 @@ code,pre{font-family:var(--iosbk-font-mono)}
 .iosbk-btn-primary:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-brand-hover);border-color:var(--iosbk-brand-hover)}
 .iosbk-btn-soft{background:var(--iosbk-brand-soft);border-color:var(--iosbk-brand-border);color:var(--iosbk-brand-text)}
 .iosbk-btn-soft:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-brand-soft-hover);border-color:var(--iosbk-brand-border-hover)}
-.iosbk-btn-success{background:var(--iosbk-success);border-color:var(--iosbk-success);color:#fff}
-.iosbk-btn-success:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-success-hover);border-color:var(--iosbk-success-hover)}
-.iosbk-btn-warning{background:var(--iosbk-warning);border-color:var(--iosbk-warning);color:#fff}
-.iosbk-btn-warning:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-warning-hover);border-color:var(--iosbk-warning-hover)}
+.iosbk-btn-success{background:var(--iosbk-success-solid);border-color:var(--iosbk-success-solid);color:#fff}
+.iosbk-btn-success:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-success-solid-hover);border-color:var(--iosbk-success-solid-hover)}
+.iosbk-btn-warning{background:var(--iosbk-warning-solid);border-color:var(--iosbk-warning-solid);color:#fff}
+.iosbk-btn-warning:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-warning-solid-hover);border-color:var(--iosbk-warning-solid-hover)}
 .iosbk-btn-danger{background:var(--iosbk-danger);border-color:var(--iosbk-danger);color:#fff}
 .iosbk-btn-danger:hover:not(:disabled):not([aria-disabled="true"]){background:var(--iosbk-danger-hover);border-color:var(--iosbk-danger-hover)}
 .iosbk-btn-danger-outline{background:var(--iosbk-surface);border-color:var(--iosbk-danger-border);color:var(--iosbk-danger-ink)}
@@ -374,7 +323,7 @@ code,pre{font-family:var(--iosbk-font-mono)}
 /* 统一输入控件与开关 */
 .iosbk-in{
   height:var(--iosbk-input-h);
-  border:1px solid var(--iosbk-border);
+  border:1px solid var(--iosbk-input-border);
   border-radius:var(--iosbk-radius);
   font-size:var(--iosbk-text-sm);
   padding:0 12px;
@@ -386,9 +335,9 @@ code,pre{font-family:var(--iosbk-font-mono)}
 }
 textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
 .iosbk-in-sm{height:var(--iosbk-input-sm-h);padding:0 10px;font-size:var(--iosbk-text-xs)}
-.iosbk-in:hover:not(:disabled){border-color:var(--iosbk-border-strong)}
-.iosbk-in:focus{border-color:var(--iosbk-brand);box-shadow:0 0 0 3px var(--iosbk-brand-ring)}
-.iosbk-in:disabled{background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-disabled);cursor:not-allowed}
+.iosbk-in:hover:not(:disabled){border-color:var(--iosbk-input-border-hover)}
+.iosbk-in:focus{border-color:var(--iosbk-focus);box-shadow:0 0 0 3px var(--iosbk-brand-ring)}
+.iosbk-in:disabled{background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border);color:var(--iosbk-ink-disabled);cursor:not-allowed}
 .iosbk-in-mono{font-family:var(--iosbk-font-mono);font-size:var(--iosbk-text-sm)}
 .iosbk-code{font-family:var(--iosbk-font-mono);font-size:var(--iosbk-text-xs);background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius-sm);padding:1px 6px;color:var(--iosbk-ink)}
 
@@ -397,7 +346,7 @@ textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
 .tgl .tgl-knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(23,40,59,.28);transition:transform var(--iosbk-settle) var(--iosbk-ease);transform:translateX(0)}
 .tgl.on .tgl-knob{transform:translateX(20px)}
 .tgl.on.g{background:var(--iosbk-success)}
-.tgl.on.b{background:var(--iosbk-brand)}
+.tgl.on.b{background:var(--iosbk-toggle-on)}
 .tgl:disabled{opacity:.55;cursor:not-allowed}
 .iosbk-switch-input{
   -webkit-appearance:none;
@@ -425,7 +374,7 @@ textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
   box-shadow:0 1px 2px rgba(23,40,59,.28);
   transition:transform var(--iosbk-settle) var(--iosbk-ease);
 }
-.iosbk-switch-input:checked{background:var(--iosbk-brand)}
+.iosbk-switch-input:checked{background:var(--iosbk-toggle-on)}
 .iosbk-switch-input:checked::before{transform:translateX(20px)}
 .iosbk-switch-input:disabled{opacity:.55;cursor:not-allowed}
 
@@ -463,7 +412,7 @@ textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
 .iosbk-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
 .iosbk-dialog{width:min(100%,520px);max-height:90dvh;overflow:auto;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink);box-shadow:var(--iosbk-shadow-dialog);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
 .iosbk-dialog:focus:not(:focus-visible){outline:none}
-.iosbk-dialog:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:-2px}
+.iosbk-dialog:focus-visible{outline:2px solid var(--iosbk-focus);outline-offset:-2px}
 .iosbk-dialog-md{width:min(100%,580px)}
 .iosbk-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface)}
 .iosbk-dialog-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
@@ -506,7 +455,7 @@ textarea.iosbk-in{height:auto;padding:9px 12px;line-height:1.55}
 .term-tooltip{position:fixed;z-index:1000;max-width:min(320px,calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--iosbk-tooltip-bg);color:var(--iosbk-tooltip-ink);border:1px solid var(--iosbk-toast-border);border-radius:var(--iosbk-radius);font-size:var(--iosbk-text-xs);line-height:1.65;box-shadow:var(--iosbk-shadow-popover);user-select:text;white-space:pre-line;overflow-wrap:anywhere}
 
 /* 统一键盘焦点指示 */
-.iosbk-btn:focus-visible,.iosbk-back-link:focus-visible,.lang-btn:focus-visible,.toolbar-icon-btn:focus-visible,.theme-toggle-btn:focus-visible,.iosbk-close-btn:focus-visible,.tgl:focus-visible,.iosbk-switch-input:focus-visible,.term-hint:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:2px}
+.iosbk-btn:focus-visible,.iosbk-back-link:focus-visible,.lang-btn:focus-visible,.segmented-btn:focus-visible,.toolbar-icon-btn:focus-visible,.theme-toggle-btn:focus-visible,.iosbk-close-btn:focus-visible,.tgl:focus-visible,.iosbk-switch-input:focus-visible,.term-hint:focus-visible{outline:2px solid var(--iosbk-focus);outline-offset:2px}
 
 @media(max-width:600px){
   .iosbk-page{padding:14px 12px 44px}

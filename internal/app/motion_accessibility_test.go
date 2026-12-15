@@ -141,8 +141,8 @@ func TestTerminalBackupProgressKeepsColorTransition(t *testing.T) {
 	if !strings.Contains(markup, `.backup-progress-panel[data-progress-terminal="true"] .backup-overall-fill{transition:background-color .3s linear`) {
 		t.Fatal("终态进度条应保留 background-color 过渡以便完成/失败平滑变色")
 	}
-	if !strings.Contains(markup, `.backup-overall-track.indeterminate .backup-overall-fill{width:34%;background:var(--iosbk-brand) linear-gradient(`) {
-		t.Fatal("不确定进度条扫描渐变应保留不透明底色 var(--iosbk-brand)，避免直接完成时先闪空再淡入")
+	if !strings.Contains(markup, `.backup-overall-track.indeterminate .backup-overall-fill{width:34%;background:var(--iosbk-progress-fill) linear-gradient(`) {
+		t.Fatal("不确定进度条扫描渐变应保留不透明底色 var(--iosbk-progress-fill)，避免直接完成时先闪空再淡入")
 	}
 	if !strings.Contains(markup, `@media(prefers-reduced-motion:reduce){.backup-overall-fill{transition:none!important}`) {
 		t.Fatal("减弱动效分支应使用 !important 覆盖进度条过渡")

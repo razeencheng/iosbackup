@@ -27,7 +27,7 @@
 .history-button.primary{color:#fff;background:var(--iosbk-brand);border-color:var(--iosbk-brand)}
 .history-button.primary:hover:not(:disabled){background:var(--iosbk-brand-hover);border-color:var(--iosbk-brand-hover)}
 .history-button:disabled{cursor:not-allowed;background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border);color:var(--iosbk-ink-faint);opacity:1}
-.history-button:focus-visible,.term-hint:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:2px}
+.history-button:focus-visible,.term-hint:focus-visible{outline:2px solid var(--iosbk-focus);outline-offset:2px}
 
 .history-actions{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
 .history-toolbar h3{margin:0;font-size:var(--iosbk-text-lg);font-weight:700;color:var(--iosbk-ink)}
@@ -36,7 +36,7 @@
 .history-row{border:1px solid var(--iosbk-border);background:var(--iosbk-surface);border-radius:var(--iosbk-radius);margin-bottom:10px;padding:14px}
 .history-row.selected{border-color:var(--iosbk-brand);box-shadow:inset 3px 0 var(--iosbk-brand)}
 .history-point-select{height:auto;border:0;background:transparent;color:var(--iosbk-ink);font-weight:600;padding:0;justify-content:flex-start;min-height:28px;width:100%;text-align:left}
-.history-point-select:hover:not(:disabled){background:transparent;border-color:transparent;color:var(--iosbk-brand)}
+.history-point-select:hover:not(:disabled){background:transparent;border-color:transparent;color:var(--iosbk-brand-text)}
 .history-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
 .history-badge{display:inline-flex;align-items:center;height:22px;font-size:var(--iosbk-text-2xs);font-weight:600;background:var(--iosbk-brand-soft);border:1px solid var(--iosbk-brand-border);color:var(--iosbk-brand-text);border-radius:var(--iosbk-radius-sm);padding:0 8px}
 .history-badge.attention{background:var(--iosbk-warning-soft);border-color:var(--iosbk-warning-border);color:var(--iosbk-warning-ink)}
@@ -76,7 +76,7 @@
   box-shadow:0 1px 2px rgba(23,40,59,.28);
   transition:transform var(--iosbk-settle) var(--iosbk-ease);
 }
-.history-policy-fields input[type=checkbox]:checked{background:var(--iosbk-brand)}
+.history-policy-fields input[type=checkbox]:checked{background:var(--iosbk-toggle-on)}
 .history-policy-fields input[type=checkbox]:checked::before{transform:translateX(20px)}
 .history-policy-fields input[type=checkbox]:disabled{opacity:.55;cursor:not-allowed}
 

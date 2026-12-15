@@ -1,27 +1,44 @@
 (function (global) {
   'use strict';
-  var STORAGE_KEY = 'color-scheme';
+  var STORAGE_KEY = 'iosbk_theme';
+  var DARK_THEME_COLOR = '#0D131B';
+  var LIGHT_THEME_COLOR = '#EDF2F6';
   var doc = global.document;
   var darkQuery = typeof global.matchMedia === 'function' ? global.matchMedia('(prefers-color-scheme: dark)') : null;
   var preference = 'system';
+  var hasObservedStorage = false;
+  var observedStorage = null;
 
   function canonical(value) {
     return value === 'light' || value === 'dark' ? value : 'system';
   }
 
-  function readStorage() {
+  function readStorageState() {
     try {
-      return global.localStorage.getItem(STORAGE_KEY);
+      return { available: true, value: global.localStorage.getItem(STORAGE_KEY) };
     } catch (_) {
-      return null;
+      return { available: false, value: null };
     }
   }
 
+  function recordObservedStorage() {
+    var stored = readStorageState();
+    hasObservedStorage = stored.available;
+    observedStorage = stored.available ? stored.value : null;
+  }
+
   function writeStorage(value) {
+    var next = value === 'system' ? null : value;
     try {
       if (value === 'system') global.localStorage.removeItem(STORAGE_KEY);
       else global.localStorage.setItem(STORAGE_KEY, value);
-    } catch (_) {}
+      hasObservedStorage = true;
+      observedStorage = next;
+    } catch (_) {
+      // 仅在写入失败（如配额已满）时回读当前已观察值，避免 pageshow 恢复页面时用旧存储值撤销本页选择，
+      // 同时不在成功写入后回读而吞掉并发标签页紧随其后的新写入。
+      recordObservedStorage();
+    }
   }
 
   function getMeta() {
@@ -47,11 +64,22 @@
   function syncThemeColor() {
     if (!doc || typeof doc.querySelectorAll !== 'function') return;
     var metas = doc.querySelectorAll('meta[name="theme-color"]');
-    if (!metas || !metas.length) return;
     var active = resolvedTheme();
-    var color = active === 'dark' ? '#0D131B' : '#EDF2F6';
-    for (var i = 0; i < metas.length; i++) {
-      if (!metas[i].getAttribute('media')) metas[i].setAttribute('content', color);
+    var color = active === 'dark' ? DARK_THEME_COLOR : LIGHT_THEME_COLOR;
+    var updated = false;
+    if (metas && metas.length) {
+      for (var i = 0; i < metas.length; i++) {
+        if (!metas[i].getAttribute('media')) {
+          metas[i].setAttribute('content', color);
+          updated = true;
+        }
+      }
+    }
+    if (!updated && doc.head && typeof doc.createElement === 'function') {
+      var meta = doc.createElement('meta');
+      meta.setAttribute('name', 'theme-color');
+      meta.setAttribute('content', color);
+      doc.head.appendChild(meta);
     }
   }
 
@@ -82,7 +110,13 @@
     }
   }
 
-  function applyMeta() {
+  function applyTheme() {
+    var active = resolvedTheme();
+    if (doc && doc.documentElement && typeof doc.documentElement.setAttribute === 'function') {
+      if (typeof doc.documentElement.getAttribute !== 'function' || doc.documentElement.getAttribute('data-theme') !== active) {
+        doc.documentElement.setAttribute('data-theme', active);
+      }
+    }
     var meta = getMeta();
     var content = preference === 'system' ? 'light dark' : preference;
     if (meta && meta.getAttribute('content') !== content) {
@@ -92,17 +126,10 @@
   }
 
   function setPreference(value, persist) {
-    var next = canonical(value);
-    var changed = next !== preference;
-    preference = next;
+    preference = canonical(value);
     if (persist !== false) writeStorage(preference);
-    applyMeta();
+    applyTheme();
     apply(doc);
-    if (changed && typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
-      global.dispatchEvent(new global.CustomEvent('iosbk:themechange', {
-        detail: { preference: preference, resolved: resolvedTheme() }
-      }));
-    }
     return preference;
   }
 
@@ -111,15 +138,35 @@
     return setPreference(target === systemTheme() ? 'system' : target, true);
   }
 
+  // 同标签页经由 bfcache 后退/前进恢复时不会触发 storage 事件；仅在共享存储确实相对上次观察值变化时同步。
+  function syncFromStorage() {
+    var stored = readStorageState();
+    if (!stored.available || (hasObservedStorage && stored.value === observedStorage)) {
+      applyTheme();
+      apply(doc);
+      return;
+    }
+    hasObservedStorage = true;
+    observedStorage = stored.value;
+    setPreference(stored.value, false);
+  }
+
   function init() {
-    var stored = readStorage();
-    if (stored === 'light' || stored === 'dark') {
-      preference = stored;
+    var stored = readStorageState();
+    hasObservedStorage = stored.available;
+    observedStorage = stored.available ? stored.value : null;
+    if (stored.available) {
+      preference = canonical(stored.value);
     } else {
       var meta = getMeta();
       preference = meta ? canonical(meta.getAttribute('content')) : 'system';
     }
-    applyMeta();
+    applyTheme();
+    apply(doc);
+  }
+
+  function onSystemChange() {
+    applyTheme();
     apply(doc);
   }
 
@@ -149,16 +196,22 @@
       } catch (_) {
         return;
       }
-      setPreference(event.key === null ? readStorage() : event.newValue, false);
+      var stored = readStorageState();
+      if (!stored.available) return;
+      // 以当前 localStorage 权威值为准，拒绝迟到的旧事件或未改变主题键的 clear() 覆盖本页较新选择。
+      if (event.key !== null && canonical(stored.value) !== canonical(event.newValue)) return;
+      if (hasObservedStorage && stored.value === observedStorage) return;
+      hasObservedStorage = true;
+      observedStorage = stored.value;
+      setPreference(stored.value, false);
     });
+    global.addEventListener('pageshow', syncFromStorage);
     global.addEventListener('iosbk:localechange', function () { apply(doc); });
   }
 
-  if (darkQuery && typeof darkQuery.addEventListener === 'function') {
-    darkQuery.addEventListener('change', function () {
-      syncThemeColor();
-      apply(doc);
-    });
+  if (darkQuery) {
+    if (typeof darkQuery.addEventListener === 'function') darkQuery.addEventListener('change', onSystemChange);
+    else if (typeof darkQuery.addListener === 'function') darkQuery.addListener(onSystemChange);
   }
 
   init();

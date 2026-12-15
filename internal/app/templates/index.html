@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<script>try{var s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch(_){}</script>
+<meta name="theme-color" content="#EDF2F6">
+<script>(function(){var s;try{s=localStorage.getItem('iosbk_theme');}catch(_){}var d=s==='dark'||(s!=='light'&&typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.querySelector('meta[name="color-scheme"]');if(m&&(s==='light'||s==='dark'))m.content=s;var t=document.querySelector('meta[name="theme-color"]');if(t)t.content=d?'#0D131B':'#EDF2F6';})();</script>
 <meta name="iosbk-csrf" content="{{.CSRFToken}}">
 <meta name="iosbk-version" content="{{.Version}}">
 {{if .ConnectorDownloadBaseURL}}<meta name="iosbk-connector-download-base" content="{{.ConnectorDownloadBaseURL}}">{{end}}
@@ -29,23 +30,23 @@
   .backup-progress-heading-copy{min-width:0}
   .backup-progress-heading-copy strong{display:block;font-size:var(--iosbk-text-md);line-height:1.4;color:var(--iosbk-ink)}
   .backup-progress-heading-copy span{display:block;margin-top:3px;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.5}
-  .backup-progress-value{flex:none;min-width:5ch;text-align:right;color:var(--iosbk-brand);font-size:20px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .backup-progress-value{flex:none;min-width:5ch;text-align:right;color:var(--iosbk-brand-text);font-size:20px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
   .backup-overall-track{height:8px;margin-top:12px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-track);overflow:hidden;position:relative}
   .backup-overall-track.empty{visibility:hidden}
   .backup-status-copy{display:grid}
   .backup-status-copy>div{grid-area:1/1;min-width:0}
   .backup-status-measure{visibility:hidden;pointer-events:none}
   .backup-status-body{flex:1;min-width:0}
-  .backup-overall-fill{height:100%;border-radius:inherit;background:var(--iosbk-brand);transition:width .45s var(--iosbk-ease-soft),background-color .3s linear}
-  .backup-overall-track.indeterminate .backup-overall-fill{width:34%;background:var(--iosbk-brand) linear-gradient(90deg,var(--iosbk-brand-border),var(--iosbk-brand),var(--iosbk-brand-border));animation:iosbkprogressscan 1.45s ease-in-out infinite}
+  .backup-overall-fill{height:100%;border-radius:inherit;background:var(--iosbk-progress-fill);transition:width .45s var(--iosbk-ease-soft),background-color .3s linear}
+  .backup-overall-track.indeterminate .backup-overall-fill{width:34%;background:var(--iosbk-progress-fill) linear-gradient(90deg,var(--iosbk-progress-scan),var(--iosbk-progress-fill),var(--iosbk-progress-scan));animation:iosbkprogressscan 1.45s ease-in-out infinite}
   .backup-current-file{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:12px}
   .backup-current-copy{display:flex;align-items:center;gap:9px;min-width:0;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs);line-height:1.45}
-  .backup-current-icon{width:28px;height:28px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand)}
+  .backup-current-icon{width:28px;height:28px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
   .backup-current-icon .ui-icon{width:15px;height:15px}
   .backup-current-copy strong{color:var(--iosbk-ink);font-weight:600}
   .backup-current-value{line-height:1.5;color:var(--iosbk-ink);font-size:var(--iosbk-text-xs);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
   .backup-status-message{display:flex;align-items:flex-start;gap:9px;margin-top:12px;padding:11px 13px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink-secondary);font-size:var(--iosbk-text-xs);line-height:1.55}
-  .backup-status-message .ui-icon{width:16px;height:16px;margin-top:1px;color:var(--iosbk-brand)}
+  .backup-status-message .ui-icon{width:16px;height:16px;margin-top:1px;color:var(--iosbk-brand-text)}
   .backup-status-message strong{color:var(--iosbk-ink)}
   .backup-status-message.warning{border-color:var(--iosbk-warning-border);background:var(--iosbk-warning-soft);color:var(--iosbk-warning-ink)}.backup-status-message.warning .ui-icon{color:var(--iosbk-warning)}.backup-status-message.warning strong{color:var(--iosbk-warning-ink)}
   .backup-status-message.success{border-color:var(--iosbk-success-border);background:var(--iosbk-success-soft);color:var(--iosbk-success-ink)}.backup-status-message.success .ui-icon,.backup-status-message.success strong{color:var(--iosbk-success)}
@@ -61,18 +62,18 @@
   .empty-state-card{padding:36px 28px 32px}
   .empty-state-head{text-align:center;max-width:560px;margin:0 auto}
   #emptyConnectionGuide{margin-bottom:26px}
-  .empty-device-icon{width:58px;height:58px;margin:0 auto 14px;border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);border:1px solid var(--iosbk-brand-border);display:flex;align-items:center;justify-content:center;color:var(--iosbk-brand)}
+  .empty-device-icon{width:58px;height:58px;margin:0 auto 14px;border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);border:1px solid var(--iosbk-brand-border);display:flex;align-items:center;justify-content:center;color:var(--iosbk-brand-text)}
   .empty-device-icon img{width:50px;height:50px;display:block;object-fit:contain}
   .empty-steps-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
   .empty-step-card{background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border-subtle);border-radius:var(--iosbk-radius);padding:18px;text-align:left}
-  .empty-step-icon{width:32px;height:32px;border-radius:var(--iosbk-radius);background:var(--iosbk-surface);border:1px solid var(--iosbk-border);display:flex;align-items:center;justify-content:center;color:var(--iosbk-brand);margin-bottom:11px}
+  .empty-step-icon{width:32px;height:32px;border-radius:var(--iosbk-radius);background:var(--iosbk-surface);border:1px solid var(--iosbk-border);display:flex;align-items:center;justify-content:center;color:var(--iosbk-brand-text);margin-bottom:11px}
   .empty-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:24px}
-  .iosbk-range{-webkit-appearance:none;appearance:none;width:100%;height:5px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-border);outline:none}
+  .iosbk-range{-webkit-appearance:none;appearance:none;width:100%;height:5px;border-radius:var(--iosbk-radius-pill);background:var(--iosbk-input-border);outline:none}
   .iosbk-range::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--iosbk-brand);border:2px solid #fff;box-shadow:0 1px 3px rgba(23,40,59,.25);cursor:pointer}
   /* section nav */
   .snav{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:var(--iosbk-radius) var(--iosbk-radius) 0 0;padding:9px 14px;font-size:var(--iosbk-text-sm);font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;background:transparent;color:var(--iosbk-ink-muted)}
   .snav .ui-icon{width:16px;height:16px}
-  .snav.active{background:var(--iosbk-surface);color:var(--iosbk-brand);box-shadow:0 -1px 0 inset var(--iosbk-brand)}
+  .snav.active{background:var(--iosbk-surface);color:var(--iosbk-brand-text);box-shadow:0 -1px 0 inset var(--iosbk-brand-text)}
   .snav.active-danger{background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink);box-shadow:0 -1px 0 inset var(--iosbk-danger)}
   .remove-tab{color:var(--iosbk-danger-text)}
   .remove-tab:hover{color:var(--iosbk-danger-ink);background:var(--iosbk-danger-soft)}
@@ -95,7 +96,7 @@
   .remove-device-overlay{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:18px;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
   .remove-device-dialog{width:min(100%,520px);max-height:90dvh;overflow:auto;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);box-shadow:var(--iosbk-shadow-dialog);animation:iosbkdialogin var(--iosbk-settle) var(--iosbk-ease)}
   .remove-device-dialog:focus:not(:focus-visible),.removed-devices-sheet:focus:not(:focus-visible){outline:none}
-  .remove-device-dialog:focus-visible,.removed-devices-sheet:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:-2px}
+  .remove-device-dialog:focus-visible,.removed-devices-sheet:focus-visible{outline:2px solid var(--iosbk-focus);outline-offset:-2px}
   .remove-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle);background:var(--iosbk-surface)}
   .remove-dialog-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
   .remove-dialog-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-danger-border);border-radius:var(--iosbk-radius);background:var(--iosbk-danger-soft);color:var(--iosbk-danger-ink)}
@@ -118,13 +119,13 @@
   .remove-dialog-confirm:hover:not(:disabled){background:var(--iosbk-danger-hover);border-color:var(--iosbk-danger-hover)}
   .remove-dialog-confirm:disabled{border-color:var(--iosbk-border);background:var(--iosbk-surface-subtle);color:var(--iosbk-ink-faint);cursor:not-allowed}
   .backup-hold-banner{margin:0 20px 16px;padding:11px 14px;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);color:var(--iosbk-warning-ink);font-size:var(--iosbk-text-sm);line-height:1.7}
-  .backup-control-link{display:inline;border:0;background:none;padding:0;margin-left:6px;color:var(--iosbk-brand);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+  .backup-control-link{display:inline;border:0;background:none;padding:0;margin-left:6px;color:var(--iosbk-brand-text);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
   .backup-control-link:disabled{opacity:.55;cursor:not-allowed}
-  .backup-control-link:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:3px;border-radius:2px}
+  .backup-control-link:focus-visible{outline:2px solid var(--iosbk-focus);outline-offset:3px;border-radius:2px}
   .backup-control-error{color:var(--iosbk-danger-ink)}
   /* 已移除设备抽屉（与 .console-drawer 统一 580px / 34px关闭钮 / 18px 22px 头部） */
   .removed-devices-overlay{position:fixed;inset:0;z-index:72;display:flex;justify-content:flex-end;background:var(--iosbk-backdrop);backdrop-filter:blur(3px);animation:iosbkfade var(--iosbk-settle) var(--iosbk-ease-soft)}
-  .removed-devices-sheet{width:min(100%,580px);height:100%;display:flex;flex-direction:column;border-left:1px solid var(--iosbk-border);background:var(--iosbk-surface);box-shadow:-20px 0 60px rgba(23,40,59,.22);animation:iosbksheetin var(--iosbk-settle) var(--iosbk-ease)}
+  .removed-devices-sheet{width:min(100%,580px);height:100%;display:flex;flex-direction:column;border-left:1px solid var(--iosbk-border);background:var(--iosbk-surface);box-shadow:var(--iosbk-shadow-dialog);animation:iosbksheetin var(--iosbk-settle) var(--iosbk-ease)}
   .removed-devices-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--iosbk-border-subtle)}
   .removed-devices-title{display:flex;align-items:flex-start;gap:12px;min-width:0}
   .removed-devices-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
@@ -156,7 +157,7 @@
   .jobs-button{height:var(--iosbk-btn-sm-h);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 11px;border:1px solid var(--iosbk-border);background:var(--iosbk-surface);color:var(--iosbk-ink);border-radius:var(--iosbk-radius);font-family:inherit;font-size:var(--iosbk-text-xs);font-weight:600;cursor:pointer;text-decoration:none}
   .jobs-button:hover:not(:disabled){background:var(--iosbk-surface-subtle);border-color:var(--iosbk-border-strong)}
   .jobs-button:disabled{opacity:.5;cursor:wait}
-  .jobs-button:focus-visible,.jobs-advanced summary:focus-visible{outline:2px solid var(--iosbk-brand);outline-offset:2px}
+  .jobs-button:focus-visible,.jobs-advanced summary:focus-visible{outline:2px solid var(--iosbk-focus);outline-offset:2px}
   .jobs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
   .jobs-toolbar h3{margin:0;font-size:var(--iosbk-text-lg);font-weight:700}
   .jobs-note{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.6;margin:4px 0}
@@ -174,8 +175,8 @@
   .connector-title-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text)}
   .connector-platform-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
   .connector-platform-card{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:14px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface);color:var(--iosbk-ink);font-family:inherit;cursor:pointer;transition:border-color var(--iosbk-quick) linear,background-color var(--iosbk-quick) linear,box-shadow var(--iosbk-quick) linear}
-  .connector-platform-card:hover,.connector-platform-card:focus-visible{border-color:var(--iosbk-brand);background:var(--iosbk-brand-soft);box-shadow:0 0 0 3px var(--iosbk-brand-ring);outline:none}
-  .connector-platform-icon{width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand);margin-bottom:10px}
+  .connector-platform-card:hover,.connector-platform-card:focus-visible{border-color:var(--iosbk-focus);background:var(--iosbk-brand-soft);box-shadow:0 0 0 3px var(--iosbk-brand-ring);outline:none}
+  .connector-platform-icon{width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--iosbk-brand-border);border-radius:var(--iosbk-radius-sm);background:var(--iosbk-brand-soft);color:var(--iosbk-brand-text);margin-bottom:10px}
   .connector-platform-name{font-size:var(--iosbk-text-md);font-weight:700;color:var(--iosbk-ink);line-height:1.3}
   .connector-platform-desc{font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);line-height:1.5;margin-top:4px}
   .connector-session-box{margin-top:14px;padding:12px 14px;border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);background:var(--iosbk-surface-subtle);font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-secondary);line-height:1.55}
@@ -253,12 +254,12 @@
                 <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
               </div>
             </div>
-            <div class="menu-lang-row">
-              <span class="menu-lang-label" data-i18n="common.theme">{{t $.Locale "common.theme"}}</span>
-              <div class="theme-switch iosbk-lang-compact" role="group" data-i18n-aria="common.theme" aria-label="{{t $.Locale "common.theme"}}">
-                <button type="button" class="lang-btn active" data-theme-option="system" aria-pressed="true" data-i18n="theme.system">{{t $.Locale "theme.system"}}</button>
-                <button type="button" class="lang-btn" data-theme-option="light" aria-pressed="false" data-i18n="theme.light">{{t $.Locale "theme.light"}}</button>
-                <button type="button" class="lang-btn" data-theme-option="dark" aria-pressed="false" data-i18n="theme.dark">{{t $.Locale "theme.dark"}}</button>
+            <div class="menu-control-row">
+              <span class="menu-control-label" data-i18n="common.theme">{{t $.Locale "common.theme"}}</span>
+              <div class="segmented-switch segmented-compact" role="group" data-i18n-aria="common.theme" aria-label="{{t $.Locale "common.theme"}}">
+                <button type="button" class="segmented-btn active" data-theme-option="system" aria-pressed="true" data-i18n="theme.system">{{t $.Locale "theme.system"}}</button>
+                <button type="button" class="segmented-btn" data-theme-option="light" aria-pressed="false" data-i18n="theme.light">{{t $.Locale "theme.light"}}</button>
+                <button type="button" class="segmented-btn" data-theme-option="dark" aria-pressed="false" data-i18n="theme.dark">{{t $.Locale "theme.dark"}}</button>
               </div>
             </div>
             <div class="menu-sep"></div>
@@ -312,7 +313,7 @@
     </div>
     <div class="iosbk-topbar-meta">
       <div class="iosbk-row2-left">
-        <span class="iosbk-meta-status"><span id="autoDot" style="width:8px;height:8px;border-radius:50%;background:var(--iosbk-success);animation:iosbkpulse 1.6s ease-in-out infinite"></span><span id="autoText">{{t $.Locale "header.autoOn"}}</span><button id="autoToggle" type="button" onclick="toggleAutoRefresh()" style="background:none;border:0;color:var(--iosbk-brand);font-weight:600;cursor:pointer;font-size:var(--iosbk-text-xs);font-family:inherit;padding:0 0 0 2px">{{t $.Locale "header.pauseAuto"}}</button></span>
+        <span class="iosbk-meta-status"><span id="autoDot" style="width:8px;height:8px;border-radius:50%;background:var(--iosbk-success);animation:iosbkpulse 1.6s ease-in-out infinite"></span><span id="autoText">{{t $.Locale "header.autoOn"}}</span><button id="autoToggle" type="button" onclick="toggleAutoRefresh()" style="background:none;border:0;color:var(--iosbk-brand-text);font-weight:600;cursor:pointer;font-size:var(--iosbk-text-xs);font-family:inherit;padding:0 0 0 2px">{{t $.Locale "header.pauseAuto"}}</button></span>
       </div>
       <div class="iosbk-row2-right">
         <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
@@ -419,7 +420,7 @@
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center">
                 <div style="width:170px;min-width:140px"><div style="font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.minBattery">{{t $.Locale "bset.minBattery"}}</div><div style="font-size:var(--iosbk-text-xs);color:var(--iosbk-ink-muted);margin-top:2px;line-height:1.4" data-i18n="bset.minBatteryHint">{{t $.Locale "bset.minBatteryHint"}}</div></div>
-                <div style="flex:1;min-width:200px;max-width:340px;display:flex;align-items:center;gap:13px"><input type="range" min="0" max="100" value="{{$cfg.MinBatteryLevel}}" id="minBattery-{{$d.UDID}}" aria-label="{{t $.Locale "bset.minBattery"}}" data-i18n-aria="bset.minBattery" oninput="document.getElementById('minBatLabel-{{$d.UDID}}').textContent=this.value+'%'" class="iosbk-range"><span id="minBatLabel-{{$d.UDID}}" style="font-size:var(--iosbk-text-sm);font-weight:600;color:var(--iosbk-brand);width:42px;text-align:right">{{$cfg.MinBatteryLevel}}%</span></div>
+                <div style="flex:1;min-width:200px;max-width:340px;display:flex;align-items:center;gap:13px"><input type="range" min="0" max="100" value="{{$cfg.MinBatteryLevel}}" id="minBattery-{{$d.UDID}}" aria-label="{{t $.Locale "bset.minBattery"}}" data-i18n-aria="bset.minBattery" oninput="document.getElementById('minBatLabel-{{$d.UDID}}').textContent=this.value+'%'" class="iosbk-range"><span id="minBatLabel-{{$d.UDID}}" style="font-size:var(--iosbk-text-sm);font-weight:600;color:var(--iosbk-brand-text);width:42px;text-align:right">{{$cfg.MinBatteryLevel}}%</span></div>
               </div>
               <div style="display:flex;gap:18px;align-items:center;padding-top:2px">
                 <div style="width:170px;min-width:140px;font-size:var(--iosbk-text-sm);font-weight:600" data-i18n="bset.onlyCharging">{{t $.Locale "bset.onlyCharging"}}</div>
@@ -450,7 +451,7 @@
                 {{if $disc}}<div style="font-size:12px;color:var(--iosbk-teal);margin-top:6px;display:flex;align-items:center;gap:6px"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-search"></use></svg><span data-i18n="bset.discovered">{{t $.Locale "bset.discovered"}}</span>:&nbsp;<code class="iosbk-code">{{$disc}}</code></div>{{end}}
                 {{if not $d.IsOnline}}<div id="offlineHelp-{{$d.UDID}}" style="margin-top:9px;display:flex;gap:9px;align-items:flex-start;background:var(--iosbk-warning-soft);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);padding:10px 12px;font-size:12px;color:var(--iosbk-warning-ink);line-height:1.6"><svg class="ui-icon" style="margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg><span data-i18n="bset.offlineHelp">{{t $.Locale "bset.offlineHelp"}}</span></div>{{end}}
               </div>
-              <div style="display:flex;gap:9px;align-items:flex-start;font-size:12px;color:var(--iosbk-ink-secondary);background:var(--iosbk-surface);border:1px dashed var(--iosbk-border);border-radius:var(--iosbk-radius);padding:11px 13px;line-height:1.5"><svg class="ui-icon" style="color:var(--iosbk-brand);margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="bset.pairHint">{{t $.Locale "bset.pairHint"}}</span></div>
+              <div style="display:flex;gap:9px;align-items:flex-start;font-size:12px;color:var(--iosbk-ink-secondary);background:var(--iosbk-surface);border:1px dashed var(--iosbk-border);border-radius:var(--iosbk-radius);padding:11px 13px;line-height:1.5"><svg class="ui-icon" style="color:var(--iosbk-brand-text);margin-top:2px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="bset.pairHint">{{t $.Locale "bset.pairHint"}}</span></div>
               <div><button id="pairBtn-{{$d.UDID}}" type="button" onclick="pairDevice('{{$d.UDID}}')" class="iosbk-btn"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="{{if $d.IsOnline}}bset.repair{{else}}bset.pair{{end}}"></span></button></div>
 <div id="pairingResult-{{$d.UDID}}" class="hidden" role="status" aria-live="polite"></div><p data-group-dirty class="dirty-hint hidden" data-i18n="bset.unsaved">{{t $.Locale "bset.unsaved"}}</p><p data-group-error role="alert" class="console-error"></p><div class="history-actions"><button class="history-button" data-group-cancel><span data-i18n="history.cancel">{{t $.Locale "history.cancel"}}</span></button><button class="history-button primary" data-group-save><span data-i18n="bset.save">{{t $.Locale "bset.save"}}</span></button></div></section>
 <section id="setting-history-{{$d.UDID}}" class="hidden console-layer-body"><section id="historySettings-{{$d.UDID}}" class="history-settings" data-i18n-aria="history.policyTitle" aria-label="{{t $.Locale "history.policyTitle"}}"></section></section>
@@ -540,7 +541,7 @@
                   <button type="button" data-connection-action="{{$d.UDID}}" onclick="setEncryption('{{$d.UDID}}',false)" class="iosbk-btn" data-i18n="enc.disable">{{t $.Locale "enc.disable"}}</button>
                 </div>
                 <div style="font-size:12px;color:var(--iosbk-ink-muted);margin-top:6px" data-i18n="enc.disableHint">{{t $.Locale "enc.disableHint"}}</div>
-                <a data-i18n-href="enc.forgotUrl" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:6px;margin-top:9px;font-size:12px;color:var(--iosbk-brand);text-decoration:none;font-weight:600" href="{{t $.Locale "enc.forgotUrl"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-help"></use></svg><span data-i18n="enc.forgot">{{t $.Locale "enc.forgot"}}</span></a>
+                <a data-i18n-href="enc.forgotUrl" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:6px;margin-top:9px;font-size:12px;color:var(--iosbk-brand-text);text-decoration:none;font-weight:600" href="{{t $.Locale "enc.forgotUrl"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-help"></use></svg><span data-i18n="enc.forgot">{{t $.Locale "enc.forgot"}}</span></a>
               </div>
               <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--iosbk-border-subtle)">
                 <div style="font-size:13px;font-weight:600;margin-bottom:8px" data-i18n="enc.changeTitle">{{t $.Locale "enc.changeTitle"}}</div>
@@ -619,7 +620,7 @@
         {{if .ConnectorEnabled}}
         <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--iosbk-border)">
           <div style="font-size:12px;color:var(--iosbk-ink-muted);line-height:1.5" data-i18n="empty.s1remote">{{t $.Locale "empty.s1remote"}}</div>
-          <button type="button" onclick="openConnectorModal()" style="margin-top:7px;display:inline-flex;align-items:center;gap:6px;padding:0;border:0;background:none;color:var(--iosbk-brand);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer"><svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="empty.s1remoteAction">{{t $.Locale "empty.s1remoteAction"}}</span></button>
+          <button type="button" onclick="openConnectorModal()" style="margin-top:7px;display:inline-flex;align-items:center;gap:6px;padding:0;border:0;background:none;color:var(--iosbk-brand-text);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer"><svg class="ui-icon" style="width:14px;height:14px" aria-hidden="true"><use href="/static/ui-icons.svg#icon-pair"></use></svg><span data-i18n="empty.s1remoteAction">{{t $.Locale "empty.s1remoteAction"}}</span></button>
         </div>
         {{end}}
       </div>
@@ -762,7 +763,7 @@
           </button>
         </div>
         <div class="connector-pending-box" role="status" aria-live="polite">
-          <svg class="ui-icon spin" style="margin-top:2px;color:var(--iosbk-brand)" aria-hidden="true"><use href="/static/ui-icons.svg#icon-loader"></use></svg>
+          <svg class="ui-icon spin" style="margin-top:2px;color:var(--iosbk-brand-text)" aria-hidden="true"><use href="/static/ui-icons.svg#icon-loader"></use></svg>
           <div style="min-width:0;flex:1">
             <strong id="connectorPendingTitle" style="display:block;font-size:13px;color:var(--iosbk-ink)" data-i18n="connector.waitingConnect">{{t $.Locale "connector.waitingConnect"}}</strong>
             <span style="display:block;margin-top:3px;font-size:12px;color:var(--iosbk-ink-secondary)" data-i18n="connector.waitingTrustHint">{{t $.Locale "connector.waitingTrustHint"}}</span>

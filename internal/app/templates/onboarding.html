@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <script>try{var s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch(_){}</script>
   <meta name="theme-color" content="#EDF2F6">
+  <script>(function(){var s;try{s=localStorage.getItem('iosbk_theme');}catch(_){}var d=s==='dark'||(s!=='light'&&typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.querySelector('meta[name="color-scheme"]');if(m&&(s==='light'||s==='dark'))m.content=s;var t=document.querySelector('meta[name="theme-color"]');if(t)t.content=d?'#0D131B':'#EDF2F6';})();</script>
   <title data-i18n="page.onboarding">{{t $.Locale "page.onboarding"}}</title>
   <link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
   <link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
@@ -38,9 +38,9 @@
                   <span class="menu-lang-label">Language · 语言</span>
                   <div class="language-switch iosbk-lang-compact lang" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}"><button type="button" data-lang="en" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button><button type="button" data-lang="zh-CN" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button></div>
                 </div>
-                <div class="menu-lang-row">
-                  <span class="menu-lang-label" data-i18n="common.theme">{{t $.Locale "common.theme"}}</span>
-                  <div class="theme-switch iosbk-lang-compact" role="group" data-i18n-aria="common.theme" aria-label="{{t $.Locale "common.theme"}}"><button type="button" data-theme-option="system" class="lang-btn active" aria-pressed="true" data-i18n="theme.system">{{t $.Locale "theme.system"}}</button><button type="button" data-theme-option="light" class="lang-btn" aria-pressed="false" data-i18n="theme.light">{{t $.Locale "theme.light"}}</button><button type="button" data-theme-option="dark" class="lang-btn" aria-pressed="false" data-i18n="theme.dark">{{t $.Locale "theme.dark"}}</button></div>
+                <div class="menu-control-row">
+                  <span class="menu-control-label" data-i18n="common.theme">{{t $.Locale "common.theme"}}</span>
+                  <div class="segmented-switch segmented-compact" role="group" data-i18n-aria="common.theme" aria-label="{{t $.Locale "common.theme"}}"><button type="button" data-theme-option="system" class="segmented-btn active" aria-pressed="true" data-i18n="theme.system">{{t $.Locale "theme.system"}}</button><button type="button" data-theme-option="light" class="segmented-btn" aria-pressed="false" data-i18n="theme.light">{{t $.Locale "theme.light"}}</button><button type="button" data-theme-option="dark" class="segmented-btn" aria-pressed="false" data-i18n="theme.dark">{{t $.Locale "theme.dark"}}</button></div>
                 </div>
                 <div class="menu-sep"></div>
                 <a href="/" class="menu-item">
