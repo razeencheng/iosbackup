@@ -202,20 +202,22 @@ func TestDockerBuildAppliesLockedLibGlueTCPAutoTuningPatch(t *testing.T) {
 	}
 }
 
-func TestDockerBuildAppliesLockedAFCReceivePatch(t *testing.T) {
+func TestDockerBuildUsesUpstreamAFCReceiveFixWithoutObsoletePatch(t *testing.T) {
 	dockerfile := readRepoFile(t, "Dockerfile")
 	lock := readRepoFile(t, "third_party/components.lock.json")
-	patchPath := "third_party/patches/libimobiledevice/afc-return-after-receive-error.patch"
+	obsoletePatch := "third_party/patches/libimobiledevice/afc-return-after-receive-error.patch"
 
-	if !strings.Contains(dockerfile, "patch -p1 < /build/patches/libimobiledevice-afc-return-after-receive-error.patch") {
-		t.Fatal("Dockerfile must apply the locked libimobiledevice AFC receive patch")
+	if !strings.Contains(dockerfile, "ARG LIBIMD_REF=9d5151f2200f7cc52a2c243df30106b71dfca429") {
+		t.Fatal("Dockerfile must pin libimobiledevice to 9d5151f2200f7cc52a2c243df30106b71dfca429 (which includes upstream AFC receive fix 7b3a267)")
 	}
-	if !strings.Contains(lock, patchPath) {
-		t.Fatalf("component lock must record %s", patchPath)
+	if strings.Contains(dockerfile, "afc-return-after-receive-error.patch") {
+		t.Fatal("Dockerfile must not apply obsolete AFC receive patch after upgrading libimobiledevice")
 	}
-	patch := readRepoFile(t, patchPath)
-	if !strings.Contains(patch, "return err;") {
-		t.Fatal("AFC receive patch must return immediately after the failed receive")
+	if strings.Contains(lock, obsoletePatch) {
+		t.Fatalf("component lock must not list obsolete patch %s", obsoletePatch)
+	}
+	if _, err := os.Stat(repoTestPath(t, obsoletePatch)); !os.IsNotExist(err) {
+		t.Fatalf("obsolete patch %s should be removed", obsoletePatch)
 	}
 }
 

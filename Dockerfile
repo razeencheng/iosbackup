@@ -23,7 +23,7 @@ ARG LIBPLIST_REF=32428abacb909988e8e960a8845a6430b17b6a60
 ARG LIBGLUE_REF=da770a7687f35fbb981db4d7b47b1b032cd5c2c7
 ARG LIBUSBMUXD_REF=93eb168bf6b07472d17781328c21df0c60300524
 ARG LIBTATSU_REF=60a39f36d719344360ec2e87563ed43f61f0530f
-ARG LIBIMD_REF=fa0f79190142bc309307967c058f89c1b36eb6b8
+ARG LIBIMD_REF=9d5151f2200f7cc52a2c243df30106b71dfca429
 ARG LIBGENERAL_REF=81e4636784f1bc3fda6a90911fc15bf529975577
 ARG USBMUXD2_REF=744c46fc7faf61ed87b38bc97b1ac793d50e163d
 ARG NETMUXD_REF=ac8da97420c2ab1f05efcf62b3c7aa0f9c596336
@@ -99,13 +99,11 @@ RUN git clone https://github.com/libimobiledevice/libtatsu.git && \
     make && \
     make install
 
-# Clone and build libimobiledevice (master 以支持 iPadOS 26)
-COPY third_party/patches/libimobiledevice/afc-return-after-receive-error.patch /build/patches/libimobiledevice-afc-return-after-receive-error.patch
+# Clone and build libimobiledevice (master 以支持 iPadOS 26；9d5151f 已包含上游 AFC 接收错误修复)
 COPY third_party/patches/libimobiledevice/backup-activity-records.patch /build/patches/libimobiledevice-backup-activity-records.patch
 ARG LIBIMD_REF
 RUN git clone https://github.com/libimobiledevice/libimobiledevice.git && \
     cd libimobiledevice && { [ -z "$LIBIMD_REF" ] || git checkout "$LIBIMD_REF"; } && \
-    patch -p1 < /build/patches/libimobiledevice-afc-return-after-receive-error.patch && \
     patch -p1 < /build/patches/libimobiledevice-backup-activity-records.patch && \
     ./autogen.sh --without-cython && \
     make && \
