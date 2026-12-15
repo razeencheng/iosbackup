@@ -1,6 +1,6 @@
 'use strict';
-const assert=require('node:assert/strict'),vm=require('node:vm');
-const {boot,dom,pageScript,catalogs}=require('./i18n-test-helpers');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {boot,dom,pageScript,catalogs,apiCatalog,root}=require('./i18n-test-helpers');
 const app=boot(),ui=dom(app);
 vm.runInContext(pageScript('index.html'),app.context);
 ui.get('card-A').setAttribute('data-udid-card','A');
@@ -88,3 +88,141 @@ assert.equal(ui.get('bkprogress-status-A').classList.contains('hidden'),true,'ma
 render({...receiving,state:'failed'},{backup_state:'failed',backing_up:false,backup_job_active:false,auto_backup_hold:true});
 assert.equal(ui.get('bkprogress-status-A').classList.contains('hidden'),false,'actual failures must remain visible even while held');
 console.log('progress snapshots update only changed values; waits, locale changes and local/phone scopes remain distinct');
+
+// ---- Onboarding wizard step 4 backup progress behavior ----
+const guideApp=boot({stored:{iosbk_guide_wifi:'done',iosbk_guide_udid:'U-1',iosbk_guide_step:'3'},timezone:'Asia/Shanghai'}),guideUI=dom(guideApp);
+guideApp.api.register(apiCatalog);
+guideApp.api.setLocale('en');
+guideApp.document.querySelector=selector=>guideUI.get(selector);
+const guideEvents=[];
+guideApp.context.EventSource=class{constructor(){guideEvents.push(this);}close(){}};
+vm.runInContext(fs.readFileSync(path.join(root,'static/backup-progress.js'),'utf8'),guideApp.context);
+guideApp.context.IOSBKBackupProgress=guideApp.window.IOSBKBackupProgress;
+vm.runInContext(fs.readFileSync(path.join(root,'static/onboarding.js'),'utf8'),guideApp.context);
+
+function pushGuide(device,extraDevices=[]) {
+ const payload={devices:[device,...extraDevices],backup_in_progress:device.backing_up?1:0,timezone:'Asia/Shanghai'};
+ guideEvents.at(-1).onmessage({data:JSON.stringify(payload)});
+}
+const guideBase={udid:'U-1',name:'My iPhone',device_type:'iPhone',conn:'usb',online:true,battery:88,pairing_state:'paired',backing_up:true,backup_job_id:'job-1',backup_state:'starting'};
+
+// 1) Starting without progress falls back to indeterminate track and no fake percentage.
+pushGuide({...guideBase,backup_progress:null});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'preparing');
+assert.equal(guideUI.get('backupTitle').textContent,catalogs.en['progress.preparingTitle']);
+assert.equal(guideUI.get('backupDetail').textContent,catalogs.en['progress.preparingSubtitle']);
+assert.equal(guideUI.get('backupProgressValue').hidden,true);
+assert.equal(guideUI.get('backupMotion').hidden,false);
+assert.equal(guideUI.get('backupMotion').classList.contains('indeterminate'),true);
+assert.equal(guideUI.get('backupMotion').getAttribute('aria-valuenow'),null);
+assert.equal(guideUI.get('backupCurrentFile').hidden,true);
+assert.equal(guideUI.get('backupProgressMeta').hidden,false);
+assert.equal(guideUI.get('backupProgressActivity').textContent,catalogs.en['progress.noActivity']);
+assert.equal(guideUI.get('backupAuth').hidden,false);
+
+// 2) Starting ignores stale terminal progress from a previous run.
+pushGuide({...guideBase,backup_state:'starting',backup_progress:{state:'completed',phase:'completed',overall_percent:100}});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'preparing');
+assert.equal(guideUI.get('backupProgressValue').hidden,true);
+assert.equal(guideUI.get('backupMotion').classList.contains('indeterminate'),true);
+
+// 3) Running with determinate overall percent, current file transfer, and last activity time.
+const guideTransfer={state:'running',phase:'receiving',overall_percent:42.3,current_bytes:14400000000,current_total_bytes:25900000000,current_file_percent:55.6,last_activity_at:'2026-12-15T05:30:00+08:00'};
+pushGuide({...guideBase,backup_state:'running',backup_progress:guideTransfer});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'transferring');
+assert.equal(guideUI.get('backupTitle').textContent,catalogs.en['progress.runningTitle']);
+assert.equal(guideUI.get('backupDetail').textContent,catalogs.en['progress.overallSubtitle']);
+assert.equal(guideUI.get('backupProgressValue').hidden,false);
+assert.equal(guideUI.get('backupProgressValue').textContent,'42.3%');
+assert.equal(guideUI.get('backupMotion').hidden,false);
+assert.equal(guideUI.get('backupMotion').classList.contains('indeterminate'),false);
+assert.equal(guideUI.get('backupMotion').getAttribute('aria-valuenow'),'42.3');
+assert.equal(guideUI.get('backupProgressFill').style.width,'42.3%');
+assert.equal(guideUI.get('backupCurrentFile').hidden,false);
+assert.equal(guideUI.get('backupCurrentFileValue').textContent,'14.4 GB / 25.9 GB · 55.6%');
+assert.equal(guideUI.get('backupProgressHint').textContent,catalogs.en['progress.runningHint']);
+assert.ok(guideUI.get('backupProgressActivity').textContent.startsWith(catalogs.en['progress.lastActivity']));
+assert.ok(guideUI.get('backupProgressActivity').textContent.includes('05:30'));
+assert.equal(guideUI.get('backupAuth').hidden,false);
+
+// 4) Brief device wait keeps overall percent and file row slot without stale byte counts.
+pushGuide({...guideBase,backup_state:'running',backup_progress:{...guideTransfer,phase:'waiting_device'}});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'waiting-device');
+assert.equal(guideUI.get('backupProgressValue').textContent,'42.3%');
+assert.equal(guideUI.get('backupCurrentFile').hidden,false);
+assert.equal(guideUI.get('backupCurrentFileValue').textContent,catalogs.en['progress.fileWaiting']);
+
+// 5) Waiting for authorization uses warning tone and avoids duplicate amber auth callout.
+pushGuide({...guideBase,backup_job_id:'job-auth',backup_state:'running',backup_progress:{state:'running',phase:'waiting_authorization'}});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'waiting-authorization');
+assert.equal(guideUI.get('backupMotion').classList.contains('indeterminate'),false);
+assert.equal(guideUI.get('backupProgressMeta').className,'backup-progress-meta warning');
+assert.equal(guideUI.get('backupProgressHint').textContent,catalogs.en['progress.waitingAuthorizationHint']);
+assert.equal(guideUI.get('backupCurrentFile').hidden,true,'new job must not inherit previous file slot');
+assert.equal(guideUI.get('backupAuth').hidden,true,'authorization phase avoids duplicate amber callout');
+
+// 6) Local preparation stage shows local progress and hides phone authorization callout.
+pushGuide({...guideBase,backup_job_id:'job-local',backup_state:'running',backup_progress:{state:'preparing',phase:'local_copying',local:{phase:'copying',bytes:500000000,total_bytes:1000000000,totals_known:true,mode:'copy'}}});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'local-copying');
+assert.equal(guideUI.get('backupProgressValue').textContent,'50%');
+assert.equal(guideUI.get('backupMotion').getAttribute('aria-label'),catalogs.en['progress.localAria']);
+assert.ok(guideUI.get('backupProgressActivity').textContent.includes('500 MB / 1 GB'));
+assert.equal(guideUI.get('backupAuth').hidden,true);
+
+// 6b) Local preparation failure/cancellation keeps local scope and never resurfaces phone authorization.
+for(const [phase,tone,hintKey] of [['failed','error','progress.localFailedHint'],['cancelled','warning','progress.localCancelledHint']]) {
+ pushGuide({...guideBase,backup_job_id:'job-local-'+phase,backup_state:'starting',backup_progress:{state:'preparing',phase:'local_'+phase,local:{phase,bytes:500000000,total_bytes:1000000000,totals_known:true,mode:'copy'}}});
+ assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'local-'+phase);
+ assert.equal(guideUI.get('backupTitle').textContent,catalogs.en['progress.local.'+phase]);
+ assert.equal(guideUI.get('backupDetail').textContent,catalogs.en['progress.localSubtitle']);
+ assert.equal(guideUI.get('backupProgressHint').textContent,catalogs.en[hintKey]);
+ assert.equal(guideUI.get('backupMotion').classList.contains('indeterminate'),false);
+ assert.equal(guideUI.get('backupProgressMeta').className,'backup-progress-meta '+tone);
+ assert.equal(guideUI.get('backupAuth').hidden,true);
+}
+
+// 6c) Stopping preserves progress scope subtitle without duplicating control.stoppingHint.
+pushGuide({...guideBase,backup_job_id:'job-stop-local',backup_state:'stopping',backup_progress:{state:'preparing',phase:'local_copying',local:{phase:'copying',bytes:2000,total_bytes:8000,totals_known:true,mode:'copy'}}});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'stopping');
+assert.equal(guideUI.get('backupTitle').textContent,catalogs.en['control.stopping']);
+assert.equal(guideUI.get('backupDetail').hidden,false);
+assert.equal(guideUI.get('backupDetail').textContent,catalogs.en['progress.localSubtitle']);
+assert.equal(guideUI.get('backupProgressValue').textContent,'25%');
+assert.equal(guideUI.get('backupProgressHint').textContent,catalogs.en['control.stoppingHint']);
+assert.ok(guideUI.get('backupProgressActivity').textContent.includes('2 kB / 8 kB'));
+assert.equal(guideUI.get('startBackup').disabled,true);
+
+pushGuide({...guideBase,backup_job_id:'job-stop-phone',backup_state:'stopping',backup_progress:{state:'running',phase:'receiving',overall_percent:34.5,last_activity_at:'2026-12-15T05:30:00+08:00'}});
+assert.equal(guideUI.get('backupDetail').hidden,false);
+assert.equal(guideUI.get('backupDetail').textContent,catalogs.en['progress.overallSubtitle']);
+assert.equal(guideUI.get('backupProgressValue').textContent,'34.5%');
+assert.equal(guideUI.get('backupProgressHint').textContent,catalogs.en['control.stoppingHint']);
+
+pushGuide({...guideBase,backup_job_id:'job-stop-none',backup_state:'stopping',backup_progress:{state:'preparing',phase:'preparing'}});
+assert.equal(guideUI.get('backupDetail').hidden,true,'stopping without measured progress must not duplicate stoppingHint');
+assert.equal(guideUI.get('backupMotion').hidden,true);
+assert.equal(guideUI.get('backupProgressHint').textContent,catalogs.en['control.stoppingHint']);
+
+// 7) Live language switch relocalizes active progress labels, hints, and activity text.
+pushGuide({...guideBase,backup_job_id:'job-1',backup_state:'running',backup_progress:guideTransfer});
+guideApp.api.setLocale('zh-CN');
+assert.equal(guideUI.get('backupTitle').textContent,catalogs['zh-CN']['progress.runningTitle']);
+assert.equal(guideUI.get('backupDetail').textContent,catalogs['zh-CN']['progress.overallSubtitle']);
+assert.equal(guideUI.get('backupProgressHint').textContent,catalogs['zh-CN']['progress.runningHint']);
+assert.ok(guideUI.get('backupProgressActivity').textContent.startsWith(catalogs['zh-CN']['progress.lastActivity']));
+assert.equal(guideUI.get('backupCurrentFileValue').textContent,'14.4 GB / 25.9 GB · 55.6%');
+
+// 8) Terminal states hide active progress controls and reset file slot tracking.
+pushGuide({...guideBase,backup_state:'succeeded',backing_up:false,last_backup:'2026-12-15 05:35',last_backup_at:'2026-12-15T05:35:00+08:00',backup_progress:{state:'completed',phase:'completed',overall_percent:100}});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),null);
+assert.equal(guideUI.get('backupProgressValue').hidden,true);
+assert.equal(guideUI.get('backupMotion').hidden,true);
+assert.equal(guideUI.get('backupCurrentFile').hidden,true);
+assert.equal(guideUI.get('backupProgressMeta').hidden,true);
+assert.equal(guideUI.get('backupSuccess').hidden,false);
+
+pushGuide({...guideBase,backup_job_id:'job-2',backup_state:'running',backup_progress:{state:'running',phase:'receiving',overall_percent:12}});
+assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'overall-only');
+assert.equal(guideUI.get('backupCurrentFile').hidden,true,'next backup starts without stale file progress row');
+assert.equal(guideUI.get('backupProgressValue').textContent,'12%');
+console.log('onboarding wizard step 4 displays shared backup progress, current file, activity time, and locale updates');
