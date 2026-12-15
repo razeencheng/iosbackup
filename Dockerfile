@@ -24,6 +24,7 @@ ARG LIBGLUE_REF=da770a7687f35fbb981db4d7b47b1b032cd5c2c7
 ARG LIBUSBMUXD_REF=93eb168bf6b07472d17781328c21df0c60300524
 ARG LIBTATSU_REF=60a39f36d719344360ec2e87563ed43f61f0530f
 ARG LIBIMD_REF=9d5151f2200f7cc52a2c243df30106b71dfca429
+ARG LIBIMD_ENABLE_DEBUG=0
 ARG LIBGENERAL_REF=81e4636784f1bc3fda6a90911fc15bf529975577
 ARG USBMUXD2_REF=744c46fc7faf61ed87b38bc97b1ac793d50e163d
 ARG NETMUXD_REF=ac8da97420c2ab1f05efcf62b3c7aa0f9c596336
@@ -104,14 +105,22 @@ COPY third_party/patches/libimobiledevice/backup-activity-records.patch /build/p
 COPY third_party/patches/libimobiledevice/mobilebackup2-hello-cleanup.patch /build/patches/libimobiledevice-mobilebackup2-hello-cleanup.patch
 COPY third_party/patches/libimobiledevice/backup-client-initialization.patch /build/patches/libimobiledevice-backup-client-initialization.patch
 COPY third_party/patches/libimobiledevice/backup-handshake-diagnostics.patch /build/patches/libimobiledevice-backup-handshake-diagnostics.patch
+# 可选诊断开关（默认 0，发布镜像不编译 debug 输出）；
+# 上游 configure.ac 只要传入 --enable-debug 或 --disable-debug 都会启用 debug，
+# 因此必须通过显式 case 分支在 0 时完全不传该参数。
 ARG LIBIMD_REF
+ARG LIBIMD_ENABLE_DEBUG
 RUN git clone https://github.com/libimobiledevice/libimobiledevice.git && \
     cd libimobiledevice && { [ -z "$LIBIMD_REF" ] || git checkout "$LIBIMD_REF"; } && \
     patch -p1 < /build/patches/libimobiledevice-backup-activity-records.patch && \
     patch -p1 < /build/patches/libimobiledevice-mobilebackup2-hello-cleanup.patch && \
     patch -p1 < /build/patches/libimobiledevice-backup-client-initialization.patch && \
     patch -p1 < /build/patches/libimobiledevice-backup-handshake-diagnostics.patch && \
-    ./autogen.sh --without-cython && \
+    case "${LIBIMD_ENABLE_DEBUG:-0}" in \
+        0) ./autogen.sh --without-cython ;; \
+        1) ./autogen.sh --without-cython --enable-debug ;; \
+        *) echo "Invalid LIBIMD_ENABLE_DEBUG: ${LIBIMD_ENABLE_DEBUG}" >&2; exit 1 ;; \
+    esac && \
     make && \
     make install
 
