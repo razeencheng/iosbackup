@@ -111,6 +111,8 @@ third_party/licenses/Unicode-3.0.txt
 third_party/licenses/Unlicense.txt
 third_party/patches/libimobiledevice-glue/linux-tcp-autotuning.patch
 third_party/patches/libimobiledevice/backup-activity-records.patch
+third_party/patches/libimobiledevice/mobilebackup2-hello-cleanup.patch
+third_party/patches/libimobiledevice/backup-client-initialization.patch
 third_party/patches/netmuxd/heartbeat-reconnect-after-sleep.patch
 third_party/patches/netmuxd/observability.patch
 third_party/patches/netmuxd/restore-helper-binaries.patch
