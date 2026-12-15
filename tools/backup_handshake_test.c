@@ -68,6 +68,9 @@ static struct {
 	int np_new_calls;
 	int np_cb_calls;
 	int np_obs_calls;
+	int np_seq;
+	int np_obs_order;
+	int np_cb_order;
 	int np_post_calls;
 	int np_frees;
 	int afc_new_calls;
@@ -189,14 +192,16 @@ np_error_t test_np_set_notify_callback(np_client_t client, np_notify_cb_t notify
 	(void)user_data;
 	assert(client == (np_client_t)&fake_np_sentinel);
 	st.np_cb_calls++;
+	st.np_cb_order = ++st.np_seq;
 	return st.np_cb_ret;
 }
 
 np_error_t test_np_observe_notifications(np_client_t client, const char **notification_spec)
 {
-	(void)notification_spec;
+	assert(notification_spec != NULL && notification_spec[0] != NULL);
 	assert(client == (np_client_t)&fake_np_sentinel);
 	st.np_obs_calls++;
+	st.np_obs_order = ++st.np_seq;
 	return st.np_obs_ret;
 }
 
@@ -246,9 +251,8 @@ mobilebackup2_error_t test_mobilebackup2_client_new(idevice_t device, lockdownd_
 
 mobilebackup2_error_t test_mobilebackup2_version_exchange(mobilebackup2_client_t client, double local_versions[], char count, double *remote_version)
 {
-	(void)local_versions;
-	(void)count;
 	assert(client == (mobilebackup2_client_t)&fake_mb2_sentinel);
+	assert(count == 2 && local_versions[0] == 2.0 && local_versions[1] == 2.1);
 	st.mb2_hello_calls++;
 	if (st.mb2_hello_ret == MOBILEBACKUP2_E_SUCCESS && remote_version) {
 		*remote_version = st.mb2_remote_version;
@@ -263,13 +267,16 @@ mobilebackup2_error_t test_mobilebackup2_client_free(mobilebackup2_client_t clie
 	return MOBILEBACKUP2_E_SUCCESS;
 }
 
-static int run_init_capturing_stderr(int cmd, char *errbuf, size_t errbuf_len,
+static int run_init_capturing_io(int cmd, char *outbuf, size_t outbuf_len, char *errbuf, size_t errbuf_len,
 	np_client_t *np_out, afc_client_t *afc_out, mobilebackup2_client_t *mb2_out, double *remote_ver)
 {
-	FILE *capture = tmpfile();
-	assert(capture);
-	int saved = dup(STDERR_FILENO);
-	assert(saved >= 0 && dup2(fileno(capture), STDERR_FILENO) >= 0);
+	FILE *cap_out = tmpfile();
+	FILE *cap_err = tmpfile();
+	assert(cap_out && cap_err);
+	int saved_out = dup(STDOUT_FILENO);
+	int saved_err = dup(STDERR_FILENO);
+	assert(saved_out >= 0 && dup2(fileno(cap_out), STDOUT_FILENO) >= 0);
+	assert(saved_err >= 0 && dup2(fileno(cap_err), STDERR_FILENO) >= 0);
 
 	lockdownd_client_t lockdown = (lockdownd_client_t)&fake_lockdown_sentinel;
 	*np_out = NULL;
@@ -278,20 +285,33 @@ static int run_init_capturing_stderr(int cmd, char *errbuf, size_t errbuf_len,
 	int rc = iosbk_init_backup_services((idevice_t)&fake_device_sentinel, &lockdown, cmd, np_out, afc_out, mb2_out, remote_ver);
 	assert(lockdown == NULL);
 
+	fflush(stdout);
 	fflush(stderr);
-	rewind(capture);
-	memset(errbuf, 0, errbuf_len);
-	size_t n = fread(errbuf, 1, errbuf_len - 1, capture);
-	errbuf[n] = '\0';
+	rewind(cap_out);
+	rewind(cap_err);
+	if (outbuf && outbuf_len > 0) {
+		memset(outbuf, 0, outbuf_len);
+		size_t n = fread(outbuf, 1, outbuf_len - 1, cap_out);
+		outbuf[n] = '\0';
+	}
+	if (errbuf && errbuf_len > 0) {
+		memset(errbuf, 0, errbuf_len);
+		size_t n = fread(errbuf, 1, errbuf_len - 1, cap_err);
+		errbuf[n] = '\0';
+	}
 
-	assert(dup2(saved, STDERR_FILENO) >= 0);
-	close(saved);
-	fclose(capture);
+	assert(dup2(saved_out, STDOUT_FILENO) >= 0);
+	assert(dup2(saved_err, STDERR_FILENO) >= 0);
+	close(saved_out);
+	close(saved_err);
+	fclose(cap_out);
+	fclose(cap_err);
 	return rc;
 }
 
 int main(void)
 {
+	char outbuf[4096];
 	char errbuf[4096];
 	np_client_t np = NULL;
 	afc_client_t afc = NULL;
@@ -309,7 +329,7 @@ int main(void)
 	for (size_t i = 0; i < sizeof(mb2_errors) / sizeof(mb2_errors[0]); i++) {
 		reset_state();
 		st.mb2_new_ret = mb2_errors[i];
-		int rc = run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver);
+		int rc = run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver);
 		assert(rc == -1);
 		assert(st.mb2_new_calls == 1);
 		assert(st.mb2_hello_calls == 0);
@@ -325,7 +345,7 @@ int main(void)
 	/* 2. mobilebackup2_client_new returning SUCCESS with NULL output is handled safely. */
 	reset_state();
 	st.mb2_new_leave_null = 1;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(st.mb2_hello_calls == 0);
 	assert(st.service_allocs == st.service_frees);
 	assert(st.lockdown_frees == 1 && st.np_frees == 1 && st.afc_frees == 1 && st.mb2_frees == 0);
@@ -336,70 +356,94 @@ int main(void)
 	for (size_t i = 0; i < sizeof(hello_errors) / sizeof(hello_errors[0]); i++) {
 		reset_state();
 		st.mb2_hello_ret = hello_errors[i];
-		assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+		assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 		assert(st.mb2_hello_calls == 1);
 		assert(st.service_allocs == st.service_frees);
 		assert(st.lockdown_frees == 1 && st.np_frees == 1 && st.afc_frees == 1 && st.mb2_frees == 1);
 	}
 
-	/* 4. Full success path for CMD_BACKUP. */
+	/* 4. Full success path for CMD_BACKUP observes notifications BEFORE starting callback thread. */
 	reset_state();
 	remote_ver = 0.0;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
 	assert(st.mb2_hello_calls == 1);
 	assert(remote_ver == 2.1);
+	assert(st.np_obs_order == 1 && st.np_cb_order == 2);
 	assert(st.service_allocs == st.service_frees && st.service_frees == 3);
 	assert(st.lockdown_frees == 1 && st.np_frees == 0 && st.afc_frees == 0 && st.mb2_frees == 0);
 	assert(np != NULL && afc != NULL && mb2 != NULL);
 
 	/* 5. CMD_INFO skips AFC cleanly. */
 	reset_state();
-	assert(run_init_capturing_stderr(CMD_INFO, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+	assert(run_init_capturing_io(CMD_INFO, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
 	assert(st.afc_new_calls == 0 && afc == NULL && np != NULL && mb2 != NULL);
 	assert(st.service_allocs == st.service_frees && st.service_frees == 2);
 
-	/* 6. NP initialization failures (port=0, client_new, callback, observe). */
+	/* 6. CMD_BACKUP NP initialization failures fail fast (port=0, client_new, observe, callback). */
 	reset_state();
 	st.np_port = 0;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(st.np_new_calls == 0 && st.service_allocs == st.service_frees && st.lockdown_frees == 1);
+	assert(strstr(outbuf, ": Success") == NULL);
 
 	reset_state();
 	st.np_new_ret = NP_E_CONN_FAILED;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
-	assert(st.np_cb_calls == 0 && st.afc_new_calls == 0 && st.service_allocs == st.service_frees && st.lockdown_frees == 1);
-
-	reset_state();
-	st.np_cb_ret = NP_E_UNKNOWN_ERROR;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
-	assert(st.np_obs_calls == 0 && st.np_frees == 1 && st.lockdown_frees == 1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(st.np_obs_calls == 0 && st.np_cb_calls == 0 && st.afc_new_calls == 0 && st.service_allocs == st.service_frees && st.lockdown_frees == 1);
 
 	reset_state();
 	st.np_obs_ret = NP_E_UNKNOWN_ERROR;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
-	assert(st.afc_new_calls == 0 && st.np_frees == 1 && st.lockdown_frees == 1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(st.np_obs_calls == 1 && st.np_cb_calls == 0 && st.afc_new_calls == 0 && st.np_frees == 1 && st.lockdown_frees == 1);
+
+	reset_state();
+	st.np_cb_ret = NP_E_UNKNOWN_ERROR;
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(st.np_obs_calls == 1 && st.np_cb_calls == 1 && st.afc_new_calls == 0 && st.np_frees == 1 && st.lockdown_frees == 1);
+
+	/* 6b. Read-only CMD_INFO / CMD_LIST tolerate NP client/observe/callback failure safely. */
+	int ro_cmds[] = { CMD_INFO, CMD_LIST };
+	for (size_t i = 0; i < sizeof(ro_cmds) / sizeof(ro_cmds[0]); i++) {
+		reset_state();
+		st.np_new_ret = NP_E_CONN_FAILED;
+		assert(run_init_capturing_io(ro_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+		assert(np == NULL && afc == NULL && mb2 != NULL && st.np_frees == 0 && st.service_allocs == st.service_frees);
+
+		reset_state();
+		st.np_obs_ret = NP_E_UNKNOWN_ERROR;
+		assert(run_init_capturing_io(ro_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+		assert(np == NULL && afc == NULL && mb2 != NULL && st.np_frees == 1 && st.np_cb_calls == 0);
+
+		reset_state();
+		st.np_cb_ret = NP_E_UNKNOWN_ERROR;
+		assert(run_init_capturing_io(ro_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+		assert(np == NULL && afc == NULL && mb2 != NULL && st.np_frees == 1 && st.np_obs_calls == 1);
+	}
 
 	/* 7. AFC initialization failures (NULL descriptor, port=0, client_new error). */
 	reset_state();
 	st.afc_null_service = 1;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(st.afc_new_calls == 0 && st.mb2_new_calls == 0 && st.np_frees == 1 && st.lockdown_frees == 1);
+	assert(strstr(outbuf, ": Success") == NULL);
 
 	reset_state();
 	st.afc_port = 0;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(st.afc_new_calls == 0 && st.service_allocs == st.service_frees && st.np_frees == 1 && st.lockdown_frees == 1);
+	assert(strstr(outbuf, ": Success") == NULL);
 
 	reset_state();
 	st.afc_new_ret = AFC_E_MUX_ERROR;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(st.mb2_new_calls == 0 && st.service_allocs == st.service_frees && st.np_frees == 1 && st.lockdown_frees == 1);
 
-	/* 8. MB2 StartService port=0 frees descriptor and does not call mobilebackup2_client_new. */
+	/* 8. MB2 StartService port=0 frees descriptor, avoids ": Success", and skips mobilebackup2_client_new. */
 	reset_state();
 	st.mb2_port = 0;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(st.mb2_new_calls == 0 && st.service_allocs == st.service_frees && st.lockdown_frees == 1 && st.np_frees == 1 && st.afc_frees == 1);
+	assert(strstr(outbuf, ": Success") == NULL);
 
 	/* 9. do_post_notification initializes np=NULL and ignores failed np_client_new safely. */
 	reset_state();
@@ -412,19 +456,21 @@ int main(void)
 	unsetenv("IOSBK_BACKUP_DIAG");
 	reset_state();
 	st.mb2_new_ret = MOBILEBACKUP2_E_RECEIVE_TIMEOUT;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG") == NULL);
 
-	/* 11. Diagnostics enabled for CMD_BACKUP emit fixed-format non-sensitive stage records. */
+	/* 11. Diagnostics enabled for CMD_BACKUP emit fixed-format non-sensitive stage records including lockdown_release begin. */
 	assert(setenv("IOSBK_BACKUP_DIAG", "1", 1) == 0);
 	reset_state();
 	st.mb2_ssl = 1;
 	st.mb2_new_ret = MOBILEBACKUP2_E_RECEIVE_TIMEOUT;
-	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=notification_proxy domain=np result=ok code=0") != NULL);
 	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=afc_init domain=afc result=ok code=0") != NULL);
 	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=ok code=0 ssl_requested=1") != NULL);
-	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=ok code=0") != NULL);
+	const char *rel_begin = strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=begin code=0");
+	const char *rel_ok = strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=ok code=0");
+	assert(rel_begin != NULL && rel_ok != NULL && rel_begin < rel_ok);
 	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=begin code=0 ssl_requested=1") != NULL);
 	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=error code=-5 ssl_requested=1") != NULL);
 	assert(strstr(errbuf, "EscrowBag") == NULL && strstr(errbuf, "HostID") == NULL);
@@ -432,7 +478,7 @@ int main(void)
 	/* 12. CMD_INFO must NOT emit IOSBK_BACKUP_DIAG even if IOSBK_BACKUP_DIAG=1 is present. */
 	reset_state();
 	st.mb2_new_ret = MOBILEBACKUP2_E_RECEIVE_TIMEOUT;
-	assert(run_init_capturing_stderr(CMD_INFO, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(run_init_capturing_io(CMD_INFO, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG") == NULL);
 	unsetenv("IOSBK_BACKUP_DIAG");
 

@@ -1,14 +1,16 @@
 From: iosbackup maintainers
 Subject: idevicebackup2: check service client initialization and clean up resources
 
-Check mobilebackup2_client_new(), np_client_new()/callback/observe, and
-afc_client_new() results so initialization failures are not masked as
-MOBILEBACKUP2_E_INVALID_ARG (-1) or skipped silently. Also initialize
-np in do_post_notification() and free service descriptors on every path.
+Check mobilebackup2_client_new(), notification_proxy, and AFC client
+initialization results so lower-layer errors are not masked as -1
+(MOBILEBACKUP2_E_INVALID_ARG) during version exchange; observe NP
+notifications before starting the callback thread; tolerate NP client
+setup failures on read-only info/list commands; initialize np in
+do_post_notification(); and free service descriptors on every path.
 
 
 diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
-index 8c1c821..c2c956d 100644
+index 8c1c821..db73388 100644
 --- a/tools/idevicebackup2.c
 +++ b/tools/idevicebackup2.c
 @@ -690,7 +690,7 @@ static int mb2_status_check_snapshot_state(const char *path, const char *udid, c
@@ -20,7 +22,7 @@ index 8c1c821..c2c956d 100644
  
  	lockdownd_client_t lockdown = NULL;
  
-@@ -699,11 +699,11 @@ static void do_post_notification(idevice_t device, const char *notification)
+@@ -699,14 +699,15 @@ static void do_post_notification(idevice_t device, const char *notification)
  	}
  
  	lockdownd_error_t ldret = lockdownd_start_service(lockdown, NP_SERVICE_NAME, &service);
@@ -34,8 +36,13 @@ index 8c1c821..c2c956d 100644
 +			np = NULL;
  		}
  	} else {
- 		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(ldret));
-@@ -1741,6 +1741,140 @@ static void print_usage(int argc, char **argv, int is_error)
+-		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(ldret));
++		lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(start_err));
+ 	}
+ 
+ 	if (service) {
+@@ -1741,6 +1742,162 @@ static void print_usage(int argc, char **argv, int is_error)
  	);
  }
  
@@ -61,6 +68,7 @@ index 8c1c821..c2c956d 100644
 +	/* start notification_proxy */
 +	ldret = lockdownd_start_service(*lockdown_io, NP_SERVICE_NAME, &service);
 +	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
++		int np_strict = (cmd != CMD_INFO && cmd != CMD_LIST);
 +		np_error_t npret = np_client_new(device, service, np_out);
 +		lockdownd_service_descriptor_free(service);
 +		service = NULL;
@@ -69,29 +77,48 @@ index 8c1c821..c2c956d 100644
 +				npret = NP_E_UNKNOWN_ERROR;
 +			}
 +			fprintf(stderr, "ERROR: Could not initialize service %s, error code %d\n", NP_SERVICE_NAME, npret);
-+			goto fail;
-+		}
-+		npret = np_set_notify_callback(*np_out, notify_cb, NULL);
-+		if (npret != NP_E_SUCCESS) {
-+			fprintf(stderr, "ERROR: Could not set notify callback for %s, error code %d\n", NP_SERVICE_NAME, npret);
-+			goto fail;
-+		}
-+		const char *noties[7] = {
-+			NP_SYNC_CANCEL_REQUEST,
-+			NP_SYNC_SUSPEND_REQUEST,
-+			NP_SYNC_RESUME_REQUEST,
-+			NP_BACKUP_DOMAIN_CHANGED,
-+			"com.apple.LocalAuthentication.ui.presented",
-+			"com.apple.LocalAuthentication.ui.dismissed",
-+			NULL
-+		};
-+		npret = np_observe_notifications(*np_out, noties);
-+		if (npret != NP_E_SUCCESS) {
-+			fprintf(stderr, "ERROR: Could not observe notifications on %s, error code %d\n", NP_SERVICE_NAME, npret);
-+			goto fail;
++			if (*np_out) {
++				np_client_free(*np_out);
++				*np_out = NULL;
++			}
++			if (np_strict) {
++				goto fail;
++			}
++		} else {
++			/* Register notifications before spawning the callback receive thread so
++			 * np_observe_notifications() does not contend with the receiver loop lock. */
++			const char *noties[7] = {
++				NP_SYNC_CANCEL_REQUEST,
++				NP_SYNC_SUSPEND_REQUEST,
++				NP_SYNC_RESUME_REQUEST,
++				NP_BACKUP_DOMAIN_CHANGED,
++				"com.apple.LocalAuthentication.ui.presented",
++				"com.apple.LocalAuthentication.ui.dismissed",
++				NULL
++			};
++			npret = np_observe_notifications(*np_out, noties);
++			if (npret != NP_E_SUCCESS) {
++				fprintf(stderr, "ERROR: Could not observe notifications on %s, error code %d\n", NP_SERVICE_NAME, npret);
++				np_client_free(*np_out);
++				*np_out = NULL;
++				if (np_strict) {
++					goto fail;
++				}
++			} else {
++				npret = np_set_notify_callback(*np_out, notify_cb, NULL);
++				if (npret != NP_E_SUCCESS) {
++					fprintf(stderr, "ERROR: Could not set notify callback for %s, error code %d\n", NP_SERVICE_NAME, npret);
++					np_client_free(*np_out);
++					*np_out = NULL;
++					if (np_strict) {
++						goto fail;
++					}
++				}
++			}
 +		}
 +	} else {
-+		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(ldret));
++		lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(start_err));
 +		goto fail;
 +	}
 +
@@ -110,7 +137,8 @@ index 8c1c821..c2c956d 100644
 +				goto fail;
 +			}
 +		} else {
-+			printf("ERROR: Could not start service %s: %s\n", AFC_SERVICE_NAME, lockdownd_strerror(ldret));
++			lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++			printf("ERROR: Could not start service %s: %s\n", AFC_SERVICE_NAME, lockdownd_strerror(start_err));
 +			goto fail;
 +		}
 +	}
@@ -120,7 +148,8 @@ index 8c1c821..c2c956d 100644
 +	lockdownd_client_free(*lockdown_io);
 +	*lockdown_io = NULL;
 +	if (!((ldret == LOCKDOWN_E_SUCCESS) && service && service->port)) {
-+		printf("ERROR: Could not start service %s: %s\n", MOBILEBACKUP2_SERVICE_NAME, lockdownd_strerror(ldret));
++		lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++		printf("ERROR: Could not start service %s: %s\n", MOBILEBACKUP2_SERVICE_NAME, lockdownd_strerror(start_err));
 +		goto fail;
 +	}
 +
@@ -176,7 +205,7 @@ index 8c1c821..c2c956d 100644
  int main(int argc, char *argv[])
  {
  	const char *activity_env = getenv("IOSBK_BACKUP_ACTIVITY");
-@@ -1752,7 +1886,6 @@ int main(int argc, char *argv[])
+@@ -1752,7 +1909,6 @@ int main(int argc, char *argv[])
  	char* udid = NULL;
  	char* source_udid = NULL;
  	int use_network = 0;
@@ -184,7 +213,7 @@ index 8c1c821..c2c956d 100644
  	int cmd = -1;
  	int cmd_flags = 0;
  	int is_full_backup = 0;
-@@ -2125,73 +2258,7 @@ int main(int argc, char *argv[])
+@@ -2125,73 +2281,7 @@ int main(int argc, char *argv[])
  	/* get ProductVersion */
  	int device_version = idevice_get_device_version(device);
  
@@ -259,7 +288,7 @@ index 8c1c821..c2c956d 100644
  		/* check abort conditions */
  		if (quit_flag > 0) {
  			PRINT_VERBOSE(1, "Aborting as requested by user...\n");
-@@ -2920,10 +2987,6 @@ files_out:
+@@ -2920,10 +3010,6 @@ files_out:
  			if (cmd == CMD_BACKUP || cmd == CMD_RESTORE)
  				do_post_notification(device, NP_SYNC_DID_FINISH);
  		}

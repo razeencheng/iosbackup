@@ -54,8 +54,11 @@ func TestParseBackupHandshakeDiagLineValidation(t *testing.T) {
 		"IOSBK_BACKUP_DIAG v=1 stage=lockdown_session domain=lockdown result=begin code=0",
 		"IOSBK_BACKUP_DIAG v=1 stage=lockdown_session domain=lockdown result=ok code=0 elapsed_ms=12",
 		"IOSBK_BACKUP_DIAG v=1 stage=notification_proxy domain=np result=error code=-1 elapsed_ms=3",
+		"IOSBK_BACKUP_DIAG v=1 stage=notification_proxy domain=lockdown result=error code=-256 elapsed_ms=3",
 		"IOSBK_BACKUP_DIAG v=1 stage=afc_init domain=afc result=ok code=0 elapsed_ms=4",
+		"IOSBK_BACKUP_DIAG v=1 stage=afc_init domain=lockdown result=error code=-256 elapsed_ms=4",
 		"IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=ok code=0 ssl_requested=1 elapsed_ms=8",
+		"IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=begin code=0",
 		"IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=ok code=0 elapsed_ms=1",
 		"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 ssl_requested=1 elapsed_ms=10",
 		"IOSBK_BACKUP_DIAG v=1 stage=service_tls domain=service result=error code=-4 ssl_requested=1 elapsed_ms=2",
@@ -69,7 +72,6 @@ func TestParseBackupHandshakeDiagLineValidation(t *testing.T) {
 		"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello_send domain=mb2 result=error code=-3 elapsed_ms=1",
 		"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello_receive domain=mb2 result=error code=-8 elapsed_ms=15",
 		"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello domain=mb2 result=ok code=0 elapsed_ms=20",
-		"IOSBK_BACKUP_DIAG v=1 stage=device_link_initial_receive domain=plist result=error code=-2 elapsed_ms=1",
 	}
 	for _, line := range validLines {
 		if _, ok := parseBackupHandshakeDiagLine(line); !ok {
@@ -85,6 +87,9 @@ func TestParseBackupHandshakeDiagLineValidation(t *testing.T) {
 		"IOSBK_BACKUP_DIAG v=1 stage=unknown_stage domain=idevice result=ok code=0",
 		"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=unknown_domain result=ok code=0",
 		"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=unknown code=0",
+		"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello domain=afc result=ok code=0",
+		"IOSBK_BACKUP_DIAG v=1 stage=device_link_initial_receive domain=plist result=error code=-2 elapsed_ms=1",
+		"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=0 elapsed_ms=1",
 		"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=ok code=0 extra=1",
 		"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=ok code=0 udid=CONTROL",
 		"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 code=-5",
@@ -114,6 +119,7 @@ func TestBackupHandshakeDiagnosticsAggregation(t *testing.T) {
 		d := newBackupHandshakeDiagnostics()
 		for _, line := range []string{
 			"IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=ok code=0 ssl_requested=1 elapsed_ms=8",
+			"IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=begin code=0",
 			"IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=ok code=0 elapsed_ms=1",
 			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=begin code=0 ssl_requested=1",
 			"IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=begin code=0 ssl_requested=1",
@@ -148,7 +154,7 @@ func TestBackupHandshakeDiagnosticsAggregation(t *testing.T) {
 		}
 	})
 
-	t.Run("device_link_version mismatch reports version", func(t *testing.T) {
+	t.Run("device_link_version mismatch reports version as primary error", func(t *testing.T) {
 		d := newBackupHandshakeDiagnostics()
 		d.observe("IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=ok code=0 ssl_requested=1 elapsed_ms=5", "STDERR")
 		d.observe("IOSBK_BACKUP_DIAG v=1 stage=device_link_version domain=dl result=error code=-6 dl_major=500 dl_minor=1 elapsed_ms=0", "STDERR")
@@ -157,6 +163,62 @@ func TestBackupHandshakeDiagnosticsAggregation(t *testing.T) {
 		want := "event=backup.handshake_failed stage=device_link_version domain=dl result=error code=-6 ssl_requested=1 dl_version=500.1 elapsed_ms=0"
 		if !ok || got != want {
 			t.Fatalf("failureLogLine() = (%q, %v), want (%q, true)", got, ok, want)
+		}
+	})
+
+	t.Run("non-fatal device_link_version -2 does not mask subsequent ready timeout, ready hang, or hello failure", func(t *testing.T) {
+		// Case 1: followed by device_link_ready_receive timeout (-5)
+		d1 := newBackupHandshakeDiagnostics()
+		for _, line := range []string{
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=begin code=0 ssl_requested=1",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_initial_receive domain=dl result=ok code=0 elapsed_ms=1",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_version domain=dl result=error code=-2 elapsed_ms=0",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_reply_send domain=dl result=ok code=0 elapsed_ms=1",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_ready_receive domain=dl result=begin code=0",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_ready_receive domain=dl result=error code=-5 elapsed_ms=30001",
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=error code=-5 ssl_requested=1 elapsed_ms=30010",
+		} {
+			d1.observe(line, "STDERR")
+		}
+		got1, ok1 := d1.failureLogLine()
+		want1 := "event=backup.handshake_failed stage=device_link_ready_receive domain=dl result=error code=-5 ssl_requested=1 elapsed_ms=30001"
+		if !ok1 || got1 != want1 {
+			t.Fatalf("ready timeout after non-UINT version: got (%q, %v), want (%q, true)", got1, ok1, want1)
+		}
+
+		// Case 2: followed by device_link_ready_receive hang (incomplete)
+		d2 := newBackupHandshakeDiagnostics()
+		for _, line := range []string{
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=begin code=0 ssl_requested=1",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_version domain=dl result=error code=-2 elapsed_ms=0",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_reply_send domain=dl result=ok code=0 elapsed_ms=1",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_ready_receive domain=dl result=begin code=0",
+		} {
+			d2.observe(line, "STDERR")
+		}
+		got2, ok2 := d2.failureLogLine()
+		want2 := "event=backup.handshake_failed stage=device_link_ready_receive domain=dl result=incomplete code=0 ssl_requested=1"
+		if !ok2 || got2 != want2 {
+			t.Fatalf("ready hang after non-UINT version: got (%q, %v), want (%q, true)", got2, ok2, want2)
+		}
+
+		// Case 3: followed by mobilebackup2_hello_receive failure (-8)
+		d3 := newBackupHandshakeDiagnostics()
+		for _, line := range []string{
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=begin code=0 ssl_requested=1",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_version domain=dl result=error code=-2 elapsed_ms=0",
+			"IOSBK_BACKUP_DIAG v=1 stage=device_link_ready_receive domain=dl result=ok code=0 elapsed_ms=2",
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=ok code=0 ssl_requested=1 elapsed_ms=5",
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello domain=mb2 result=begin code=0",
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello_receive domain=mb2 result=error code=-8 elapsed_ms=12",
+			"IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello domain=mb2 result=error code=-8 elapsed_ms=14",
+		} {
+			d3.observe(line, "STDERR")
+		}
+		got3, ok3 := d3.failureLogLine()
+		want3 := "event=backup.handshake_failed stage=mobilebackup2_hello_receive domain=mb2 result=error code=-8 ssl_requested=1 elapsed_ms=12"
+		if !ok3 || got3 != want3 {
+			t.Fatalf("hello error after non-UINT version: got (%q, %v), want (%q, true)", got3, ok3, want3)
 		}
 	})
 
@@ -176,15 +238,31 @@ func TestBackupHandshakeDiagnosticsAggregation(t *testing.T) {
 		}
 	})
 
-	t.Run("start_service error preferred over cleanup lockdown_release error", func(t *testing.T) {
-		d := newBackupHandshakeDiagnostics()
-		d.observe("IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=begin code=0", "STDERR")
-		d.observe("IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=error code=-19 elapsed_ms=7", "STDERR")
-		d.observe("IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=error code=-8 elapsed_ms=1", "STDERR")
-		got, ok := d.failureLogLine()
-		want := "event=backup.handshake_failed stage=start_service domain=lockdown result=error code=-19 elapsed_ms=7"
-		if !ok || got != want {
-			t.Fatalf("failureLogLine() = (%q, %v), want (%q, true)", got, ok, want)
+	t.Run("lockdown_release hang is reported as incomplete, while start_service error still takes precedence", func(t *testing.T) {
+		dHang := newBackupHandshakeDiagnostics()
+		dHang.observe("IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=begin code=0", "STDERR")
+		dHang.observe("IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=ok code=0 ssl_requested=1 elapsed_ms=7", "STDERR")
+		dHang.observe("IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=begin code=0", "STDERR")
+		gotHang, okHang := dHang.failureLogLine()
+		wantHang := "event=backup.handshake_failed stage=lockdown_release domain=lockdown result=incomplete code=0 ssl_requested=1"
+		if !okHang || gotHang != wantHang {
+			t.Fatalf("lockdown_release hang = (%q, %v), want (%q, true)", gotHang, okHang, wantHang)
+		}
+
+		dStartErr := newBackupHandshakeDiagnostics()
+		dStartErr.observe("IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=begin code=0", "STDERR")
+		dStartErr.observe("IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=error code=-19 elapsed_ms=7", "STDERR")
+		dStartErr.observe("IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=begin code=0", "STDERR")
+		gotErr, okErr := dStartErr.failureLogLine()
+		wantErr := "event=backup.handshake_failed stage=start_service domain=lockdown result=error code=-19 elapsed_ms=7"
+		if !okErr || gotErr != wantErr {
+			t.Fatalf("start_service error + release hang = (%q, %v), want (%q, true)", gotErr, okErr, wantErr)
+		}
+
+		dStartErr.observe("IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=error code=-8 elapsed_ms=1", "STDERR")
+		gotErr2, okErr2 := dStartErr.failureLogLine()
+		if !okErr2 || gotErr2 != wantErr {
+			t.Fatalf("start_service error + release error = (%q, %v), want (%q, true)", gotErr2, okErr2, wantErr)
 		}
 	})
 
@@ -203,7 +281,14 @@ func TestBackupHandshakeDiagnosticsAggregation(t *testing.T) {
 		}
 	})
 
-	t.Run("completed handshake suppresses failure summary", func(t *testing.T) {
+	t.Run("completed handshake suppresses failure summary, but invalid stage/domain cannot spoof completion", func(t *testing.T) {
+		dSpoof := newBackupHandshakeDiagnostics()
+		dSpoof.observe("IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 ssl_requested=1 elapsed_ms=3", "STDERR")
+		dSpoof.observe("IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello domain=afc result=ok code=0 elapsed_ms=1", "STDERR")
+		if got, ok := dSpoof.failureLogLine(); !ok || !strings.Contains(got, "stage=service_connect") {
+			t.Fatalf("invalid stage/domain must not suppress real failure, got (%q, %v)", got, ok)
+		}
+
 		d := newBackupHandshakeDiagnostics()
 		d.observe("IOSBK_BACKUP_DIAG v=1 stage=service_tls domain=service result=error code=-4 ssl_requested=1 elapsed_ms=2", "STDERR")
 		d.observe("IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_hello domain=mb2 result=ok code=0 elapsed_ms=12", "STDERR")
@@ -212,13 +297,25 @@ func TestBackupHandshakeDiagnosticsAggregation(t *testing.T) {
 		}
 	})
 
-	t.Run("stdout spoofed lines are ignored and never consumed", func(t *testing.T) {
+	t.Run("stdout spoofed and ansi-prefixed diag lines are consumed without mutating state", func(t *testing.T) {
 		d := newBackupHandshakeDiagnostics()
-		if d.observe("IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 elapsed_ms=1", "STDOUT") {
-			t.Fatal("STDOUT line must not be consumed as handshake diag")
+		for _, tc := range []struct {
+			stream string
+			line   string
+		}{
+			{"STDOUT", "IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 elapsed_ms=1"},
+			{"STDOUT", "\x1b[38:5:196mIOSBK_BACKUP_DIAG Backup [===] 38% SECRET\x1b[0m"},
+			{"STDOUT", "\x1b[38:2::128:24:96mIOSBK_BACKUP_DIAG Waiting for passcode SECRET\x1b[0m"},
+			{"STDERR", "\x1b[31mIOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 elapsed_ms=1\x1b[0m"},
+			{"STDERR", "\x1b[38:5:196mIOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 elapsed_ms=1\x1b[0m"},
+			{"STDERR", "\x1b[38:2::128:24:96mIOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 elapsed_ms=1\x1b[0m"},
+		} {
+			if !d.observe(tc.line, tc.stream) {
+				t.Fatalf("expected %s reserved-prefix line to be consumed: %q", tc.stream, tc.line)
+			}
 		}
 		if got, ok := d.failureLogLine(); ok {
-			t.Fatalf("STDOUT spoofed line polluted state: %q", got)
+			t.Fatalf("STDOUT/ANSI spoofed lines polluted state: %q", got)
 		}
 	})
 
@@ -372,6 +469,7 @@ func TestBackupHandshakeDiagInterleavedWithActivityPreservesActivityState(t *tes
 
 	feed("STDERR", "IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=ok code=0 ssl_requested=1 elapsed_ms=2", now.Add(10*time.Millisecond))
 	feed("STDERR", "IOSBK_ACTIVITY 1 waiting_authorization", now.Add(20*time.Millisecond))
+	feed("STDOUT", "IOSBK_BACKUP_DIAG Backup [===] 38% EscrowBag=SECRET_STDOUT", now.Add(3*time.Second))
 	feed("STDERR", "IOSBK_BACKUP_DIAG v=1 stage=device_link_initial_receive domain=dl result=begin code=0", now.Add(5*time.Second))
 	feed("STDERR", "IOSBK_BACKUP_DIAG v=1 stage=device_link_initial_receive domain=dl result=error code=-5 elapsed_ms=30000", now.Add(10*time.Second))
 
@@ -542,24 +640,46 @@ while :; do sleep 0.05; done`)
 		}
 	})
 
-	t.Run("spoofed stdout diag and malformed stderr diag never leak or emit invalid events", func(t *testing.T) {
+	t.Run("spoofed stdout diag and ansi/malformed stderr diag never leak, mutate activity, or emit invalid events", func(t *testing.T) {
 		logs := captureAppLogs(t, logLevelInfo)
 		app := newBackupControlTestApp(t)
 		app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
 			return newExecCmd(ctx, "/bin/sh", "-c", `printf 'IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 elapsed_ms=1\n'
+printf 'IOSBK_BACKUP_DIAG Waiting for passcode HostID=SECRET_STDOUT_HOSTID\n'
+printf 'IOSBK_BACKUP_DIAG Backup [===] 38%% EscrowBag=SECRET_STDOUT_ESCROW\n'
+printf '\033[38:5:196mIOSBK_BACKUP_DIAG Backup [===] 38%% SECRET_COLON_STDOUT\033[0m\n'
+printf '\033[38:2::128:24:96mIOSBK_BACKUP_DIAG Waiting for passcode SECRET_RGB_STDOUT\033[0m\n'
+printf '\033[31mIOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 secret=SECRET_ANSI_TOKEN\033[0m\n' >&2
+printf '\033[38:5:196mIOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 secret=SECRET_COLON_STDERR\033[0m\n' >&2
 printf 'IOSBK_BACKUP_DIAG v=1 stage=service_connect domain=idevice result=error code=-5 secret=SECRET_ESCROW_BAG_12345\n' >&2
 printf 'IOSBK_BACKUP_DIAG %0600d SECRET_OVERSIZED_HOSTID\n' 1 >&2
-exit 1`)
+printf 'ERROR: Could not receive from mobilebackup2 (-256)\n'
+exit 255`)
 		}
 		if err := app.PerformBackup("CONTROL"); err == nil {
 			t.Fatal("expected failure")
+		}
+		// STDOUT 伪造的 "IOSBK_BACKUP_DIAG Waiting for passcode" 不能触发 device_locked 分类。
+		if got := app.buildStatusSnapshot().Devices[0].LastBackupErrorCode; got != "backup_failed" {
+			t.Fatalf("STDOUT spoofed diag mutated activity/classification: got %q, want backup_failed", got)
 		}
 		out := logs.String()
 		if strings.Contains(out, "event=backup.handshake_failed") {
 			t.Fatalf("spoofed/malformed diag must not emit handshake_failed:\n%s", out)
 		}
-		if strings.Contains(out, "SECRET_ESCROW_BAG_12345") || strings.Contains(out, "SECRET_OVERSIZED_HOSTID") {
-			t.Fatalf("malformed STDERR diag payload leaked into logs:\n%s", out)
+		for _, leaked := range []string{
+			"SECRET_STDOUT_HOSTID",
+			"SECRET_STDOUT_ESCROW",
+			"SECRET_COLON_STDOUT",
+			"SECRET_RGB_STDOUT",
+			"SECRET_ANSI_TOKEN",
+			"SECRET_COLON_STDERR",
+			"SECRET_ESCROW_BAG_12345",
+			"SECRET_OVERSIZED_HOSTID",
+		} {
+			if strings.Contains(out, leaked) {
+				t.Fatalf("reserved-prefix diag payload %q leaked into INFO logs:\n%s", leaked, out)
+			}
 		}
 	})
 }

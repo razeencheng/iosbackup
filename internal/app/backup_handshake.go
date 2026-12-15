@@ -54,21 +54,25 @@ func newBackupHandshakeDiagnostics() *backupHandshakeDiagnostics {
 	return &backupHandshakeDiagnostics{}
 }
 
-// observe 消费来自 STDERR 的 IOSBK_BACKUP_DIAG 行。
-// 凡 STDERR 以 IOSBK_BACKUP_DIAG 开头（即便格式错误、超长或未知版本）一律返回 true，
-// 防止内部信号进入普通日志或触发看门狗活跃更新；STDOUT 出现的同类文本一律忽略。
+// observe 拦截保留前缀 IOSBK_BACKUP_DIAG 的输出行，防止内部信号或伪造行进入普通日志与看门狗。
+// 双流均拦截保留前缀（含 ANSI 转义前缀），但仅允许干净的 STDERR 行更新握手聚合状态；
+// STDOUT 与带 ANSI 转义的异常行只消费丢弃、绝不污染状态。
 func (d *backupHandshakeDiagnostics) observe(line, stream string) bool {
-	if stream != "STDERR" {
+	rawTrimmed := strings.TrimSpace(line)
+	cleaned := rawTrimmed
+	if strings.ContainsRune(rawTrimmed, '\x1b') {
+		cleaned = strings.TrimSpace(stripANSIEscapes(rawTrimmed))
+	}
+	if !strings.HasPrefix(cleaned, backupHandshakeDiagPrefix) {
 		return false
 	}
-	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, backupHandshakeDiagPrefix) {
-		return false
-	}
-	if len(trimmed) > maxBackupHandshakeDiagLineBytes {
+	if stream != "STDERR" || cleaned != rawTrimmed {
 		return true
 	}
-	ev, ok := parseBackupHandshakeDiagLine(trimmed)
+	if len(rawTrimmed) > maxBackupHandshakeDiagLineBytes {
+		return true
+	}
+	ev, ok := parseBackupHandshakeDiagLine(rawTrimmed)
 	if !ok {
 		return true
 	}
@@ -120,7 +124,7 @@ func (d *backupHandshakeDiagnostics) observe(line, stream string) bool {
 				d.hasWrapperError = true
 				d.wrapperError = ev
 			}
-		case isHandshakeAdvisoryStage(ev.stage):
+		case isHandshakeAdvisoryError(ev):
 			if !d.hasAdvisoryError {
 				d.hasAdvisoryError = true
 				d.advisoryError = ev
@@ -289,6 +293,9 @@ func parseBackupHandshakeDiagLine(trimmed string) (backupHandshakeEvent, bool) {
 	if seen&diagRequiredKeys != diagRequiredKeys {
 		return backupHandshakeEvent{}, false
 	}
+	if !isValidHandshakeStageDomain(ev.stage, ev.domain) {
+		return backupHandshakeEvent{}, false
+	}
 
 	hasMajor := seen&diagKeyDLMajor != 0
 	hasMinor := seen&diagKeyDLMinor != 0
@@ -306,6 +313,9 @@ func parseBackupHandshakeDiagLine(trimmed string) (backupHandshakeEvent, bool) {
 		return backupHandshakeEvent{}, false
 	}
 	if ev.result == "ok" && ev.code != 0 {
+		return backupHandshakeEvent{}, false
+	}
+	if ev.result == "error" && ev.code == 0 {
 		return backupHandshakeEvent{}, false
 	}
 	return ev, true
@@ -371,6 +381,27 @@ func canonicalHandshakeDomain(raw string) (string, bool) {
 	}
 }
 
+func isValidHandshakeStageDomain(stage, domain string) bool {
+	switch stage {
+	case "lockdown_session", "start_service", "lockdown_release":
+		return domain == "lockdown"
+	case "notification_proxy":
+		return domain == "np" || domain == "lockdown"
+	case "afc_init":
+		return domain == "afc" || domain == "lockdown"
+	case "service_connect":
+		return domain == "idevice"
+	case "service_tls":
+		return domain == "service"
+	case "device_link_initial_receive", "device_link_version", "device_link_reply_send", "device_link_ready_receive":
+		return domain == "dl"
+	case "mobilebackup2_client_new", "mobilebackup2_hello_send", "mobilebackup2_hello_receive", "mobilebackup2_hello":
+		return domain == "mb2"
+	default:
+		return false
+	}
+}
+
 func canonicalHandshakeResult(raw string) (string, bool) {
 	switch raw {
 	case "begin":
@@ -388,8 +419,14 @@ func isHandshakeWrapperStage(stage string) bool {
 	return stage == "mobilebackup2_client_new" || stage == "mobilebackup2_hello"
 }
 
-func isHandshakeAdvisoryStage(stage string) bool {
-	return stage == "lockdown_release"
+// isHandshakeAdvisoryError 识别不会立即中断协议流程的非致命诊断错误，
+// 避免它们掩盖后续真正导致握手失败或阻塞的根因阶段。
+func isHandshakeAdvisoryError(ev backupHandshakeEvent) bool {
+	if ev.stage == "lockdown_release" {
+		return true
+	}
+	// 非 UINT DeviceLink 版本节点在 C 侧不中止流程（保持上游行为），后续阶段才是实际终态。
+	return ev.stage == "device_link_version" && ev.domain == "dl" && ev.code == -2
 }
 
 func parseDiagInt32(raw string) (int32, bool) {
@@ -412,4 +449,55 @@ func parseDiagUint64(raw string) (uint64, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+// stripANSIEscapes 剥离 ECMA-48 CSI（含冒号子参数如 \x1b[38:5:196m）、OSC 及常见 ESC 序列，
+// 防止带 ANSI 前缀的保留诊断标记绕过拦截落入普通日志或进度解析。
+func stripANSIEscapes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != 0x1b {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+1 >= len(s) {
+			break
+		}
+		next := s[i+1]
+		switch next {
+		case '[':
+			// ECMA-48 CSI: ESC [ parameter(0x30..0x3F)* intermediate(0x20..0x2F)* final(0x40..0x7E)
+			j := i + 2
+			for j < len(s) && s[j] >= 0x30 && s[j] <= 0x3f {
+				j++
+			}
+			for j < len(s) && s[j] >= 0x20 && s[j] <= 0x2f {
+				j++
+			}
+			if j < len(s) && s[j] >= 0x40 && s[j] <= 0x7e {
+				j++
+			}
+			i = j
+		case ']':
+			// OSC: ESC ] ... (BEL | ESC \)
+			j := i + 2
+			for j < len(s) {
+				if s[j] == 0x07 {
+					j++
+					break
+				}
+				if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+					j += 2
+					break
+				}
+				j++
+			}
+			i = j
+		default:
+			i += 2
+		}
+	}
+	return b.String()
 }
