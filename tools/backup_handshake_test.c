@@ -408,6 +408,34 @@ int main(void)
 	assert(st.np_new_calls == 1 && st.np_post_calls == 0 && st.np_frees == 0);
 	assert(st.service_allocs == st.service_frees && st.lockdown_frees == 1);
 
+	/* 10. Diagnostics disabled by default: no IOSBK_BACKUP_DIAG lines emitted. */
+	unsetenv("IOSBK_BACKUP_DIAG");
+	reset_state();
+	st.mb2_new_ret = MOBILEBACKUP2_E_RECEIVE_TIMEOUT;
+	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG") == NULL);
+
+	/* 11. Diagnostics enabled for CMD_BACKUP emit fixed-format non-sensitive stage records. */
+	assert(setenv("IOSBK_BACKUP_DIAG", "1", 1) == 0);
+	reset_state();
+	st.mb2_ssl = 1;
+	st.mb2_new_ret = MOBILEBACKUP2_E_RECEIVE_TIMEOUT;
+	assert(run_init_capturing_stderr(CMD_BACKUP, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=notification_proxy domain=np result=ok code=0") != NULL);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=afc_init domain=afc result=ok code=0") != NULL);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=start_service domain=lockdown result=ok code=0 ssl_requested=1") != NULL);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=lockdown_release domain=lockdown result=ok code=0") != NULL);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=begin code=0 ssl_requested=1") != NULL);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG v=1 stage=mobilebackup2_client_new domain=mb2 result=error code=-5 ssl_requested=1") != NULL);
+	assert(strstr(errbuf, "EscrowBag") == NULL && strstr(errbuf, "HostID") == NULL);
+
+	/* 12. CMD_INFO must NOT emit IOSBK_BACKUP_DIAG even if IOSBK_BACKUP_DIAG=1 is present. */
+	reset_state();
+	st.mb2_new_ret = MOBILEBACKUP2_E_RECEIVE_TIMEOUT;
+	assert(run_init_capturing_stderr(CMD_INFO, errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(strstr(errbuf, "IOSBK_BACKUP_DIAG") == NULL);
+	unsetenv("IOSBK_BACKUP_DIAG");
+
 	puts("backup handshake CLI initialization tests passed");
 	return 0;
 }

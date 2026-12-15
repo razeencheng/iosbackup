@@ -1,0 +1,602 @@
+From: iosbackup maintainers
+Subject: iosbackup: add payload-free staged backup handshake diagnostics
+
+Emit fixed-format, payload-free stderr diagnostics (IOSBK_BACKUP_DIAG)
+only when IOSBK_BACKUP_DIAG=1 is enabled for backup runs, covering
+lockdown/service/TLS/DeviceLink/Hello stages without altering protocol
+behavior or logging sensitive data.
+
+
+diff --git a/common/iosbk_diag.h b/common/iosbk_diag.h
+new file mode 100644
+index 0000000..48d295a
+--- /dev/null
++++ b/common/iosbk_diag.h
+@@ -0,0 +1,116 @@
++/*
++ * iosbk_diag.h
++ * Optional payload-free handshake diagnostics for iosbackup.
++ *
++ * Emits fixed-format stderr lines only when IOSBK_BACKUP_DIAG=1 is set.
++ * Never logs plists, pairing records, EscrowBag, certificates, keys, UDIDs,
++ * HostIDs, IP addresses, paths, or free-form device strings.
++ */
++#ifndef IOSBK_DIAG_H
++#define IOSBK_DIAG_H
++
++#include <errno.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++static inline int iosbk_diag_is_enabled(void)
++{
++	const char *env = getenv("IOSBK_BACKUP_DIAG");
++	return env && env[0] == '1' && env[1] == '\0';
++}
++
++static inline uint64_t iosbk_diag_now_ms(void)
++{
++#if defined(CLOCK_MONOTONIC)
++	struct timespec ts;
++	if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
++		return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
++	}
++#endif
++	return 0;
++}
++
++static inline uint64_t iosbk_diag_elapsed_ms(uint64_t start_ms)
++{
++	uint64_t now_ms = iosbk_diag_now_ms();
++	return (now_ms >= start_ms) ? (now_ms - start_ms) : 0;
++}
++
++static inline void iosbk_diag_write_line(const char *buf, int n)
++{
++	if (n <= 0) {
++		return;
++	}
++	int saved_errno = errno;
++	(void)fwrite(buf, 1, (size_t)n, stderr);
++	(void)fflush(stderr);
++	errno = saved_errno;
++}
++
++static inline void iosbk_diag_emit_begin(const char *stage, const char *domain, int ssl_requested)
++{
++	if (!iosbk_diag_is_enabled()) {
++		return;
++	}
++	char buf[256];
++	int n;
++	if (ssl_requested >= 0) {
++		n = snprintf(buf, sizeof(buf),
++			"IOSBK_BACKUP_DIAG v=1 stage=%s domain=%s result=begin code=0 ssl_requested=%d\n",
++			stage, domain, ssl_requested ? 1 : 0);
++	} else {
++		n = snprintf(buf, sizeof(buf),
++			"IOSBK_BACKUP_DIAG v=1 stage=%s domain=%s result=begin code=0\n",
++			stage, domain);
++	}
++	if (n > 0 && (size_t)n < sizeof(buf)) {
++		iosbk_diag_write_line(buf, n);
++	}
++}
++
++static inline void iosbk_diag_emit(const char *stage, const char *domain, int ok, int code, int ssl_requested, uint64_t elapsed_ms)
++{
++	if (!iosbk_diag_is_enabled()) {
++		return;
++	}
++	char buf[256];
++	int n;
++	if (ssl_requested >= 0) {
++		n = snprintf(buf, sizeof(buf),
++			"IOSBK_BACKUP_DIAG v=1 stage=%s domain=%s result=%s code=%d ssl_requested=%d elapsed_ms=%llu\n",
++			stage, domain, ok ? "ok" : "error", code, ssl_requested ? 1 : 0, (unsigned long long)elapsed_ms);
++	} else {
++		n = snprintf(buf, sizeof(buf),
++			"IOSBK_BACKUP_DIAG v=1 stage=%s domain=%s result=%s code=%d elapsed_ms=%llu\n",
++			stage, domain, ok ? "ok" : "error", code, (unsigned long long)elapsed_ms);
++	}
++	if (n > 0 && (size_t)n < sizeof(buf)) {
++		iosbk_diag_write_line(buf, n);
++	}
++}
++
++static inline void iosbk_diag_emit_dl_version(int ok, int code, int has_ver, uint64_t dl_major, uint64_t dl_minor, uint64_t elapsed_ms)
++{
++	if (!iosbk_diag_is_enabled()) {
++		return;
++	}
++	char buf[256];
++	int n;
++	if (has_ver) {
++		n = snprintf(buf, sizeof(buf),
++			"IOSBK_BACKUP_DIAG v=1 stage=device_link_version domain=dl result=%s code=%d dl_major=%llu dl_minor=%llu elapsed_ms=%llu\n",
++			ok ? "ok" : "error", code, (unsigned long long)dl_major, (unsigned long long)dl_minor, (unsigned long long)elapsed_ms);
++	} else {
++		n = snprintf(buf, sizeof(buf),
++			"IOSBK_BACKUP_DIAG v=1 stage=device_link_version domain=dl result=%s code=%d elapsed_ms=%llu\n",
++			ok ? "ok" : "error", code, (unsigned long long)elapsed_ms);
++	}
++	if (n > 0 && (size_t)n < sizeof(buf)) {
++		iosbk_diag_write_line(buf, n);
++	}
++}
++
++#endif
+diff --git a/src/device_link_service.c b/src/device_link_service.c
+index 66c2461..adc4fa7 100644
+--- a/src/device_link_service.c
++++ b/src/device_link_service.c
+@@ -27,6 +27,7 @@
+ #include "device_link_service.h"
+ #include "property_list_service.h"
+ #include "common/debug.h"
++#include "common/iosbk_diag.h"
+ 
+ static device_link_service_error_t device_link_error(property_list_service_error_t err)
+ {
+@@ -176,10 +177,19 @@ device_link_service_error_t device_link_service_version_exchange(device_link_ser
+ 	/* perform version exchange */
+ 	plist_t array = NULL;
+ 	char *msg = NULL;
++	int diag = iosbk_diag_is_enabled();
++	uint64_t t0 = 0;
+ 
+ 	/* receive DLMessageVersionExchange from device */
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("device_link_initial_receive", "dl", -1);
++	}
+ 	err = device_link_error(property_list_service_receive_plist(client->parent, &array));
+ 	if (err != DEVICE_LINK_SERVICE_E_SUCCESS) {
++		if (diag) {
++			iosbk_diag_emit("device_link_initial_receive", "dl", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		debug_info("Did not receive initial message from device!");
+ 		goto leave;
+ 	}
+@@ -187,6 +197,9 @@ device_link_service_error_t device_link_service_version_exchange(device_link_ser
+ 	if (!msg || strcmp(msg, "DLMessageVersionExchange") != 0) {
+ 		debug_info("Did not receive DLMessageVersionExchange from device!");
+ 		err = DEVICE_LINK_SERVICE_E_PLIST_ERROR;
++		if (diag) {
++			iosbk_diag_emit("device_link_initial_receive", "dl", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	}
+ 	free(msg);
+@@ -196,10 +209,20 @@ device_link_service_error_t device_link_service_version_exchange(device_link_ser
+ 	if (plist_array_get_size(array) < 3) {
+ 		debug_info("DLMessageVersionExchange has unexpected format!");
+ 		err = DEVICE_LINK_SERVICE_E_PLIST_ERROR;
++		if (diag) {
++			iosbk_diag_emit("device_link_initial_receive", "dl", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	}
++	if (diag) {
++		iosbk_diag_emit("device_link_initial_receive", "dl", 1, 0, -1, iosbk_diag_elapsed_ms(t0));
++		t0 = iosbk_diag_now_ms();
++	}
+ 	plist_t maj = plist_array_get_item(array, 1);
+ 	plist_t min = plist_array_get_item(array, 2);
++	int has_ver = maj && min &&
++		plist_get_node_type(maj) == PLIST_UINT &&
++		plist_get_node_type(min) == PLIST_UINT;
+ 	uint64_t vmajor = 0;
+ 	uint64_t vminor = 0;
+ 	if (maj) {
+@@ -211,12 +234,25 @@ device_link_service_error_t device_link_service_version_exchange(device_link_ser
+ 	if (vmajor > version_major) {
+ 		debug_info("Version mismatch: device=(%lld,%lld) > expected=(%lld,%lld)", vmajor, vminor, version_major, version_minor);
+ 		err = DEVICE_LINK_SERVICE_E_BAD_VERSION;
++		if (diag) {
++			iosbk_diag_emit_dl_version(0, (int)err, has_ver, vmajor, vminor, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	} else if ((vmajor == version_major) && (vminor > version_minor)) {
+ 		debug_info("WARNING: Version mismatch: device=(%lld,%lld) > expected=(%lld,%lld)", vmajor, vminor, version_major, version_minor);
+ 		err = DEVICE_LINK_SERVICE_E_BAD_VERSION;
++		if (diag) {
++			iosbk_diag_emit_dl_version(0, (int)err, has_ver, vmajor, vminor, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	}
++	if (diag) {
++		if (!has_ver) {
++			iosbk_diag_emit_dl_version(0, (int)DEVICE_LINK_SERVICE_E_PLIST_ERROR, 0, 0, 0, iosbk_diag_elapsed_ms(t0));
++		} else {
++			iosbk_diag_emit_dl_version(1, 0, 1, vmajor, vminor, iosbk_diag_elapsed_ms(t0));
++		}
++	}
+ 	plist_free(array);
+ 
+ 	/* version is ok, send reply */
+@@ -224,7 +260,14 @@ device_link_service_error_t device_link_service_version_exchange(device_link_ser
+ 	plist_array_append_item(array, plist_new_string("DLMessageVersionExchange"));
+ 	plist_array_append_item(array, plist_new_string("DLVersionsOk"));
+ 	plist_array_append_item(array, plist_new_uint(version_major));
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("device_link_reply_send", "dl", -1);
++	}
+ 	err = device_link_error(property_list_service_send_binary_plist(client->parent, array));
++	if (diag) {
++		iosbk_diag_emit("device_link_reply_send", "dl", err == DEVICE_LINK_SERVICE_E_SUCCESS, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++	}
+ 	if (err != DEVICE_LINK_SERVICE_E_SUCCESS) {
+ 		debug_info("Error when sending DLVersionsOk");
+ 		goto leave;
+@@ -233,8 +276,15 @@ device_link_service_error_t device_link_service_version_exchange(device_link_ser
+ 
+ 	/* receive DeviceReady message */
+ 	array = NULL;
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("device_link_ready_receive", "dl", -1);
++	}
+ 	err = device_link_error(property_list_service_receive_plist(client->parent, &array));
+ 	if (err != DEVICE_LINK_SERVICE_E_SUCCESS) {
++		if (diag) {
++			iosbk_diag_emit("device_link_ready_receive", "dl", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		debug_info("Error when receiving DLMessageDeviceReady!");
+ 		goto leave;
+ 	}
+@@ -242,9 +292,15 @@ device_link_service_error_t device_link_service_version_exchange(device_link_ser
+ 	if (!msg || strcmp(msg, "DLMessageDeviceReady") != 0) {
+ 		debug_info("Did not get DLMessageDeviceReady!");
+ 		err = DEVICE_LINK_SERVICE_E_PLIST_ERROR;
++		if (diag) {
++			iosbk_diag_emit("device_link_ready_receive", "dl", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	}
+ 	err = DEVICE_LINK_SERVICE_E_SUCCESS;
++	if (diag) {
++		iosbk_diag_emit("device_link_ready_receive", "dl", 1, 0, -1, iosbk_diag_elapsed_ms(t0));
++	}
+ 
+ leave:
+ 	if (msg) {
+diff --git a/src/mobilebackup2.c b/src/mobilebackup2.c
+index 6270a0f..28c3f1d 100644
+--- a/src/mobilebackup2.c
++++ b/src/mobilebackup2.c
+@@ -29,6 +29,7 @@
+ #include "mobilebackup2.h"
+ #include "device_link_service.h"
+ #include "common/debug.h"
++#include "common/iosbk_diag.h"
+ 
+ #define MBACKUP2_VERSION_INT1 400
+ #define MBACKUP2_VERSION_INT2 0
+@@ -285,21 +286,42 @@ mobilebackup2_error_t mobilebackup2_version_exchange(mobilebackup2_client_t clie
+ 	}
+ 	plist_dict_set_item(dict, "SupportedProtocolVersions", array);
+ 
++	int diag = iosbk_diag_is_enabled();
++	uint64_t t0 = 0;
++
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("mobilebackup2_hello_send", "mb2", -1);
++	}
+ 	mobilebackup2_error_t err = mobilebackup2_send_message(client, "Hello", dict);
+ 	plist_free(dict);
+ 	dict = NULL;
++	if (diag) {
++		iosbk_diag_emit("mobilebackup2_hello_send", "mb2", err == MOBILEBACKUP2_E_SUCCESS, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++	}
+ 
+ 	if (err != MOBILEBACKUP2_E_SUCCESS)
+ 		goto leave;
+ 
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("mobilebackup2_hello_receive", "mb2", -1);
++	}
+ 	err = internal_mobilebackup2_receive_message(client, "Response", &dict);
+-	if (err != MOBILEBACKUP2_E_SUCCESS)
++	if (err != MOBILEBACKUP2_E_SUCCESS) {
++		if (diag) {
++			iosbk_diag_emit("mobilebackup2_hello_receive", "mb2", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
++	}
+ 
+ 	/* check if we received an error */
+ 	plist_t node = plist_dict_get_item(dict, "ErrorCode");
+ 	if (!node || (plist_get_node_type(node) != PLIST_UINT)) {
+ 		err = MOBILEBACKUP2_E_PLIST_ERROR;
++		if (diag) {
++			iosbk_diag_emit("mobilebackup2_hello_receive", "mb2", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	}
+ 
+@@ -311,6 +333,9 @@ mobilebackup2_error_t mobilebackup2_version_exchange(mobilebackup2_client_t clie
+ 		} else {
+ 			err = MOBILEBACKUP2_E_REPLY_NOT_OK;
+ 		}
++		if (diag) {
++			iosbk_diag_emit("mobilebackup2_hello_receive", "mb2", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	}
+ 
+@@ -318,11 +343,17 @@ mobilebackup2_error_t mobilebackup2_version_exchange(mobilebackup2_client_t clie
+ 	node = plist_dict_get_item(dict, "ProtocolVersion");
+ 	if (!node || (plist_get_node_type(node) != PLIST_REAL)) {
+ 		err = MOBILEBACKUP2_E_PLIST_ERROR;
++		if (diag) {
++			iosbk_diag_emit("mobilebackup2_hello_receive", "mb2", 0, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		goto leave;
+ 	}
+ 
+ 	*remote_version = 0.0;
+ 	plist_get_real_val(node, remote_version);
++	if (diag) {
++		iosbk_diag_emit("mobilebackup2_hello_receive", "mb2", 1, 0, -1, iosbk_diag_elapsed_ms(t0));
++	}
+ leave:
+ 	if (dict)
+ 		plist_free(dict);
+diff --git a/src/service.c b/src/service.c
+index 9474021..143cce3 100644
+--- a/src/service.c
++++ b/src/service.c
+@@ -27,6 +27,7 @@
+ #include "service.h"
+ #include "idevice.h"
+ #include "common/debug.h"
++#include "common/iosbk_diag.h"
+ 
+ /**
+  * Convert an idevice_error_t value to an service_error_t value.
+@@ -61,19 +62,42 @@ service_error_t service_client_new(idevice_t device, lockdownd_service_descripto
+ 	if (!device || !service || service->port == 0 || !client || *client)
+ 		return SERVICE_E_INVALID_ARG;
+ 
++	int diag_mb2 = iosbk_diag_is_enabled() && service->identifier && !strcmp(service->identifier, "com.apple.mobilebackup2");
++	int ssl_req = service->ssl_enabled == 1 ? 1 : 0;
++
+ 	/* Attempt connection */
+ 	idevice_connection_t connection = NULL;
+-	if (idevice_connect(device, service->port, &connection) != IDEVICE_E_SUCCESS) {
++	uint64_t t0 = diag_mb2 ? iosbk_diag_now_ms() : 0;
++	if (diag_mb2) {
++		iosbk_diag_emit_begin("service_connect", "idevice", ssl_req);
++	}
++	idevice_error_t cerr = idevice_connect(device, service->port, &connection);
++	if (diag_mb2) {
++		iosbk_diag_emit("service_connect", "idevice", cerr == IDEVICE_E_SUCCESS, (int)cerr, ssl_req, iosbk_diag_elapsed_ms(t0));
++	}
++	if (cerr != IDEVICE_E_SUCCESS) {
+ 		return SERVICE_E_MUX_ERROR;
+ 	}
+ 
+ 	/* create client object */
+ 	service_client_t client_loc = (service_client_t)malloc(sizeof(struct service_client_private));
++	if (!client_loc) {
++		idevice_disconnect(connection);
++		return SERVICE_E_UNKNOWN_ERROR;
++	}
+ 	client_loc->connection = connection;
+ 
+ 	/* enable SSL if requested */
+-	if (service->ssl_enabled == 1)
+-		service_enable_ssl(client_loc);
++	if (service->ssl_enabled == 1) {
++		uint64_t tls_t0 = diag_mb2 ? iosbk_diag_now_ms() : 0;
++		if (diag_mb2) {
++			iosbk_diag_emit_begin("service_tls", "service", 1);
++		}
++		service_error_t serr = service_enable_ssl(client_loc);
++		if (diag_mb2) {
++			iosbk_diag_emit("service_tls", "service", serr == SERVICE_E_SUCCESS, (int)serr, 1, iosbk_diag_elapsed_ms(tls_t0));
++		}
++	}
+ 
+ 	/* all done, return success */
+ 	*client = client_loc;
+diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
+index c2c956d..9672132 100644
+--- a/tools/idevicebackup2.c
++++ b/tools/idevicebackup2.c
+@@ -51,6 +51,7 @@
+ #include <plist/plist.h>
+ 
+ #include <endianness.h>
++#include "common/iosbk_diag.h"
+ 
+ #define LOCK_ATTEMPTS 50
+ #define LOCK_WAIT 200000
+@@ -1755,12 +1756,18 @@ static int iosbk_init_backup_services(
+ 	mobilebackup2_error_t err = MOBILEBACKUP2_E_UNKNOWN_ERROR;
+ 	double local_versions[2] = {2.0, 2.1};
+ 	double remote_version = 0.0;
++	int diag = (cmd == CMD_BACKUP) && iosbk_diag_is_enabled();
++	uint64_t t0 = 0;
+ 
+ 	if (!device || !lockdown_io || !*lockdown_io || !np_out || !afc_out || !mobilebackup2_out) {
+ 		return -1;
+ 	}
+ 
+ 	/* start notification_proxy */
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("notification_proxy", "np", -1);
++	}
+ 	ldret = lockdownd_start_service(*lockdown_io, NP_SERVICE_NAME, &service);
+ 	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
+ 		np_error_t npret = np_client_new(device, service, np_out);
+@@ -1770,11 +1777,17 @@ static int iosbk_init_backup_services(
+ 			if (npret == NP_E_SUCCESS) {
+ 				npret = NP_E_UNKNOWN_ERROR;
+ 			}
++			if (diag) {
++				iosbk_diag_emit("notification_proxy", "np", 0, (int)npret, -1, iosbk_diag_elapsed_ms(t0));
++			}
+ 			fprintf(stderr, "ERROR: Could not initialize service %s, error code %d\n", NP_SERVICE_NAME, npret);
+ 			goto fail;
+ 		}
+ 		npret = np_set_notify_callback(*np_out, notify_cb, NULL);
+ 		if (npret != NP_E_SUCCESS) {
++			if (diag) {
++				iosbk_diag_emit("notification_proxy", "np", 0, (int)npret, -1, iosbk_diag_elapsed_ms(t0));
++			}
+ 			fprintf(stderr, "ERROR: Could not set notify callback for %s, error code %d\n", NP_SERVICE_NAME, npret);
+ 			goto fail;
+ 		}
+@@ -1789,16 +1802,30 @@ static int iosbk_init_backup_services(
+ 		};
+ 		npret = np_observe_notifications(*np_out, noties);
+ 		if (npret != NP_E_SUCCESS) {
++			if (diag) {
++				iosbk_diag_emit("notification_proxy", "np", 0, (int)npret, -1, iosbk_diag_elapsed_ms(t0));
++			}
+ 			fprintf(stderr, "ERROR: Could not observe notifications on %s, error code %d\n", NP_SERVICE_NAME, npret);
+ 			goto fail;
+ 		}
++		if (diag) {
++			iosbk_diag_emit("notification_proxy", "np", 1, 0, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 	} else {
++		if (diag) {
++			int start_code = (ldret != LOCKDOWN_E_SUCCESS) ? (int)ldret : (int)LOCKDOWN_E_UNKNOWN_ERROR;
++			iosbk_diag_emit("notification_proxy", "lockdown", 0, start_code, -1, iosbk_diag_elapsed_ms(t0));
++		}
+ 		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(ldret));
+ 		goto fail;
+ 	}
+ 
+ 	if (cmd == CMD_BACKUP || cmd == CMD_RESTORE) {
+ 		/* start AFC, we need this for the lock file */
++		if (diag) {
++			t0 = iosbk_diag_now_ms();
++			iosbk_diag_emit_begin("afc_init", "afc", -1);
++		}
+ 		ldret = lockdownd_start_service(*lockdown_io, AFC_SERVICE_NAME, &service);
+ 		if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
+ 			afc_error_t afcret = afc_client_new(device, service, afc_out);
+@@ -1808,25 +1835,53 @@ static int iosbk_init_backup_services(
+ 				if (afcret == AFC_E_SUCCESS) {
+ 					afcret = AFC_E_UNKNOWN_ERROR;
+ 				}
++				if (diag) {
++					iosbk_diag_emit("afc_init", "afc", 0, (int)afcret, -1, iosbk_diag_elapsed_ms(t0));
++				}
+ 				fprintf(stderr, "ERROR: Could not initialize service %s, error code %d\n", AFC_SERVICE_NAME, afcret);
+ 				goto fail;
+ 			}
++			if (diag) {
++				iosbk_diag_emit("afc_init", "afc", 1, 0, -1, iosbk_diag_elapsed_ms(t0));
++			}
+ 		} else {
++			if (diag) {
++				int start_code = (ldret != LOCKDOWN_E_SUCCESS) ? (int)ldret : (int)LOCKDOWN_E_UNKNOWN_ERROR;
++				iosbk_diag_emit("afc_init", "lockdown", 0, start_code, -1, iosbk_diag_elapsed_ms(t0));
++			}
+ 			printf("ERROR: Could not start service %s: %s\n", AFC_SERVICE_NAME, lockdownd_strerror(ldret));
+ 			goto fail;
+ 		}
+ 	}
+ 
+ 	/* start mobilebackup service and retrieve port */
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("start_service", "lockdown", -1);
++	}
+ 	ldret = lockdownd_start_service_with_escrow_bag(*lockdown_io, MOBILEBACKUP2_SERVICE_NAME, &service);
+-	lockdownd_client_free(*lockdown_io);
++	int ssl_req = service ? (service->ssl_enabled == 1 ? 1 : 0) : -1;
++	int start_ok = (ldret == LOCKDOWN_E_SUCCESS) && service && service->port;
++	if (diag) {
++		int start_code = start_ok ? 0 : ((ldret != LOCKDOWN_E_SUCCESS) ? (int)ldret : (int)LOCKDOWN_E_UNKNOWN_ERROR);
++		iosbk_diag_emit("start_service", "lockdown", start_ok, start_code, ssl_req, iosbk_diag_elapsed_ms(t0));
++		t0 = iosbk_diag_now_ms();
++	}
++	lockdownd_error_t rel_ret = lockdownd_client_free(*lockdown_io);
+ 	*lockdown_io = NULL;
+-	if (!((ldret == LOCKDOWN_E_SUCCESS) && service && service->port)) {
++	if (diag) {
++		iosbk_diag_emit("lockdown_release", "lockdown", rel_ret == LOCKDOWN_E_SUCCESS, (int)rel_ret, -1, iosbk_diag_elapsed_ms(t0));
++	}
++	if (!start_ok) {
+ 		printf("ERROR: Could not start service %s: %s\n", MOBILEBACKUP2_SERVICE_NAME, lockdownd_strerror(ldret));
+ 		goto fail;
+ 	}
+ 
+ 	PRINT_VERBOSE(1, "Started \"%s\" service on port %d.\n", MOBILEBACKUP2_SERVICE_NAME, service->port);
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("mobilebackup2_client_new", "mb2", ssl_req);
++	}
+ 	err = mobilebackup2_client_new(device, service, mobilebackup2_out);
+ 	lockdownd_service_descriptor_free(service);
+ 	service = NULL;
+@@ -1834,12 +1889,25 @@ static int iosbk_init_backup_services(
+ 		if (err == MOBILEBACKUP2_E_SUCCESS) {
+ 			err = MOBILEBACKUP2_E_UNKNOWN_ERROR;
+ 		}
++		if (diag) {
++			iosbk_diag_emit("mobilebackup2_client_new", "mb2", 0, (int)err, ssl_req, iosbk_diag_elapsed_ms(t0));
++		}
+ 		fprintf(stderr, "ERROR: Could not initialize mobilebackup2 client, error code %d\n", err);
+ 		goto fail;
+ 	}
++	if (diag) {
++		iosbk_diag_emit("mobilebackup2_client_new", "mb2", 1, 0, ssl_req, iosbk_diag_elapsed_ms(t0));
++	}
+ 
+ 	/* send Hello message */
++	if (diag) {
++		t0 = iosbk_diag_now_ms();
++		iosbk_diag_emit_begin("mobilebackup2_hello", "mb2", -1);
++	}
+ 	err = mobilebackup2_version_exchange(*mobilebackup2_out, local_versions, 2, &remote_version);
++	if (diag) {
++		iosbk_diag_emit("mobilebackup2_hello", "mb2", err == MOBILEBACKUP2_E_SUCCESS, (int)err, -1, iosbk_diag_elapsed_ms(t0));
++	}
+ 	if (err != MOBILEBACKUP2_E_SUCCESS) {
+ 		printf("Could not perform backup protocol version exchange, error code %d\n", err);
+ 		goto fail;
+@@ -2122,6 +2190,12 @@ int main(int argc, char *argv[])
+ 		return 2;
+ 	}
+ 
++#ifndef _WIN32
++	if (cmd != CMD_BACKUP) {
++		unsetenv("IOSBK_BACKUP_DIAG");
++	}
++#endif
++
+ 	if (cmd == CMD_CHANGEPW || cmd == CMD_CLOUD) {
+ 		backup_directory = (char*)".this_folder_is_not_present_on_purpose";
+ 	} else {
+@@ -2238,7 +2312,16 @@ int main(int argc, char *argv[])
+ 		}
+ 	}
+ 
+-	if (LOCKDOWN_E_SUCCESS != (ldret = lockdownd_client_new_with_handshake(device, &lockdown, TOOL_NAME))) {
++	int diag_cli = (cmd == CMD_BACKUP) && iosbk_diag_is_enabled();
++	uint64_t diag_t0 = diag_cli ? iosbk_diag_now_ms() : 0;
++	if (diag_cli) {
++		iosbk_diag_emit_begin("lockdown_session", "lockdown", -1);
++	}
++	ldret = lockdownd_client_new_with_handshake(device, &lockdown, TOOL_NAME);
++	if (diag_cli) {
++		iosbk_diag_emit("lockdown_session", "lockdown", ldret == LOCKDOWN_E_SUCCESS, (int)ldret, -1, iosbk_diag_elapsed_ms(diag_t0));
++	}
++	if (LOCKDOWN_E_SUCCESS != ldret) {
+ 		printf("ERROR: Could not connect to lockdownd, error code %d\n", ldret);
+ 		idevice_free(device);
+ 		return -1;

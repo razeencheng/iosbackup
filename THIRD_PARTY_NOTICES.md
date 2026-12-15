@@ -12,7 +12,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 | libimobiledevice-glue | `da770a76...` | https://github.com/libimobiledevice/libimobiledevice-glue | LGPL-2.1 | `linux-tcp-autotuning.patch` |
 | libusbmuxd | `93eb168b...` | https://github.com/libimobiledevice/libusbmuxd | LGPL-2.1 | 无 |
 | libtatsu | `60a39f36...` | https://github.com/libimobiledevice/libtatsu | LGPL-2.1 | 无 |
-| libimobiledevice | `9d5151f2...` | https://github.com/libimobiledevice/libimobiledevice | LGPL-2.1 | `backup-activity-records.patch`, `mobilebackup2-hello-cleanup.patch`, `backup-client-initialization.patch` |
+| libimobiledevice | `9d5151f2...` | https://github.com/libimobiledevice/libimobiledevice | LGPL-2.1 | `backup-activity-records.patch`, `mobilebackup2-hello-cleanup.patch`, `backup-client-initialization.patch`, `backup-handshake-diagnostics.patch` |
 | libgeneral | `81e46367...` | https://github.com/tihmstar/libgeneral | LGPL-2.1 | 无 |
 | usbmuxd2 | `744c46fc...` | https://github.com/tihmstar/usbmuxd2 | LGPL-3.0 | `client-disconnect-exception.patch` |
 | netmuxd | `ac8da974...` | https://github.com/jkcoxson/netmuxd | LGPL-2.1-only | `observability.patch`, `heartbeat-reconnect-after-sleep.patch`, `restore-helper-binaries.patch` |
@@ -25,6 +25,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 - **libimobiledevice/backup-activity-records.patch** ：为备份任务增加可选的无载荷协议活动计数和阶段标记，供无活动超时判断使用
 - **libimobiledevice/mobilebackup2-hello-cleanup.patch** ：修复 `mobilebackup2_version_exchange()` 在发送 Hello 失败时重复释放 `dict` 的问题
 - **libimobiledevice/backup-client-initialization.patch** ：检查 `mobilebackup2_client_new()`、`notification_proxy` 和 `afc` 初始化返回值，避免真实错误被掩盖为 `-1` 并保证资源规范释放
+- **libimobiledevice/backup-handshake-diagnostics.patch** ：为备份任务增加可选（`IOSBK_BACKUP_DIAG=1`）的无载荷分阶段握手诊断输出，覆盖 lockdown、服务连接/TLS、DeviceLink 与 Hello 阶段而不改变既有协议行为
 - **usbmuxd2/client-disconnect-exception.patch** ：修复客户端断开时的异常处理
 - **netmuxd/observability.patch** ：增加可观察性日志
 - **netmuxd/heartbeat-reconnect-after-sleep.patch** ：修复睡眠后心跳重连

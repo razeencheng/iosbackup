@@ -103,19 +103,22 @@ RUN git clone https://github.com/libimobiledevice/libtatsu.git && \
 COPY third_party/patches/libimobiledevice/backup-activity-records.patch /build/patches/libimobiledevice-backup-activity-records.patch
 COPY third_party/patches/libimobiledevice/mobilebackup2-hello-cleanup.patch /build/patches/libimobiledevice-mobilebackup2-hello-cleanup.patch
 COPY third_party/patches/libimobiledevice/backup-client-initialization.patch /build/patches/libimobiledevice-backup-client-initialization.patch
+COPY third_party/patches/libimobiledevice/backup-handshake-diagnostics.patch /build/patches/libimobiledevice-backup-handshake-diagnostics.patch
 ARG LIBIMD_REF
 RUN git clone https://github.com/libimobiledevice/libimobiledevice.git && \
     cd libimobiledevice && { [ -z "$LIBIMD_REF" ] || git checkout "$LIBIMD_REF"; } && \
     patch -p1 < /build/patches/libimobiledevice-backup-activity-records.patch && \
     patch -p1 < /build/patches/libimobiledevice-mobilebackup2-hello-cleanup.patch && \
     patch -p1 < /build/patches/libimobiledevice-backup-client-initialization.patch && \
+    patch -p1 < /build/patches/libimobiledevice-backup-handshake-diagnostics.patch && \
     ./autogen.sh --without-cython && \
     make && \
     make install
 
-# 验证活动报告与服务初始化的真实 C 调用顺序：模拟协议 I/O，无需设备或网络。
+# 验证活动报告、服务初始化与底层握手诊断的真实 C 调用顺序：模拟协议 I/O，无需设备或网络。
 COPY tools/backup_activity_test.c /build/iosbk-tools/backup_activity_test.c
 COPY tools/backup_handshake_test.c /build/iosbk-tools/backup_handshake_test.c
+COPY tools/backup_handshake_library_test.c /build/iosbk-tools/backup_handshake_library_test.c
 RUN cc -DHAVE_CONFIG_H -I/build/libimobiledevice -I/build/libimobiledevice/tools \
         -I/build/libimobiledevice/include -I/build/libimobiledevice/common \
         /build/iosbk-tools/backup_activity_test.c -o /build/iosbk-tools/backup_activity_test \
@@ -125,7 +128,12 @@ RUN cc -DHAVE_CONFIG_H -I/build/libimobiledevice -I/build/libimobiledevice/tools
         -I/build/libimobiledevice/include -I/build/libimobiledevice/common \
         /build/iosbk-tools/backup_handshake_test.c -o /build/iosbk-tools/backup_handshake_test \
         $(pkg-config --cflags --libs libimobiledevice-1.0 libimobiledevice-glue-1.0 libplist-2.0) && \
-    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_handshake_test
+    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_handshake_test && \
+    cc -DHAVE_CONFIG_H -I/build/libimobiledevice -I/build/libimobiledevice/src \
+        -I/build/libimobiledevice/include -I/build/libimobiledevice/common \
+        /build/iosbk-tools/backup_handshake_library_test.c -o /build/iosbk-tools/backup_handshake_library_test \
+        $(pkg-config --cflags openssl) $(pkg-config --cflags --libs libplist-2.0) && \
+    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_handshake_library_test
 
 # 独立 Wireless Sync Power Assertion 诊断工具。协议/TLS/长度帧复用锁定版
 # libimobiledevice 的 public property_list_service API；先运行纯请求构造测试再安装工具。
