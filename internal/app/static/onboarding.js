@@ -144,6 +144,82 @@
     if (code && IOSBKI18n.has(code)) return IOSBKI18n.message({message_code: code, params: device.last_backup_message_params}, 'guide.failedBackup');
     return IOSBKI18n.message({code: 'api.' + (device.last_backup_error_code || '')}, 'guide.failedBackup');
   }
+  function renderBackupProgressBox(device, state) {
+    var box = document.getElementById('backupBox');
+    var value = document.getElementById('backupProgressValue');
+    var track = document.getElementById('backupMotion');
+    var fill = document.getElementById('backupProgressFill');
+    var current = document.getElementById('backupCurrentFile');
+    var currentValue = document.getElementById('backupCurrentFileValue');
+    var meta = document.getElementById('backupProgressMeta');
+    var icon = document.getElementById('backupProgressIcon');
+    var hint = document.getElementById('backupProgressHint');
+    var activity = document.getElementById('backupProgressActivity');
+    var activeState = state === 'starting' || state === 'running' || state === 'stopping';
+    var helper = window.IOSBKBackupProgress;
+    var tracker = backupMessage.tracker || (backupMessage.tracker = {});
+
+    if (!activeState) {
+      tracker.fileProgressTask = null;
+      tracker.hadFileProgress = false;
+      if (box) box.removeAttribute('data-progress-mode');
+      if (value) { value.hidden = true; value.textContent = ''; }
+      if (track) {
+        track.hidden = true;
+        track.classList.remove('indeterminate');
+        track.removeAttribute('aria-valuenow');
+      }
+      if (fill) fill.style.width = '';
+      if (current) current.hidden = true;
+      if (currentValue) currentValue.textContent = '';
+      if (meta) { meta.hidden = true; meta.className = 'backup-progress-meta'; }
+      if (hint) hint.textContent = '';
+      if (activity) activity.textContent = '';
+      return null;
+    }
+
+    if (!helper) {
+      if (track) {
+        track.hidden = state === 'stopping';
+        track.classList.toggle('indeterminate', state !== 'stopping');
+        track.removeAttribute('aria-valuenow');
+      }
+      return null;
+    }
+
+    var rawProgress = device && device.backup_progress;
+    // 新任务进入 starting / running 时忽略残留终态进度，防止短暂闪现上次 100%。
+    var progress = (!rawProgress || (state !== 'stopping' && helper.isTerminal(helper.mode(rawProgress))))
+      ? { state: 'preparing' }
+      : rawProgress;
+    var view = helper.resolve(device, progress, tracker);
+
+    if (box) box.setAttribute('data-progress-mode', view.mode);
+    if (value) {
+      value.hidden = view.overall === null;
+      value.textContent = view.percentText;
+    }
+    if (track) {
+      track.hidden = state === 'stopping' && view.overall === null;
+      track.setAttribute('aria-label', tr(view.ariaLabelKey));
+      track.classList.toggle('indeterminate', view.indeterminate);
+      if (view.overall === null) track.removeAttribute('aria-valuenow');
+      else track.setAttribute('aria-valuenow', String(view.overall));
+    }
+    if (fill) {
+      fill.style.width = view.overall === null ? (view.indeterminate ? '' : '0%') : (view.overall + '%');
+    }
+    if (current) current.hidden = !view.showFile;
+    if (currentValue) currentValue.textContent = view.currentFileText;
+    if (meta) {
+      meta.hidden = false;
+      meta.className = 'backup-progress-meta' + (view.copy.tone ? ' ' + view.copy.tone : '');
+    }
+    if (icon) icon.setAttribute('href', '/static/ui-icons.svg#icon-' + view.copy.icon);
+    if (hint) hint.textContent = tr(view.copy.hint);
+    if (activity) activity.textContent = view.activityText;
+    return view;
+  }
   function backupMessage(device) {
     var c = t();
     var state = device ? device.backup_state : 'idle';
@@ -155,9 +231,16 @@
     if (state === 'succeeded' && device && device.last_backup) { title = c.succeeded; detail = IOSBKI18n.formatDate(device.last_backup_at||device.last_backup); }
     if (state === 'failed') { title = c.failedBackup; detail = backupFailureMessage(device); }
     if (state === 'interrupted') { title = c.interrupted; detail = backupFailureMessage(device); }
+    var progressView = renderBackupProgressBox(device, state);
+    if (progressView && (state === 'starting' || state === 'running' || state === 'stopping')) {
+      title = tr(progressView.copy.title);
+      detail = (state === 'stopping' && progressView.overall === null && !progressView.local) ? '' : tr(progressView.subtitleKey);
+    }
     text('backupTitle', title); text('backupDetail', detail);
-    document.getElementById('backupMotion').hidden = state !== 'starting' && state !== 'running';
-    document.getElementById('backupAuth').hidden = state !== 'starting' && state !== 'running';
+    var detailNode = document.getElementById('backupDetail');
+    if (detailNode) detailNode.hidden = !detail;
+    var showAuth = (state === 'starting' || state === 'running') && !(progressView && (progressView.mode === 'waiting-authorization' || progressView.local));
+    document.getElementById('backupAuth').hidden = !showAuth;
     document.getElementById('backupSuccess').hidden = !(state === 'succeeded' && device && device.last_backup);
     var error = document.getElementById('backupError');
     error.hidden = state !== 'failed' && state !== 'interrupted';

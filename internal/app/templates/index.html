@@ -218,6 +218,7 @@
 <script src="/static/i18n.js?v={{.Version}}"></script>
 <script src="/static/ui-messages.js?v={{.Version}}"></script>
 <script src="/static/api-messages.js?v={{.Version}}"></script>
+<script src="/static/backup-progress.js?v={{.Version}}"></script>
 <script src="/static/backup-jobs.js?v={{.Version}}"></script>
 <script src="/static/backup-console.js?v={{.Version}}"></script>
 <link rel="stylesheet" href="/static/backup-console.css?v={{.Version}}">
@@ -1912,64 +1913,6 @@ function renderLastBackup(container,value){
   setLiveAttribute(ago,'data-ago',value);
   fillRelativeTimes(container);
 }
-function isBackupProgressNumber(value){ return typeof value==='number' && Number.isFinite(value) && value>=0; }
-function backupProgressMode(progress){
-  if(!progress) return 'preparing';
-  if(progress.state==='reconnecting') return 'reconnecting';
-  if(progress.state==='interrupted') return 'interrupted';
-  if(progress.state==='completed') return 'completed';
-  if(progress.state==='failed') return 'failed';
-  if(progress.state==='stopping') return 'stopping';
-  if(progress.state==='stopped') return 'stopped';
-  if(progress.local && ['waiting','scanning','copying','verifying','completed'].indexOf(progress.local.phase)>=0) return 'local-'+progress.local.phase;
-  if(progress.state==='preparing') return 'preparing';
-  if(progress.state==='running'){
-    if(progress.phase==='preparing') return 'preparing';
-    if(progress.phase==='waiting_authorization') return 'waiting-authorization';
-    if(progress.phase==='waiting_device') return 'waiting-device';
-    if(isBackupProgressNumber(progress.current_bytes) && isBackupProgressNumber(progress.current_total_bytes)) return 'transferring';
-    return 'overall-only';
-  }
-  return 'preparing';
-}
-function formatBackupPercent(value){
-  if(!isBackupProgressNumber(value)) return '';
-  return (Math.round(value*10)/10).toLocaleString(IOSBKI18n.getLocale(),{maximumFractionDigits:1})+'%';
-}
-function formatBackupBytes(value){
-  if(!isBackupProgressNumber(value)) return '';
-  var units=['B','kB','MB','GB','TB'], size=value, unit=0;
-  while(size>=1000 && unit<units.length-1){ size/=1000; unit++; }
-  var digits=unit===0?0:(size>=100?0:1);
-  return size.toLocaleString(IOSBKI18n.getLocale(),{minimumFractionDigits:0,maximumFractionDigits:digits})+' '+units[unit];
-}
-function backupProgressCopy(mode,d){
-  if(mode.indexOf('local-')===0) return {title:'progress.local.'+mode.slice(6),subtitle:'progress.localSubtitle',hint:'progress.localHint',tone:'',icon:'info'};
-  if(mode==='stopping') return {title:'control.stopping',subtitle:'progress.overallSubtitle',hint:'control.stoppingHint',tone:'warning',icon:'info'};
-  if(mode==='stopped') return {title:'control.stopped',subtitle:'progress.overallSubtitle',hint:'control.stoppedHint',tone:'warning',icon:'info'};
-  if(mode==='waiting-authorization') return {title:'progress.waitingAuthorizationTitle',subtitle:'progress.overallSubtitle',hint:'progress.waitingAuthorizationHint',tone:'warning',icon:'info'};
-  if(mode==='waiting-device') return {title:'progress.waitingDeviceTitle',subtitle:'progress.overallSubtitle',hint:'progress.waitingDeviceHint',tone:'',icon:'info'};
-  if((mode==='transferring'||mode==='overall-only') && d.backup_progress.phase==='sending') return {title:'progress.sendingTitle',subtitle:'progress.overallSubtitle',hint:'progress.sendingHint',tone:'',icon:'info'};
-  if(mode==='preparing') return {title:'progress.preparingTitle',subtitle:'progress.preparingSubtitle',hint:'progress.preparingHint',tone:'',icon:'info'};
-  if(mode==='transferring') return {title:'progress.runningTitle',subtitle:'progress.overallSubtitle',hint:'progress.runningHint',tone:'',icon:'info'};
-  if(mode==='overall-only') return {title:'progress.runningTitle',subtitle:'progress.overallSubtitle',hint:'progress.overallOnlyHint',tone:'',icon:'info'};
-  if(mode==='reconnecting') return {title:'progress.reconnectingTitle',subtitle:'progress.overallSubtitle',hint:'progress.reconnectingHint',tone:'warning',icon:'alert'};
-  if(mode==='interrupted') return {title:'progress.interruptedTitle',subtitle:'progress.overallSubtitle',hint:'progress.interruptedHint',tone:'error',icon:'x-circle'};
-  if(mode==='completed') return {title:'progress.completedTitle',subtitle:'progress.overallSubtitle',hint:'progress.completedHint',tone:'success',icon:'check-circle'};
-  var hint='progress.failedHint';
-  if(d.last_backup_error_code==='backup_stalled') hint='progress.stalledHint';
-  else if(d.last_backup_error_code==='storage_unavailable') hint='progress.storageHint';
-  else if(d.last_backup_error_code==='device_locked') hint='progress.lockedHint';
-  return {title:'progress.failedTitle',subtitle:'progress.overallSubtitle',hint:hint,tone:'error',icon:'alert'};
-}
-function localPreparationSummary(local){
-  if(!local) return '';
-  var key='progress.local.'+local.phase, title=tr(key);
-  if(local.totals_known && local.phase==='copying') title+=' · '+formatBackupBytes(local.bytes)+' / '+formatBackupBytes(local.total_bytes);
-  if(local.totals_known && local.phase==='verifying') title+=' · '+tr('progress.localFiles',{files:local.scanned_files,total:local.total_files});
-  if(local.mode && local.phase==='copying'){var modeKey='progress.copyMode.'+local.mode;title+=' · '+tr(modeKey);}
-  return title;
-}
 function backupFailureMessage(d,fallbackKey){
   var code=d.last_backup_message_code;
   if(code && IOSBKI18n.has(code)) return apiMessage({message_code:code,params:d.last_backup_message_params},fallbackKey);
@@ -1982,48 +1925,34 @@ function renderBackupProgress(d){
   if(!progress && (running || d.backup_state==='stopped')) progress={state:'preparing'};
   if(!progress){ panel.classList.add('hidden'); panel.removeAttribute('data-progress-mode'); return; }
 
-  var mode=d.backup_state==='stopping'?'stopping':(d.backup_state==='stopped'?'stopped':backupProgressMode(progress)), copy=backupProgressCopy(mode,d);
-  var terminal=['completed','failed','stopped','interrupted'].indexOf(mode)>=0;
+  var view=IOSBKBackupProgress.resolve(d,progress,panel);
+  var mode=view.mode, copy=view.copy, terminal=view.terminal, overall=view.overall;
   panel.classList.toggle('hidden',!running && (d.backing_up || !terminal)); setLiveAttribute(panel,'data-progress-mode',mode);
   setLiveAttribute(panel,'data-progress-terminal',terminal?'true':null);
+  if(mode==='stopped'&&d.auto_backup_hold&&overall===null)panel.classList.add('hidden');
   var title=document.getElementById('bkprogress-title-'+u), subtitle=document.getElementById('bkprogress-subtitle-'+u), value=document.getElementById('bkprogress-value-'+u);
   var track=document.getElementById('bkprogress-track-'+u), fill=document.getElementById('bkprogress-fill-'+u);
-  var overall=isBackupProgressNumber(progress.overall_percent) && progress.overall_percent<=100 ? progress.overall_percent : null;
-  // 本地准备结束后仍保留该阶段实测值；手机会话开始时服务端已清空 local。
-  var local=(mode.indexOf('local-')===0||mode==='stopping'||(terminal&&mode!=='completed'))?progress.local:null;
-  if(local){overall=null;if(local.totals_known && local.phase==='copying' && local.total_bytes>0)overall=Math.min(100,100*local.bytes/local.total_bytes);else if(local.totals_known&&local.phase==='verifying'&&local.total_files>0)overall=Math.min(100,100*local.scanned_files/local.total_files);}
-  if(mode==='stopped'&&d.auto_backup_hold&&overall===null)panel.classList.add('hidden');
-  var indeterminate=!terminal&&mode!=='stopping'&&mode!=='waiting-authorization'&&mode!=='reconnecting'&&overall===null;
-  var subtitleKey=terminal&&mode!=='completed'?(local?'progress.endedLocalSubtitle':'progress.endedOverallSubtitle'):(local?'progress.localSubtitle':copy.subtitle);
-  setLiveText(title,tr(copy.title)); setLiveText(subtitle,tr(subtitleKey)); setLiveText(value,overall===null?'':formatBackupPercent(overall));
+  setLiveText(title,tr(copy.title)); setLiveText(subtitle,tr(view.subtitleKey)); setLiveText(value,view.percentText);
   subtitle.classList.toggle('hidden',terminal&&overall===null);
-  setLiveAttribute(track,'aria-label',tr(local?'progress.localAria':'progress.overallAria'));
+  setLiveAttribute(track,'aria-label',tr(view.ariaLabelKey));
   var hideTrack=terminal&&overall===null;
   track.classList.toggle('empty',hideTrack);
   setLiveAttribute(track,'aria-hidden',hideTrack?'true':null);
-  track.classList.toggle('indeterminate',indeterminate);
+  track.classList.toggle('indeterminate',view.indeterminate);
   setLiveAttribute(track,'aria-valuenow',overall===null?null:String(overall));
-  var width=overall===null?(indeterminate?'':'0%'):overall+'%';if(fill.style.width!==width)fill.style.width=width;
+  var width=overall===null?(view.indeterminate?'':'0%'):overall+'%';if(fill.style.width!==width)fill.style.width=width;
 
   var current=document.getElementById('bkprogress-current-'+u), currentValue=document.getElementById('bkprogress-current-value-'+u);
-  var hasCurrentFile=(mode==='transferring'||mode==='reconnecting') && isBackupProgressNumber(progress.current_bytes) && isBackupProgressNumber(progress.current_total_bytes) && progress.current_total_bytes>0;
-  // 当前任务一旦收到文件进度，就保留这一行；新任务和本地阶段不继承旧占位。
-  var task=d.backup_job_id||'';
-  if(panel.fileProgressTask!==task){panel.fileProgressTask=task;panel.hadFileProgress=false;}
-  if(hasCurrentFile)panel.hadFileProgress=true;
-  var showFile=!terminal&&(hasCurrentFile||(!local&&panel.hadFileProgress));
-  current.classList.toggle('hidden',!showFile);
-  setLiveText(currentValue,hasCurrentFile?formatBackupBytes(progress.current_bytes)+' / '+formatBackupBytes(progress.current_total_bytes)+(isBackupProgressNumber(progress.current_file_percent)?' · '+formatBackupPercent(progress.current_file_percent):''):(showFile?tr(terminal?'progress.fileFinished':'progress.fileWaiting'):''));
+  current.classList.toggle('hidden',!view.showFile);
+  setLiveText(currentValue,view.currentFileText);
 
   var status=document.getElementById('bkprogress-status-'+u), statusTitle=document.getElementById('bkprogress-status-title-'+u), statusHint=document.getElementById('bkprogress-status-hint-'+u), statusIcon=document.getElementById('bkprogress-status-icon-'+u);
   var statusClass='backup-status-message'+(copy.tone?' '+copy.tone:'')+(mode==='stopped'?' hidden':'');if(status.className!==statusClass)status.className=statusClass;
   status.classList.toggle('hidden',mode==='stopped');
   setLiveText(statusTitle,tr(copy.title)); setLiveText(statusHint,(mode==='failed'||mode==='interrupted')?backupFailureMessage(d,copy.hint):tr(copy.hint));
   var activity=document.getElementById('bkprogress-activity-'+u);
-  var lastActivity=progress.last_activity_at ? new Date(progress.last_activity_at) : null;
-  var activityText=lastActivity && !isNaN(lastActivity.getTime()) ? tr('progress.lastActivity')+IOSBKI18n.formatDate(progress.last_activity_at) : tr('progress.noActivity');
-  setLiveText(activity,local&&!terminal?localPreparationSummary(local):activityText);
-  activity.classList.toggle('hidden',terminal&&(!lastActivity||isNaN(lastActivity.getTime())));
+  setLiveText(activity,view.activityText);
+  activity.classList.toggle('hidden',terminal&&!view.hasActivity);
   setLiveAttribute(statusIcon,'href','/static/ui-icons.svg#icon-'+copy.icon);
 }
 function rerenderBackupProgress(){ Object.keys(latestDeviceStatuses).forEach(function(udid){ renderBackupProgress(latestDeviceStatuses[udid]); }); }

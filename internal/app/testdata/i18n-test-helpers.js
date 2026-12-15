@@ -45,7 +45,7 @@ function dom(app) {
 function pageScript(name) {
  const html=fs.readFileSync(path.join(root,'templates',name),'utf8');
  const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
- return (name==='index.html'?fs.readFileSync(path.join(root,'static/backup-browser.js'),'utf8')+'\n'+fs.readFileSync(path.join(root,'static/backup-console.js'),'utf8')+'\nvar IOSBKConsole=window.IOSBKConsole;\n':'')+scripts.at(-1)[1].replace('{{.InitialStatus}}','{"devices":[]}');
+ return (name==='index.html'?fs.readFileSync(path.join(root,'static/backup-browser.js'),'utf8')+'\n'+fs.readFileSync(path.join(root,'static/backup-progress.js'),'utf8')+'\n'+fs.readFileSync(path.join(root,'static/backup-console.js'),'utf8')+'\nvar IOSBKBackupProgress=window.IOSBKBackupProgress,IOSBKConsole=window.IOSBKConsole,formatBackupBytes=window.formatBackupBytes,localPreparationSummary=window.localPreparationSummary;\n':'')+scripts.at(-1)[1].replace('{{.InitialStatus}}','{"devices":[]}');
 }
 
 module.exports={boot,dom,pageScript,catalogs,apiCatalog,root};
