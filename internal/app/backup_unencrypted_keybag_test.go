@@ -15,6 +15,15 @@ import (
 	"time"
 )
 
+func mustNewID(t *testing.T) string {
+	t.Helper()
+	id, err := backupstore.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func unencryptedKeybagManifest(rawKeybag []byte) string {
 	return `<plist><dict><key>IsEncrypted</key><false/><key>BackupKeyBag</key><data>` + base64.StdEncoding.EncodeToString(rawKeybag) + `</data></dict></plist>`
 }
@@ -190,21 +199,33 @@ func TestHistoryBackupGenerationIgnoresUnencryptedKeybagAndValidates(t *testing.
 		t.Fatalf("persisted generation invalid: state=%+v err=%v", state, err)
 	}
 
-	// 加密代传入非法摘要必须在落盘前拒绝，不能污染磁盘。
+	// 加密代传入非法摘要必须在写凭据与落盘前拒绝，不能污染磁盘或留下孤儿凭据。
 	s2 := generationFixture(t)
+	if err = s2.secrets.SetBackupPassword("PHONE", "existing-password"); err != nil {
+		t.Fatal(err)
+	}
+	secretsPath := filepath.Join(filepath.Dir(s2.root), "secrets.enc")
+	beforeSecrets, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s2.historyBackupGeneration("PHONE", "encrypted", "not-a-valid-sha256"); !errors.Is(err, backupstore.ErrInvalid) {
 		t.Fatalf("expected ErrInvalid for malformed encrypted digest, got %v", err)
 	}
 	if _, err = os.Stat(filepath.Join(s2.root, "PHONE.json")); !os.IsNotExist(err) {
 		t.Fatalf("invalid generation was persisted to disk: %v", err)
 	}
-
-	// saveDevice 同样必须拒绝非法 WritableGeneration，且不能把 storage 置为 uncertain。
-	m := newBackupStorage(filepath.Join(t.TempDir(), "history-stores.json"), testPlistLimit)
-	badID, err := backupstore.NewID()
+	afterSecrets, err := os.ReadFile(secretsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !bytes.Equal(beforeSecrets, afterSecrets) {
+		t.Fatal("malformed encrypted digest wrote an orphan credential before failing validation")
+	}
+
+	// saveDevice 同样必须拒绝非法 WritableGeneration，且不能把 storage 置为 uncertain。
+	m := newBackupStorage(filepath.Join(t.TempDir(), "history-stores.json"), testPlistLimit)
+	badID := mustNewID(t)
 	err = m.saveDevice("PHONE", historyDeviceState{
 		WritableGeneration: backupstore.Generation{
 			ID:           badID,
@@ -232,12 +253,12 @@ func TestGenerationStoreRecoverMigratesPollutedUnencryptedRegistry(t *testing.T)
 		if err := os.MkdirAll(s.root, 0700); err != nil {
 			t.Fatal(err)
 		}
-		curID, _ := backupstore.NewID()
-		oldUnencID, _ := backupstore.NewID()
-		encID, _ := backupstore.NewID()
-		credRef, _ := backupstore.NewID()
-		changeID, _ := backupstore.NewID()
-		unresolvedID, _ := backupstore.NewID()
+		curID := mustNewID(t)
+		oldUnencID := mustNewID(t)
+		encID := mustNewID(t)
+		credRef := mustNewID(t)
+		changeID := mustNewID(t)
+		unresolvedID := mustNewID(t)
 
 		polluted := backupGenerations{
 			Schema:  1,
@@ -333,7 +354,7 @@ func TestGenerationStoreRecoverMigratesPollutedUnencryptedRegistry(t *testing.T)
 		if err := os.MkdirAll(s.root, 0700); err != nil {
 			t.Fatal(err)
 		}
-		genID, _ := backupstore.NewID()
+		genID := mustNewID(t)
 		polluted := backupGenerations{
 			Schema: 1,
 			UDID:   "PHONE",
@@ -358,8 +379,8 @@ func TestGenerationStoreRecoverMigratesPollutedUnencryptedRegistry(t *testing.T)
 	})
 
 	t.Run("rejects_invalid_digest_formats_and_other_corruption", func(t *testing.T) {
-		genID, _ := backupstore.NewID()
-		credRef, _ := backupstore.NewID()
+		genID := mustNewID(t)
+		credRef := mustNewID(t)
 		cases := []struct {
 			name string
 			gen  backupstore.Generation
@@ -406,7 +427,7 @@ func TestGenerationStoreRecoverMigratesPollutedUnencryptedRegistry(t *testing.T)
 				if err := os.MkdirAll(s.root, 0700); err != nil {
 					t.Fatal(err)
 				}
-				genID, _ := backupstore.NewID()
+				genID := mustNewID(t)
 				raw, _ := json.Marshal(backupGenerations{
 					Schema:  1,
 					UDID:    "PHONE",
@@ -456,7 +477,7 @@ func TestRecoverBackupStorageMigratesPollutedActiveInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	epochID, _ := backupstore.NewID()
+	epochID := mustNewID(t)
 	if err = app.backupStorage.saveDevice("CONTROL", historyDeviceState{
 		EpochID:       epochID,
 		Phase:         "active",
@@ -478,7 +499,7 @@ func TestRecoverBackupStorageMigratesPollutedActiveInstance(t *testing.T) {
 	}
 	writeHistoryBackup(t, orphan.Directory, "finished", "uncommitted-68gb-fixture")
 
-	genID, _ := backupstore.NewID()
+	genID := mustNewID(t)
 	reg := app.generationRegistry()
 	if err = os.MkdirAll(reg.root, 0700); err != nil {
 		t.Fatal(err)
@@ -636,6 +657,21 @@ func TestRecoverBackupStorageMigratesPollutedDisabledWritableAndReenables(t *tes
 	if err = app.recoverBackupStorage(ctx); err == nil {
 		t.Fatal("expected partial migration failure")
 	}
+	// 两次恢复之间确认磁盘状态：history-stores.json 已清掉脏摘要，CONTROL.json 尚未完成迁移。
+	midLocBytes, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(midLocBytes), digest) {
+		t.Fatal("history-stores.json was not migrated before generationStore failed")
+	}
+	midGenBytes, err := os.ReadFile(genPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(midGenBytes), digest) {
+		t.Fatal("generation registry unexpectedly changed despite write failure")
+	}
 
 	// 再次重启：history-stores.json 已干净，generationStore 继续完成迁移。
 	app.backupGenerations = nil
@@ -689,8 +725,8 @@ func TestBackupStorageLoadMigrationValidationAndFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		epochID, _ := backupstore.NewID()
-		genID, _ := backupstore.NewID()
+		epochID := mustNewID(t)
+		genID := mustNewID(t)
 		st := historyDeviceState{
 			EpochID: epochID,
 			Phase:   "disabled",
@@ -736,8 +772,46 @@ func TestBackupStorageLoadMigrationValidationAndFailures(t *testing.T) {
 			t.Fatalf("expected ErrInvalid for uppercase writable digest, got %v", err)
 		}
 
+		// 兼容旧约定：load 仅在 WritableGeneration.ID != "" 时校验或迁移。
+		emptyIDReg := makeFixture(t, func(st *historyDeviceState) {
+			st.WritableGeneration = backupstore.Generation{Kind: "unencrypted"}
+		})
+		mCompat := newBackupStorage(emptyIDReg, testPlistLimit)
+		if err := mCompat.load(context.Background()); err != nil {
+			t.Fatalf("load unexpectedly tightened empty-ID WritableGeneration check: %v", err)
+		}
+		if err := mCompat.close(); err != nil {
+			t.Fatal(err)
+		}
+
+		// 正向对照：合法的 PointDeletion.Generation 可正常加载。
+		goodPendingReg := makeFixture(t, func(st *historyDeviceState) {
+			ptID := mustNewID(t)
+			st.Phase = "active"
+			st.CurrentDeleted = true
+			st.DeletedAt = now
+			st.WritableGeneration = backupstore.Generation{}
+			st.PointDeletion = &historyPointDeletion{
+				StoreID:  st.StoreID,
+				PointID:  ptID,
+				Revision: 1,
+				Generation: backupstore.Generation{
+					ID:        ptID,
+					Kind:      "unencrypted",
+					CreatedAt: now,
+				},
+			}
+		})
+		mGood := newBackupStorage(goodPendingReg, testPlistLimit)
+		if err := mGood.load(context.Background()); err != nil {
+			t.Fatalf("expected valid PointDeletion.Generation to load, got %v", err)
+		}
+		if err := mGood.close(); err != nil {
+			t.Fatal(err)
+		}
+
 		badPendingReg := makeFixture(t, func(st *historyDeviceState) {
-			ptID, _ := backupstore.NewID()
+			ptID := mustNewID(t)
 			st.Phase = "active"
 			st.CurrentDeleted = true
 			st.DeletedAt = now

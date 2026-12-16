@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +46,17 @@ func isEmptyGeneration(g backupstore.Generation) bool {
 	return g.ID == "" && g.Kind == "" && g.KeybagDigest == "" && g.CredentialRef == "" && !g.CredentialVerified && g.CreatedAt.IsZero()
 }
 
+func validEncryptedKeybagDigest(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
 func isLowerHexSHA256(s string) bool {
 	if len(s) != 64 {
 		return false
@@ -84,7 +96,7 @@ func (s *generationStore) loadLocked(udid string) (backupGenerations, error) {
 	state, _, _, err := s.loadStateLocked(udid, false)
 	return state, err
 }
-func (s *generationStore) loadStateLocked(udid string, migrate bool) (backupGenerations, bool, bool, error) {
+func (s *generationStore) loadStateLocked(udid string, migrate bool) (state backupGenerations, exists, dirty bool, err error) {
 	if !udidPattern.MatchString(udid) {
 		return backupGenerations{}, false, false, backupstore.ErrInvalid
 	}
@@ -95,14 +107,12 @@ func (s *generationStore) loadStateLocked(udid string, migrate bool) (backupGene
 	if err != nil {
 		return backupGenerations{}, false, false, err
 	}
-	var state backupGenerations
 	if err = decodeStrictJSON(data, &state); err != nil {
 		return state, true, false, err
 	}
 	if state.Schema != 1 || state.UDID != udid || state.Generations == nil {
 		return state, true, false, backupstore.ErrInvalid
 	}
-	dirty := false
 	for id, g := range state.Generations {
 		if id != g.ID {
 			return state, true, false, backupstore.ErrInvalid
@@ -345,6 +355,8 @@ func (s *generationStore) historyBackupGeneration(udid, kind, keybag string) (ba
 	}
 	if kind == "unencrypted" {
 		keybag = ""
+	} else if !validEncryptedKeybagDigest(keybag) {
+		return backupstore.Generation{}, backupstore.ErrInvalid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -408,6 +420,7 @@ func (s *generationStore) recover(udid string) error {
 		return nil
 	}
 	if dirty {
+		// s.save 通过 WriteFileAtomic 原子替换并同步临时文件与父目录，成功后无需重复显式刷盘。
 		if err = s.save(state); err != nil {
 			if s.verified != nil {
 				delete(s.verified, udid)

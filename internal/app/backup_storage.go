@@ -82,7 +82,7 @@ func (m *backupStorage) load(ctx context.Context) error {
 		if st.TransitionSource == "current" && (st.WritableStore == "" || st.WritableID == "") {
 			return backupstore.ErrInvalid
 		}
-		if !isEmptyGeneration(st.WritableGeneration) {
+		if st.WritableGeneration.ID != "" {
 			fixed, changed, err := migrateLegacyUnencryptedGeneration(st.WritableGeneration)
 			if err != nil {
 				return err
@@ -120,6 +120,7 @@ func (m *backupStorage) load(ctx context.Context) error {
 		}
 	}
 	if dirty {
+		// WriteFileAtomic 内部已对临时文件与父目录完成 Sync，迁移写盘成功后无需再次显式刷盘。
 		if err = m.saveLocations(locations); err != nil {
 			return fmt.Errorf("migrate backup storage registry %s: %w", m.registry, err)
 		}
