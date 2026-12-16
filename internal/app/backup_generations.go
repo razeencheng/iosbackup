@@ -1,8 +1,10 @@
 package app
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +42,50 @@ type generationStore struct {
 	write    func(string, []byte, os.FileMode) error
 }
 
+func isEmptyGeneration(g backupstore.Generation) bool {
+	return g.ID == "" && g.Kind == "" && g.KeybagDigest == "" && g.CredentialRef == "" && !g.CredentialVerified && g.CreatedAt.IsZero()
+}
+
+func validEncryptedKeybagDigest(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func isLowerHexSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// v1.6.0 曾把未加密 Manifest.plist 中的 BackupKeyBag 摘要写入 unencrypted generation。
+// 仅在启动恢复阶段清除该已知冗余字段，其他任何元数据损坏继续拒绝。
+func migrateLegacyUnencryptedGeneration(g backupstore.Generation) (backupstore.Generation, bool, error) {
+	if err := g.Validate(); err == nil {
+		return g, false, nil
+	}
+	if g.Kind != "unencrypted" || !isLowerHexSHA256(g.KeybagDigest) {
+		return g, false, backupstore.ErrInvalid
+	}
+	g.KeybagDigest = ""
+	if err := g.Validate(); err != nil {
+		return g, false, err
+	}
+	return g, true, nil
+}
+
 // load 不根据旧密码或目录存在推断可复用基线，也不迁移备份数据。
 func (s *generationStore) load(udid string) (backupGenerations, error) {
 	s.mu.Lock()
@@ -47,31 +93,46 @@ func (s *generationStore) load(udid string) (backupGenerations, error) {
 	return s.loadLocked(udid)
 }
 func (s *generationStore) loadLocked(udid string) (backupGenerations, error) {
+	state, _, _, err := s.loadStateLocked(udid, false)
+	return state, err
+}
+func (s *generationStore) loadStateLocked(udid string, migrate bool) (state backupGenerations, exists, dirty bool, err error) {
 	if !udidPattern.MatchString(udid) {
-		return backupGenerations{}, backupstore.ErrInvalid
+		return backupGenerations{}, false, false, backupstore.ErrInvalid
 	}
 	data, err := persistence.ReadSecretFile(filepath.Join(s.root, udid+".json"), 8<<20, true)
 	if errors.Is(err, os.ErrNotExist) {
-		return backupGenerations{Schema: 1, UDID: udid, Generations: map[string]backupstore.Generation{}}, nil
+		return backupGenerations{Schema: 1, UDID: udid, Generations: map[string]backupstore.Generation{}}, false, false, nil
 	}
 	if err != nil {
-		return backupGenerations{}, err
+		return backupGenerations{}, false, false, err
 	}
-	var state backupGenerations
 	if err = decodeStrictJSON(data, &state); err != nil {
-		return state, err
+		return state, true, false, err
 	}
 	if state.Schema != 1 || state.UDID != udid || state.Generations == nil {
-		return state, backupstore.ErrInvalid
+		return state, true, false, backupstore.ErrInvalid
 	}
 	for id, g := range state.Generations {
-		if id != g.ID || g.Validate() != nil {
-			return state, backupstore.ErrInvalid
+		if id != g.ID {
+			return state, true, false, backupstore.ErrInvalid
+		}
+		if migrate {
+			fixed, changed, err := migrateLegacyUnencryptedGeneration(g)
+			if err != nil {
+				return state, true, false, err
+			}
+			if changed {
+				state.Generations[id] = fixed
+				dirty = true
+			}
+		} else if g.Validate() != nil {
+			return state, true, false, backupstore.ErrInvalid
 		}
 	}
 	if state.Current != "" {
 		if _, ok := state.Generations[state.Current]; !ok {
-			return state, backupstore.ErrInvalid
+			return state, true, false, backupstore.ErrInvalid
 		}
 	}
 	changes := append([]generationChange(nil), state.Unresolved...)
@@ -80,11 +141,11 @@ func (s *generationStore) loadLocked(udid string) (backupGenerations, error) {
 	}
 	for _, p := range changes {
 		if !backupstore.ValidID(p.ID) || state.Generations[p.Target].ID == "" || (p.Action != "enable" && p.Action != "disable" && p.Action != "change") || (p.OldCredentialRef != "" && !backupstore.ValidID(p.OldCredentialRef)) {
-			return state, backupstore.ErrInvalid
+			return state, true, false, backupstore.ErrInvalid
 		}
 	}
 	state.Recovered = s.verified[udid]
-	return state, nil
+	return state, true, dirty, nil
 }
 func (s *generationStore) save(state backupGenerations) error {
 	if err := persistence.EnsurePrivateDirectory(s.root); err != nil {
@@ -292,6 +353,11 @@ func (s *generationStore) historyBackupGeneration(udid, kind, keybag string) (ba
 	if kind != "encrypted" && kind != "unencrypted" {
 		return s.historyGeneration(udid, kind)
 	}
+	if kind == "unencrypted" {
+		keybag = ""
+	} else if !validEncryptedKeybagDigest(keybag) {
+		return backupstore.Generation{}, backupstore.ErrInvalid
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, err := s.loadLocked(udid)
@@ -324,7 +390,12 @@ func (s *generationStore) historyBackupGeneration(udid, kind, keybag string) (ba
 	if err != nil {
 		return gen, err
 	}
-	gen.KeybagDigest = keybag
+	if kind == "encrypted" {
+		gen.KeybagDigest = keybag
+	}
+	if err := gen.Validate(); err != nil {
+		return backupstore.Generation{}, err
+	}
 	state.Generations[gen.ID], state.Current = gen, gen.ID
 	return gen, s.save(state)
 }
@@ -341,9 +412,25 @@ func (app *application) generationRegistry() *generationStore {
 func (s *generationStore) recover(udid string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state, err := s.loadLocked(udid)
+	state, exists, dirty, err := s.loadStateLocked(udid, true)
 	if err != nil {
 		return err
+	}
+	if !exists {
+		return nil
+	}
+	if dirty {
+		// s.save 通过 WriteFileAtomic 原子替换并同步临时文件与父目录，成功后无需重复显式刷盘。
+		if err = s.save(state); err != nil {
+			if s.verified != nil {
+				delete(s.verified, udid)
+			}
+			return fmt.Errorf("migrate backup generation registry %s: %w", udid, err)
+		}
+		if state.Current == "" && s.verified != nil {
+			delete(s.verified, udid)
+		}
+		return nil
 	}
 	if state.Current == "" {
 		return nil
