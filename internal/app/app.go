@@ -147,6 +147,8 @@ type application struct {
 	usbMuxGeneration          uint64
 	usbmuxdCancel             context.CancelFunc // usbmuxd2 supervisor 取消
 	usbmuxdDone               chan struct{}      // usbmuxd2 supervisor 退出信号
+	usbMuxConflict            bool               // app.mu 保护：外部占用 /var/run/usbmuxd 时本地 USB 进入降级
+	usbMuxConflictKind        usbSocketConflictKind
 	netMuxLifecycleMu         sync.Mutex
 	netMuxState               muxLifecycleState
 	netMuxGeneration          uint64
@@ -204,6 +206,9 @@ type application struct {
 	networkRegistrations map[string]bool                 // app.mu 保护；同一设备禁止重复注册
 	// muxProcFactory 可注入的进程工厂（nil 时使用真实 exec）；测试时注入 fake
 	muxProcFactory func(ctx context.Context, name string, args ...string) muxProcess
+	// usbSocketPath / usbSocketGuard 允许测试替换 USB socket 探测路径或逻辑；生产默认检查 /var/run/usbmuxd。
+	usbSocketPath  string
+	usbSocketGuard func(ctx context.Context, path string) usbSocketProbeResult
 	// powerAssertionStarter 启动 Wi-Fi WirelessSync assertion helper；测试时注入 fake。
 	powerAssertionStarter       powerAssertionStarter
 	powerAssertionRenewInterval time.Duration

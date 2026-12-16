@@ -78,6 +78,10 @@ func (app *application) connectionTargets() []int {
 	return []int{connectionUSB, connectionWiFi}
 }
 
+func isManualOnlyConnectionError(code string) bool {
+	return code == "tool_unavailable" || code == connectionErrSocketOccupied
+}
+
 func (app *application) reserveConnectionRecovery(targets []int, manual bool) error {
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -87,6 +91,15 @@ func (app *application) reserveConnectionRecovery(targets []int, manual bool) er
 	if app.connectionRecoveryActive {
 		return errConnectionRestarting
 	}
+	if !manual {
+		now := app.nowTime()
+		for _, target := range targets {
+			s := &app.connectionServices[target]
+			if !s.configRestart && (s.failures < 3 || isManualOnlyConnectionError(s.code) || now.Before(s.graceUntil) || now.Before(s.nextAttempt) || len(trimConnectionAttempts(s.attempts, now)) >= 3) {
+				return errConnectionUnavailable
+			}
+		}
+	}
 	if app.connectionBusyUnsafe() {
 		if !manual {
 			for _, target := range targets {
@@ -94,15 +107,6 @@ func (app *application) reserveConnectionRecovery(targets []int, manual bool) er
 			}
 		}
 		return errDeviceBusy
-	}
-	if !manual {
-		now := app.nowTime()
-		for _, target := range targets {
-			s := &app.connectionServices[target]
-			if !s.configRestart && (s.failures < 3 || s.code == "tool_unavailable" || now.Before(s.graceUntil) || now.Before(s.nextAttempt) || len(trimConnectionAttempts(s.attempts, now)) >= 3) {
-				return errConnectionUnavailable
-			}
-		}
 	}
 	app.connectionRecoveryActive = true
 	app.connectionRecoveryWorkers.Add(1)
@@ -134,7 +138,7 @@ func (app *application) dueConnectionRecovery(now time.Time) []int {
 			targets = append(targets, target)
 			continue
 		}
-		if s.failures < 3 || s.code == "tool_unavailable" || now.Before(s.graceUntil) {
+		if s.failures < 3 || isManualOnlyConnectionError(s.code) || now.Before(s.graceUntil) {
 			continue
 		}
 		if len(s.attempts) >= 3 {
@@ -202,7 +206,7 @@ func (app *application) executeConnectionRecovery(ctx context.Context, targets [
 		// 自动恢复先复核，忙期间服务自行恢复时不消耗额度。
 		if !manual && !configRestart {
 			result := app.scanConnection(ctx, target, true)
-			if result.code == "tool_unavailable" {
+			if isManualOnlyConnectionError(result.code) {
 				app.mu.Lock()
 				app.connectionServices[target].phase = "manual_required"
 				app.mu.Unlock()
@@ -238,26 +242,34 @@ func (app *application) executeConnectionRecovery(ctx context.Context, targets [
 		}
 		app.mu.Lock()
 		s = &app.connectionServices[target]
+		if err == nil && target == connectionUSB && app.usbMuxConflict {
+			err = errUSBMuxSocketOccupied
+		}
 		if err == nil {
 			s.phase, s.code, s.failures = "idle", "", 0
 			s.nextAttempt = time.Time{}
 			app.requestConnectionRefreshUnsafe()
 		} else {
 			s.health, s.phase = "unhealthy", "backoff"
-			if s.code != "tool_unavailable" {
+			if !isManualOnlyConnectionError(s.code) {
 				s.code = "recovery_failed"
 			}
 			if s.failures < 3 {
 				s.failures = 3
 			}
-			delay := 30 * time.Second
-			if s.backoff > 0 {
-				delay = 2 * time.Minute
-			}
-			s.backoff++
-			s.nextAttempt = app.nowTime().Add(delay)
-			if len(s.attempts) >= 3 || s.code == "tool_unavailable" {
+			if s.code == connectionErrSocketOccupied {
 				s.phase = "manual_required"
+				s.nextAttempt = time.Time{}
+			} else {
+				delay := 30 * time.Second
+				if s.backoff > 0 {
+					delay = 2 * time.Minute
+				}
+				s.backoff++
+				s.nextAttempt = app.nowTime().Add(delay)
+				if len(s.attempts) >= 3 || isManualOnlyConnectionError(s.code) {
+					s.phase = "manual_required"
+				}
 			}
 			retErr = err
 		}
@@ -285,7 +297,7 @@ func (app *application) verifyConnectionService(ctx context.Context, target int,
 				return nil
 			}
 		}
-		if result.code == "tool_unavailable" {
+		if isManualOnlyConnectionError(result.code) {
 			return result.err
 		}
 		if !sleepOrDone(ctx, 200*time.Millisecond) {
@@ -431,6 +443,14 @@ func (app *application) refreshRecoveredConnections() {
 	app.mu.RUnlock()
 	app.replayAddDevice()
 	if err := app.RefreshDevices(); err != nil {
+		app.mu.Lock()
+		// 本地 usbmuxd2 处于 socket_occupied 降级时不会自动恢复，清除待刷新标记避免轮询空转。
+		if app.usbMuxConflict && app.usesUSBMuxd2WiFi() &&
+			revision == app.connectionRefreshRevision &&
+			epochs == [2]uint64{app.connectionServices[0].generation, app.connectionServices[1].generation} {
+			app.connectionRefreshPending = false
+		}
+		app.mu.Unlock()
 		return
 	}
 	app.mu.Lock()

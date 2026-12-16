@@ -37,7 +37,7 @@ Only the password and master key are credentials themselves, but paths and netwo
 | `IOSBK_LISTEN_ADDR` | `127.0.0.1` | `0.0.0.0` | Listening IP literal; hostnames are not accepted. |
 | `PORT` | `8080` | `9000` | Integer 1–65535; edit PORT directly under environment. |
 | `TZ` | `Asia/Shanghai` | Not set (program default) | IANA timezone, e.g. `UTC`, `Asia/Kolkata`, `America/New_York`; invalid explicit values prevent startup. |
-| `LOG_LEVEL` | `INFO` | `INFO` | DEBUG / INFO / WARN / ERROR; unknown values fall back to INFO. Edit LOG_LEVEL directly under environment. |
+| `LOG_LEVEL` | `INFO` (image `WARN`) | `INFO` | DEBUG / INFO / WARN / ERROR; unknown values fall back to INFO. The container image defaults to `WARN` when `compose.yaml` does not override it (backup failure summaries are still logged at `WARN`). Edit LOG_LEVEL directly under environment. |
 | `IOSBK_CONFIGS_DIR` | `/configs` | `/configs` | Absolute directory other than /; must be writable and persistent. |
 | `IOSBK_BACKUPS_DIR` | `/backups` | `/backups` | Absolute directory other than /; per-device save locations must stay within it. |
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | Maximum MiB per plist input or converted output for checks and browsing. Integer 1–256. Larger files can still be saved, imported and exported. |

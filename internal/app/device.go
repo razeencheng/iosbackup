@@ -142,8 +142,9 @@ func (app *application) RefreshDevices() error {
 	}
 	app.mu.RLock()
 	_, _, valid := app.connectionListsUnsafe()
+	usbDegraded := app.usbMuxConflict && !app.usesUSBMuxd2WiFi()
 	app.mu.RUnlock()
-	if !valid[0] || !valid[1] {
+	if (!valid[0] && !usbDegraded) || !valid[1] {
 		return errConnectionUnavailable
 	}
 	return nil

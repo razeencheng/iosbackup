@@ -50,7 +50,7 @@
     if(!service) return '';
     if(service.recovery==='restarting') return tr('guide.connectionProblem.restarting');
     if(service.recovery==='waiting_busy') return tr('guide.connectionProblem.waitingBusy');
-    if(service.recovery==='manual_required') return tr('guide.connectionProblem.manualRequired');
+    if(service.recovery==='manual_required') return service.error_code==='socket_occupied' ? tr('guide.connectionProblem.socketOccupied') : tr('guide.connectionProblem.manualRequired');
     if(service.recovery==='backoff') return tr('guide.connectionProblem.backoff');
     if(service.health==='unknown') return tr('guide.connectionProblem.checking');
     if(service.health!=='healthy') return tr('guide.connectionProblem.unavailable');

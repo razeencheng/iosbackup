@@ -93,7 +93,12 @@ for(const [phase,fragment] of [['waiting_busy','等待当前设备任务'],['res
  assert.ok(!result.includes('信任')&&!result.includes('解锁'),result);
 }
 assert.equal(connectionServiceMessage({connection:'usb',health:'healthy',recovery:'idle'}),'');
+const occupiedZh=connectionServiceMessage({connection:'usb',health:'unhealthy',recovery:'manual_required',error_code:'socket_occupied'});
+assert.ok(occupiedZh.includes('/var/run/usbmuxd')&&occupiedZh.includes('已停用'),occupiedZh);
+assert.ok(!occupiedZh.includes('信任')&&!occupiedZh.includes('解锁'),occupiedZh);
 IOSBKI18n.setLocale('en');assert.ok(connectionServiceMessage({connection:'wifi',health:'unhealthy',recovery:'waiting_busy'}).includes('current device tasks'));
+const occupiedEn=connectionServiceMessage({connection:'usb',health:'unhealthy',recovery:'manual_required',error_code:'socket_occupied'});
+assert.ok(occupiedEn.includes('/var/run/usbmuxd')&&occupiedEn.includes('disabled'),occupiedEn);
 `
 	cmd := exec.Command(node)
 	cmd.Stdin = strings.NewReader(program)
@@ -120,6 +125,9 @@ func TestConnectionOnboardingPrioritizesServiceFailure(t *testing.T) {
 	program := frontendI18nProgram(t) + `let snapshot={connection_services:[{connection:'usb',health:'unhealthy',recovery:'waiting_busy'}]};` + script[start:end] + `
 const assert=require('node:assert/strict');assert.ok(connectionProblem().includes('等待当前设备任务'));
 snapshot.connection_services[0].recovery='restarting';assert.ok(connectionProblem().includes('正在恢复'));
+snapshot.connection_services[0]={connection:'usb',health:'unhealthy',recovery:'manual_required',error_code:'socket_occupied'};assert.ok(connectionProblem().includes('/var/run/usbmuxd'));
+IOSBKI18n.setLocale('en');assert.ok(connectionProblem().includes('/var/run/usbmuxd'));
+IOSBKI18n.setLocale('zh-CN');
 snapshot.connection_services[0]={connection:'usb',health:'healthy',recovery:'idle'};assert.equal(connectionProblem(),'');
 `
 	cmd := exec.Command(node)
