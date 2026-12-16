@@ -14,6 +14,7 @@
   <script src="/static/i18n.js?v={{.Version}}"></script>
   <script src="/static/ui-messages.js?v={{.Version}}"></script>
   <script src="/static/api-messages.js?v={{.Version}}"></script>
+  <script src="/static/backup-progress.js?v={{.Version}}"></script>
   <script src="/static/term-hints.js?v={{.Version}}"></script>
   <script src="/static/theme.js?v={{.Version}}"></script>
 </head>
@@ -131,7 +132,30 @@
             <div class="panel-kicker"><span data-i18n="guide.step4">{{t $.Locale "guide.step4"}}</span></div>
             <div class="step-intro"><div><h2 id="s4Title">{{t $.Locale "guide.s4Title"}}</h2><p id="s4Lead">{{t $.Locale "guide.s4Lead"}}</p></div><figure><img src="/static/onboarding-step-backup.png" alt="{{t $.Locale "guide.backupAlt"}}" data-i18n-alt="guide.backupAlt"></figure></div>
             <div class="device-summary"><div><span class="phone-symbol"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-phone"></use></svg></span><span><b id="deviceName">{{t $.Locale "guide.deviceFallback"}}</b><small id="deviceMeta">{{t $.Locale "guide.deviceWaiting"}}</small></span></div><strong id="connectionPill">USB</strong></div>
-            <div class="backup-box"><div><b id="backupTitle">{{t $.Locale "guide.ready"}}</b><span id="backupDetail">{{t $.Locale "guide.idle"}}</span></div><div class="indeterminate" id="backupMotion" hidden><i></i></div></div>
+            <div class="backup-box" id="backupBox">
+              <div class="backup-box-head">
+                <div class="backup-box-copy"><b id="backupTitle">{{t $.Locale "guide.ready"}}</b><span id="backupDetail">{{t $.Locale "guide.idle"}}</span></div>
+                <strong class="backup-progress-value" id="backupProgressValue" hidden></strong>
+              </div>
+              <div class="backup-overall-track indeterminate" id="backupMotion" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="{{t $.Locale "progress.overallAria"}}" hidden><div class="backup-overall-fill" id="backupProgressFill"></div></div>
+              <div class="backup-current-file" id="backupCurrentFile" hidden>
+                <div class="backup-current-copy"><span class="backup-current-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-download"></use></svg></span><span><strong data-i18n="progress.currentFile">{{t $.Locale "progress.currentFile"}}</strong><small data-i18n="progress.currentFileHint">{{t $.Locale "progress.currentFileHint"}}</small></span></div>
+                <span class="backup-current-value" id="backupCurrentFileValue"></span>
+              </div>
+              <div class="backup-progress-meta" id="backupProgressMeta" hidden>
+                <svg class="ui-icon" aria-hidden="true"><use id="backupProgressIcon" href="/static/ui-icons.svg#icon-info"></use></svg>
+                <div class="backup-progress-meta-body">
+                  <div class="backup-progress-hint-stack">
+                    <p class="backup-progress-hint" id="backupProgressHint"></p>
+                    <p class="backup-progress-hint backup-progress-measure" aria-hidden="true" data-i18n="progress.runningHint">{{t $.Locale "progress.runningHint"}}</p>
+                    <p class="backup-progress-hint backup-progress-measure" aria-hidden="true" data-i18n="progress.sendingHint">{{t $.Locale "progress.sendingHint"}}</p>
+                    <p class="backup-progress-hint backup-progress-measure" aria-hidden="true" data-i18n="progress.waitingDeviceHint">{{t $.Locale "progress.waitingDeviceHint"}}</p>
+                    <p class="backup-progress-hint backup-progress-measure" aria-hidden="true" data-i18n="progress.overallOnlyHint">{{t $.Locale "progress.overallOnlyHint"}}</p>
+                  </div>
+                  <span class="backup-progress-activity" id="backupProgressActivity"></span>
+                </div>
+              </div>
+            </div>
             <div class="callout amber" id="backupAuth" hidden>{{t $.Locale "guide.auth"}}</div>
             <div class="success-card" id="backupSuccess" hidden><b id="backupSuccessTitle">{{t $.Locale "guide.succeeded"}}</b><p id="backupSuccessBody">{{t $.Locale "guide.backupSuccessBody"}}</p></div>
             <div class="error-card" id="backupError" hidden></div>

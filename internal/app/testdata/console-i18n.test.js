@@ -32,6 +32,8 @@ function page(locale='en',guide=false) {
   app.context.EventSource=class { constructor(){events.push(this);}close(){} };
   if(guide){
     app.document.querySelector=selector=>get(selector);
+    vm.runInContext(fs.readFileSync(path.join(root,'static/backup-progress.js'),'utf8'),app.context);
+    app.context.IOSBKBackupProgress=app.window.IOSBKBackupProgress;
     vm.runInContext(fs.readFileSync(path.join(root,'static/onboarding.js'),'utf8'),app.context);
   }else{
     vm.runInContext(pageScript('index.html'),app.context);

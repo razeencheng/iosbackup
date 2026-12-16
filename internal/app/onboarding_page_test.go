@@ -25,8 +25,15 @@ func TestOnboardingPageUsesEmbeddedRuntimeState(t *testing.T) {
 	for _, want := range []string{
 		`data-csrf=`,
 		`/static/onboarding.css`,
+		`/static/backup-progress.js`,
 		`/static/onboarding.js`,
 		`/static/onboarding-logo.png`,
+		`id="backupBox"`,
+		`id="backupProgressValue"`,
+		`id="backupMotion" role="progressbar"`,
+		`id="backupCurrentFile"`,
+		`id="backupProgressMeta"`,
+		`id="backupProgressActivity"`,
 		`首次设置`,
 	} {
 		if !strings.Contains(body, want) {
@@ -54,6 +61,8 @@ func TestOnboardingScriptUsesExistingAPIsWithoutFakeCompletion(t *testing.T) {
 		`'/api/backup/'`,
 		`pairing_state`,
 		`backup_state`,
+		`backup_progress`,
+		`IOSBKBackupProgress`,
 		`last_backup_error_code`,
 	} {
 		if !strings.Contains(s, want) {
@@ -102,6 +111,20 @@ func TestOnboardingHiddenToastDoesNotRenderAnEmptyFloatingBox(t *testing.T) {
 	}
 	if !strings.Contains(string(markup), `.toast[hidden]{display:none!important}`) {
 		t.Fatal("隐藏状态的操作提示必须彻底退出布局")
+	}
+	css, err := fs.ReadFile(templateFS, "static/onboarding.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`.backup-box [hidden]{display:none!important}`,
+		`.backup-overall-track.indeterminate .backup-overall-fill`,
+		`.backup-progress-measure{visibility:hidden;pointer-events:none}`,
+		`.backup-current-file{flex-direction:column;align-items:flex-start}`,
+	} {
+		if !strings.Contains(string(css), want) {
+			t.Errorf("onboarding.css 缺少备份进度布局约束 %q", want)
+		}
 	}
 }
 

@@ -30,7 +30,19 @@ func TestBackupProgressRecommendedMarkupContract(t *testing.T) {
 }
 
 func TestBackupProgressRendererCoversApprovedStateMatrix(t *testing.T) {
-	markup := readEmbeddedPage(t, "index.html")
+	indexMarkup := readEmbeddedPage(t, "index.html")
+	onboardingMarkup := readEmbeddedPage(t, "onboarding.html")
+	sharedScriptBytes, err := templateFS.ReadFile("static/backup-progress.js")
+	if err != nil {
+		t.Fatalf("读取共享进度模块失败: %v", err)
+	}
+	sharedScript := string(sharedScriptBytes)
+	onboardingScriptBytes, err := templateFS.ReadFile("static/onboarding.js")
+	if err != nil {
+		t.Fatalf("读取向导脚本失败: %v", err)
+	}
+	onboardingScript := string(onboardingScriptBytes)
+
 	for _, mode := range []string{
 		`return 'preparing'`,
 		`return 'transferring'`,
@@ -40,24 +52,45 @@ func TestBackupProgressRendererCoversApprovedStateMatrix(t *testing.T) {
 		`return 'completed'`,
 		`return 'failed'`,
 	} {
-		if !strings.Contains(markup, mode) {
-			t.Errorf("进度渲染器缺少状态模式 %q", mode)
+		if !strings.Contains(sharedScript, mode) {
+			t.Errorf("共享进度模块缺少状态模式 %q", mode)
 		}
 	}
 	for _, behavior := range []string{
-		`function backupProgressMode(progress)`,
-		`function renderBackupProgress(d)`,
-		`formatBackupBytes(progress.current_bytes)`,
+		`function mode(progress)`,
+		`function formatBytes(value)`,
+		`function formatCurrentFile(progress)`,
+		`function formatActivity(progress)`,
+		`function resolve(device, progress, tracker)`,
 	} {
-		if !strings.Contains(markup, behavior) {
-			t.Errorf("进度渲染器缺少行为 %q", behavior)
+		if !strings.Contains(sharedScript, behavior) {
+			t.Errorf("共享进度模块缺少行为 %q", behavior)
 		}
+	}
+	for page, markup := range map[string]string{
+		"index.html":      indexMarkup,
+		"onboarding.html": onboardingMarkup,
+	} {
+		if !strings.Contains(markup, `/static/backup-progress.js?v={{.Version}}`) {
+			t.Errorf("%s 应加载共享进度脚本 /static/backup-progress.js", page)
+		}
+	}
+	for _, behavior := range []string{
+		`function renderBackupProgress(d)`,
+		`IOSBKBackupProgress.resolve(d,progress,panel)`,
+	} {
+		if !strings.Contains(indexMarkup, behavior) {
+			t.Errorf("主控台进度渲染器缺少行为 %q", behavior)
+		}
+	}
+	if !strings.Contains(onboardingScript, `helper.resolve(device, progress, tracker)`) {
+		t.Errorf("向导进度渲染器应复用共享 IOSBKBackupProgress.resolve")
 	}
 }
 
 func TestBackupProgressCopyIsBilingualAndActionable(t *testing.T) {
 	catalog := uiMessageCatalog(t)
-	for _, key := range []string{"progress.currentFile", "progress.currentFileHint", "progress.separator", "progress.reconnectingTitle", "progress.interruptedHint", "progress.storageHint"} {
+	for _, key := range []string{"progress.currentFile", "progress.currentFileHint", "progress.separator", "progress.reconnectingTitle", "progress.interruptedHint", "progress.storageHint", "progress.localFailedHint", "progress.localCancelledHint"} {
 		for _, locale := range []string{"en", "zh-CN"} {
 			if catalog[locale][key] == "" {
 				t.Errorf("missing progress translation %s: %s", locale, key)
