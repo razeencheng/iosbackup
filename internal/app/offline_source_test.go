@@ -202,20 +202,126 @@ func TestDockerBuildAppliesLockedLibGlueTCPAutoTuningPatch(t *testing.T) {
 	}
 }
 
-func TestDockerBuildAppliesLockedAFCReceivePatch(t *testing.T) {
+func TestDockerBuildUsesUpstreamAFCReceiveFixWithoutObsoletePatch(t *testing.T) {
 	dockerfile := readRepoFile(t, "Dockerfile")
 	lock := readRepoFile(t, "third_party/components.lock.json")
-	patchPath := "third_party/patches/libimobiledevice/afc-return-after-receive-error.patch"
+	obsoletePatch := "third_party/patches/libimobiledevice/afc-return-after-receive-error.patch"
 
-	if !strings.Contains(dockerfile, "patch -p1 < /build/patches/libimobiledevice-afc-return-after-receive-error.patch") {
-		t.Fatal("Dockerfile must apply the locked libimobiledevice AFC receive patch")
+	if !strings.Contains(dockerfile, "ARG LIBIMD_REF=9d5151f2200f7cc52a2c243df30106b71dfca429") {
+		t.Fatal("Dockerfile must pin libimobiledevice to 9d5151f2200f7cc52a2c243df30106b71dfca429 (which includes upstream AFC receive fix 7b3a267)")
 	}
-	if !strings.Contains(lock, patchPath) {
-		t.Fatalf("component lock must record %s", patchPath)
+	if strings.Contains(dockerfile, "afc-return-after-receive-error.patch") {
+		t.Fatal("Dockerfile must not apply obsolete AFC receive patch after upgrading libimobiledevice")
 	}
-	patch := readRepoFile(t, patchPath)
-	if !strings.Contains(patch, "return err;") {
-		t.Fatal("AFC receive patch must return immediately after the failed receive")
+	if strings.Contains(lock, obsoletePatch) {
+		t.Fatalf("component lock must not list obsolete patch %s", obsoletePatch)
+	}
+	if _, err := os.Stat(repoTestPath(t, obsoletePatch)); !os.IsNotExist(err) {
+		t.Fatalf("obsolete patch %s should be removed", obsoletePatch)
+	}
+}
+
+func TestDockerBuildAppliesLockedLibimobiledeviceHandshakePatchesAndDebugArg(t *testing.T) {
+	dockerfile := readRepoFile(t, "Dockerfile")
+	lockRaw := readRepoFile(t, "third_party/components.lock.json")
+
+	var lock struct {
+		Components []struct {
+			Name    string   `json:"name"`
+			Ref     string   `json:"ref"`
+			Patches []string `json:"patches"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal([]byte(lockRaw), &lock); err != nil {
+		t.Fatalf("parse components.lock.json: %v", err)
+	}
+
+	const (
+		wantLibimdRef     = "9d5151f2200f7cc52a2c243df30106b71dfca429"
+		wantLibusbmuxdRef = "93eb168bf6b07472d17781328c21df0c60300524"
+	)
+	wantPatches := []string{
+		"third_party/patches/libimobiledevice/backup-activity-records.patch",
+		"third_party/patches/libimobiledevice/mobilebackup2-hello-cleanup.patch",
+		"third_party/patches/libimobiledevice/backup-client-initialization.patch",
+		"third_party/patches/libimobiledevice/backup-handshake-diagnostics.patch",
+	}
+
+	foundLibimd := false
+	foundLibusbmuxd := false
+	for _, c := range lock.Components {
+		switch c.Name {
+		case "libimobiledevice":
+			foundLibimd = true
+			if c.Ref != wantLibimdRef {
+				t.Fatalf("libimobiledevice ref = %q, want %q", c.Ref, wantLibimdRef)
+			}
+			if len(c.Patches) != len(wantPatches) {
+				t.Fatalf("libimobiledevice patches = %v, want %v", c.Patches, wantPatches)
+			}
+			for i, want := range wantPatches {
+				if c.Patches[i] != want {
+					t.Fatalf("libimobiledevice patch[%d] = %q, want %q", i, c.Patches[i], want)
+				}
+			}
+		case "libusbmuxd":
+			foundLibusbmuxd = true
+			if c.Ref != wantLibusbmuxdRef {
+				t.Fatalf("libusbmuxd ref = %q, want pinned %q (netmuxd Linux sockaddr compatibility)", c.Ref, wantLibusbmuxdRef)
+			}
+		}
+	}
+	if !foundLibimd || !foundLibusbmuxd {
+		t.Fatalf("missing required components in lockfile: libimobiledevice=%v libusbmuxd=%v", foundLibimd, foundLibusbmuxd)
+	}
+	if !strings.Contains(dockerfile, "ARG LIBUSBMUXD_REF="+wantLibusbmuxdRef) {
+		t.Fatalf("Dockerfile must keep LIBUSBMUXD_REF pinned to %s", wantLibusbmuxdRef)
+	}
+
+	applyMarkers := []string{
+		"patch -p1 < /build/patches/libimobiledevice-backup-activity-records.patch",
+		"patch -p1 < /build/patches/libimobiledevice-mobilebackup2-hello-cleanup.patch",
+		"patch -p1 < /build/patches/libimobiledevice-backup-client-initialization.patch",
+		"patch -p1 < /build/patches/libimobiledevice-backup-handshake-diagnostics.patch",
+	}
+	prevIdx := -1
+	for _, marker := range applyMarkers {
+		idx := strings.Index(dockerfile, marker)
+		if idx < 0 {
+			t.Fatalf("Dockerfile must apply %q", marker)
+		}
+		if idx <= prevIdx {
+			t.Fatalf("Dockerfile applies %q out of expected order", marker)
+		}
+		prevIdx = idx
+	}
+
+	for _, marker := range []string{
+		"COPY tools/backup_activity_test.c /build/iosbk-tools/backup_activity_test.c",
+		"COPY tools/backup_handshake_test.c /build/iosbk-tools/backup_handshake_test.c",
+		"COPY tools/backup_handshake_library_test.c /build/iosbk-tools/backup_handshake_library_test.c",
+		"LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_activity_test",
+		"LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_handshake_test",
+		"LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_handshake_library_test",
+		"ARG LIBIMD_ENABLE_DEBUG=0",
+		`case "${LIBIMD_ENABLE_DEBUG:-0}" in`,
+		"0) ./autogen.sh --without-cython ;;",
+		"1) ./autogen.sh --without-cython --enable-debug ;;",
+	} {
+		if !strings.Contains(dockerfile, marker) {
+			t.Fatalf("Dockerfile must contain %q", marker)
+		}
+	}
+	for _, line := range strings.Split(dockerfile, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		for _, forbidden := range []string{"--disable-debug", "--enable-debug=no"} {
+			if strings.Contains(trimmed, forbidden) {
+				t.Fatalf("Dockerfile must never pass %q (upstream configure.ac treats any --*-debug flag as enabling debug)", forbidden)
+			}
+		}
 	}
 }
 
