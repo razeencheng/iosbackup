@@ -37,7 +37,7 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_LISTEN_ADDR` | `127.0.0.1` | `0.0.0.0` | 监听 IP 字面量，不接受主机名。 |
 | `PORT` | `8080` | `9000` | 整数 1–65535；直接修改 environment 中的 PORT。 |
 | `TZ` | `Asia/Shanghai` | 未设置（采用程序默认值） | IANA 时区，如 `UTC`、`Asia/Kolkata`、`America/New_York`；显式值无效时阻止启动。 |
-| `LOG_LEVEL` | `INFO` | `INFO` | DEBUG / INFO / WARN / ERROR；未知值回落 INFO。直接修改 environment 中的 LOG_LEVEL。 |
+| `LOG_LEVEL` | `INFO`（镜像 `WARN`） | `INFO` | DEBUG / INFO / WARN / ERROR；未知值回落 INFO。未通过 `compose.yaml` 覆盖时，容器镜像默认使用 `WARN`（备份失败摘要仍会在 `WARN` 级别输出）。直接修改 environment 中的 LOG_LEVEL。 |
 | `IOSBK_CONFIGS_DIR` | `/configs` | `/configs` | 绝对目录且不能为 /；需可写、持久化。 |
 | `IOSBK_BACKUPS_DIR` | `/backups` | `/backups` | 绝对目录且不能为 /；设备保存位置必须在此目录内。 |
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | 检查和浏览时单个 plist 输入及转换输出的解析上限，单位 MiB，整数 1–256。超限文件仍可保存、导入、导出。 |

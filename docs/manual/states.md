@@ -16,6 +16,7 @@ USB and Wi-Fi have separate status entries; when both use usbmuxd2, they describ
 | Recovering | Recovery has exclusive access and is restarting and checking the service | Wait for enumeration, registration and pairing validation |
 | Recovery failed, retrying later | The restarted service did not pass a protocol query | Allow the backoff period and retain nearby logs |
 | Automatic recovery failed / manual action required | The retry allowance is exhausted or device tools cannot execute | Inspect logs and installation; manual restart is available when idle |
+| USB connection service disabled (`/var/run/usbmuxd` occupied) | `/var/run/usbmuxd` is occupied by an external mount or host daemon; local USB is degraded while Wi-Fi (under the default `netmuxd` backend) and remote connector remain independent; if `IOSBK_WIFI_BACKEND=usbmuxd2`, Wi-Fi degrades with USB | Remove the external `/var/run/usbmuxd` mount or stop host `usbmuxd`, then restart the service or recreate the container |
 
 Failed queries retain device names and backup information, mark presence unknown, and block affected new device operations. A service error does not establish that the phone was unplugged. Service queries, device trust and backup results are verified separately; successful recovery never reruns a failed backup. API/SSE `connection_services` describes service state, and `presence_known=false` means device presence is unconfirmed; do not rely on the cached `online` boolean alone.
 
@@ -79,7 +80,8 @@ These limit consecutive inactivity, not the total duration of an active transfer
 | `backup_stopped_by_user` | The user stopped this job | Start another backup or use the resume-schedule link when ready |
 | `storage_unavailable` | Tool reported no space, read-only storage or denied permission | Check backup-mount capacity, inodes and write access |
 | `device_locked` | Tool reported a device lock/passcode condition | Enter the device passcode when prompted, or unlock the device and confirm Trust |
-| `backup_failed` | Other backup failure | Inspect logs around the same job, keeping the first error |
+| `socket_occupied` | `/var/run/usbmuxd` is occupied by an external mount or host daemon; bundled `usbmuxd2` is not started | Remove the external socket mount or stop host `usbmuxd`, then restart the connection service or recreate the container |
+| `backup_failed` | Other backup failure | Inspect the `WARN` `event=backup.failed` summary and nearby logs for the same job, keeping the first error |
 | `mobilebackup2 (-4)` | Receiving from the backup channel failed; this alone does not identify the cause | Check connection/device state and compare USB |
 | `mobilebackup2 (-256)` | Unmapped backup channel error (for example, an abrupt close/EOF); reported as `device_locked` only when the session aborts while still waiting for authorization | Check whether the device is waiting at a passcode/trust prompt, then unlock and retry; if transfer had already started, inspect logs and compare USB |
 | `MBErrorDomain/207` | File-list access can fail because of encryption credentials or access conditions | Review [encryption](encryption.md); do not delete the manifest as a “repair” |

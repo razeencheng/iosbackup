@@ -1818,7 +1818,11 @@ function connectionServiceMessage(service){
   var name=service.connection==='usb'?'USB':'Wi-Fi';
   if(service.recovery==='restarting') return tr('action.connectionServiceMessage.restoringTheConnectionServicePlease', {name:name});
   if(service.recovery==='waiting_busy') return tr('action.connectionServiceMessage.connectionServiceWillRecoverAfter', {name:name});
-  if(service.recovery==='manual_required') return service.error_code==='tool_unavailable' ? tr('action.connectionServiceMessage.connectionToolsAreUnavailableCheck', {name:name}) : tr('action.connectionServiceMessage.connectionServiceCouldNotRecover', {name:name});
+  if(service.recovery==='manual_required') {
+    if(service.error_code==='tool_unavailable') return tr('action.connectionServiceMessage.connectionToolsAreUnavailableCheck', {name:name});
+    if(service.error_code==='socket_occupied') return tr('action.connectionServiceMessage.socketOccupied', {name:name});
+    return tr('action.connectionServiceMessage.connectionServiceCouldNotRecover', {name:name});
+  }
   if(service.recovery==='backoff') return tr('action.connectionServiceMessage.connectionServiceRecoveryFailedAnother', {name:name});
   if(service.health==='unhealthy') return tr('action.connectionServiceMessage.connectionServiceIsUnavailablePreparing', {name:name});
   if(service.health==='suspect') return tr('action.connectionServiceMessage.connectionServiceQueryFailedChecking', {name:name});

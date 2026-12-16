@@ -137,9 +137,35 @@ func (app *application) runIdeviceCmd(ctx context.Context, kind cmdKind, device 
 	return app.runIdeviceCmdEnv(ctx, kind, device, nil, bin, extraArgs...)
 }
 
+func (app *application) deviceUsesUSBMuxd(d *device) bool {
+	if d == nil {
+		return true
+	}
+	if d.remoteConnection {
+		return false
+	}
+	if isNetworkConnection(d.Connection) {
+		return app.usesUSBMuxd2WiFi()
+	}
+	return true
+}
+
+func (app *application) usbMuxBlockedForDevice(d *device) bool {
+	if !app.deviceUsesUSBMuxd(d) {
+		return false
+	}
+	app.mu.RLock()
+	blocked := app.usbMuxConflict
+	app.mu.RUnlock()
+	return blocked
+}
+
 // runIdeviceCmdEnv 与 runIdeviceCmd 相同，但额外注入 extraEnv（如 BACKUP_PASSWORD/BACKUP_PASSWORD_NEW）。
 // 密码类只走此通道（cmd.Env），绝不进 argv（避免 /proc/<pid>/cmdline 泄漏）。
 func (app *application) runIdeviceCmdEnv(ctx context.Context, kind cmdKind, device *device, extraEnv []string, bin string, extraArgs ...string) ([]byte, error) {
+	if app.usbMuxBlockedForDevice(device) {
+		return nil, errUSBMuxSocketOccupied
+	}
 	release, err := app.beginConnectionCommand()
 	if err != nil {
 		return nil, err
@@ -208,6 +234,9 @@ func (app *application) ideviceCommand(ctx context.Context, kind cmdKind, device
 }
 
 func (app *application) runIdeviceCmdStreamEnv(ctx context.Context, kind cmdKind, device *device, extraEnv []string, bin string, stdout, stderr io.Writer, extraArgs ...string) error {
+	if app.usbMuxBlockedForDevice(device) {
+		return errUSBMuxSocketOccupied
+	}
 	release, err := app.beginConnectionCommand()
 	if err != nil {
 		return err
@@ -620,11 +649,29 @@ func sleepOrDone(ctx context.Context, d time.Duration) bool {
 func (app *application) superviseMux(ctx context.Context, label, name string, args []string, onRestart func()) {
 	delay := app.backoffStart()
 	first := true
+	firstAttempt := true
 
 	for {
 		if ctx.Err() != nil {
 			return
 		}
+		if !firstAttempt && name == cmdUSBMuxd && app.shouldGuardUSBMuxSocket() {
+			socketPath, probe, mountinfo := app.probeUSBMuxSocket(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if probe.Conflict != usbSocketConflictNone {
+				app.markUSBMuxConflict(socketPath, probe)
+				return
+			}
+			if app.usbSocketGuard == nil {
+				if failProbe, prepErr := app.prepareUSBMuxDWithProbe(ctx, socketPath, probe, mountinfo); prepErr != nil {
+					app.markUSBMuxConflict(socketPath, failProbe)
+					return
+				}
+			}
+		}
+		firstAttempt = false
 		proc := app.launchMux(ctx, name, args...)
 		if err := proc.Start(); err != nil {
 			app.addErrorLog("SYSTEM", fmt.Sprintf("event=service.start_failed service=%s error=%v", label, err))
@@ -652,7 +699,7 @@ func (app *application) superviseMux(ctx context.Context, label, name string, ar
 		}
 
 		startedAt := time.Now()
-		_ = proc.Wait()
+		waitErr := proc.Wait()
 
 		// 区分主动停止与意外退出
 		select {
@@ -667,7 +714,22 @@ func (app *application) superviseMux(ctx context.Context, label, name string, ar
 			delay = app.backoffStart()
 		}
 
-		app.addWarnLog("SYSTEM", fmt.Sprintf("event=service.exited service=%s restart_after=%v", label, delay))
+		if waitErr != nil {
+			app.addWarnLog("SYSTEM", fmt.Sprintf("event=service.exited service=%s error=%v restart_after=%v", label, waitErr, delay))
+		} else {
+			app.addWarnLog("SYSTEM", fmt.Sprintf("event=service.exited service=%s restart_after=%v", label, delay))
+		}
+		// 进程刚退出即立刻检查是否被外部接管，避免退避等待窗口内 USB 枚举继续访问外部 socket。
+		if name == cmdUSBMuxd && app.shouldGuardUSBMuxSocket() {
+			socketPath, probe, _ := app.probeUSBMuxSocket(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if probe.Conflict != usbSocketConflictNone {
+				app.markUSBMuxConflict(socketPath, probe)
+				return
+			}
+		}
 		if !sleepOrDone(ctx, delay) {
 			return
 		}
@@ -836,9 +898,23 @@ func (app *application) startUSBMuxDLocked() error {
 	}
 	app.usbMuxState = muxStarting
 
-	// 清理陈旧锁/socket 文件（无 pkill、无固定 sleep）；此时旧进程已停止
-	if app.muxProcFactory == nil {
-		app.prepareUSBMuxD()
+	// 先检查 /var/run/usbmuxd 归属，再清理确认可删的陈旧文件；若被外部挂载或宿主机进程占用，
+	// 直接降级本地 USB，绝不盲删外部 socket，也不拉起必然碰撞的 usbmuxd2 崩溃循环。
+	if app.shouldGuardUSBMuxSocket() {
+		socketPath, probe, mountinfo := app.probeUSBMuxSocket(app.rootCtx)
+		if probe.Conflict != usbSocketConflictNone {
+			app.usbMuxState = muxStopped
+			app.markUSBMuxConflict(socketPath, probe)
+			return errUSBMuxSocketOccupied
+		}
+		if app.usbSocketGuard == nil {
+			if failProbe, prepErr := app.prepareUSBMuxDWithProbe(app.rootCtx, socketPath, probe, mountinfo); prepErr != nil {
+				app.usbMuxState = muxStopped
+				app.markUSBMuxConflict(socketPath, failProbe)
+				return prepErr
+			}
+		}
+		app.clearUSBMuxConflict()
 	}
 
 	ctx, cancel := context.WithCancel(app.rootCtx)
@@ -865,28 +941,11 @@ func (app *application) startUSBMuxDLocked() error {
 
 	// 生产环境等待 unix socket 就绪（不持锁）；测试注入工厂时跳过
 	if app.muxProcFactory == nil {
-		if !waitForDialReadyContext(ctx, "unix", "/var/run/usbmuxd", 10*time.Second) {
+		if !waitForDialReadyContext(ctx, "unix", app.usbMuxSocketPath(), 10*time.Second) {
 			app.addWarnLog("SYSTEM", "event=usb.socket_not_ready Socket was not ready within 10s; watchdog will retry")
 		}
 	}
 	return nil
-}
-
-// prepareUSBMuxD 创建必要目录并清理陈旧锁/socket 文件（无 pkill、无 exec、无 sleep）。
-// 仅在 StartUSBMuxD 中、确保旧 usbmuxd 已停止后调用。
-func (app *application) prepareUSBMuxD() {
-	os.MkdirAll(dirRun, 0755)
-	os.MkdirAll(dirLockdown, 0755)
-	for _, f := range []string{
-		"/var/run/usbmuxd.pid",
-		"/var/run/usbmuxd",
-		"/var/run/usbmuxd.sock",
-		"/tmp/usbmuxd.sock",
-	} {
-		if err := os.Remove(f); err == nil {
-			app.addDebugLog("SYSTEM", fmt.Sprintf("event=service.stale_file_removed path=%s", f))
-		}
-	}
 }
 
 // StopUSBMuxD 停止 usbmuxd2 守护进程（cancel + 等 supervisor 退出，全程不持锁阻塞）。
@@ -932,7 +991,7 @@ func (app *application) restartUSBMuxDProcess() error {
 	app.addInfoLog("SYSTEM", "event=usb.restarting")
 	app.stopUSBMuxDLocked()
 	if err := app.startUSBMuxDLocked(); err != nil {
-		return fmt.Errorf("restart usbmuxd: %v", err)
+		return fmt.Errorf("restart usbmuxd: %w", err)
 	}
 	app.addInfoLog("SYSTEM", "event=usb.restarted")
 	return nil

@@ -134,6 +134,9 @@ func connectionErrorCode(err error) string {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, errUSBMuxSocketOccupied) {
+		return connectionErrSocketOccupied
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "query_timeout"
 	}
@@ -153,6 +156,19 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 	if app.connectionRecoveryActive && !recovery {
 		app.mu.Unlock()
 		return connectionScan{err: errConnectionRestarting}
+	}
+	// 外部占用 /var/run/usbmuxd 时不调用 idevice_id 去探测外部 socket，避免隐式退化为未声明的外部模式。
+	if backend == connectionUSB && app.usbMuxConflict {
+		s := &app.connectionServices[backend]
+		result := connectionScan{
+			err:        errUSBMuxSocketOccupied,
+			code:       connectionErrSocketOccupied,
+			sequence:   s.scan.sequence,
+			generation: s.generation,
+			completed:  app.nowTime(),
+		}
+		app.mu.Unlock()
+		return result
 	}
 	if flight := app.connectionFlights[backend]; flight != nil {
 		app.mu.Unlock()
@@ -278,7 +294,7 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 		if s.failures >= 3 {
 			s.health = "unhealthy"
 		}
-		if s.code == "tool_unavailable" {
+		if isManualOnlyConnectionError(s.code) {
 			s.phase = "manual_required"
 		}
 	}

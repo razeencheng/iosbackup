@@ -28,6 +28,7 @@ type backupJob struct {
 	config                            *backupConfig
 	release                           func()
 	result                            error
+	failureDiag                       *backupFailureDiagnostic
 	resultSet, finished, stopAccepted bool
 	commandFinished                   bool
 }

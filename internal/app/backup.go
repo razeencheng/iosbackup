@@ -192,7 +192,7 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 			backupLog("event=backup.stopped")
 			return
 		}
-		backupLog(fmt.Sprintf("event=backup.failed error=%v", retErr))
+		app.addWarnLog(udid, backupSessionLog(job.id, app.formatBackupFailureLog(job, retErr)))
 	}()
 	app.broadcastStatus()
 	if err := context.Cause(job.ctx); err != nil {
@@ -421,4 +421,53 @@ func (app *application) performBackupWithConnectionTransport(udid, connectionTyp
 		return err
 	}
 	return app.runBackupJob(job)
+}
+
+// formatBackupFailureLog 拼装单行英文 WARN 失败摘要，确保默认 LOG_LEVEL=WARN 下也能看到根因。
+func (app *application) formatBackupFailureLog(job *backupJob, err error) string {
+	_, errorCode := backupFailureState(err)
+	if errorCode == "" {
+		errorCode = "backup_failed"
+	}
+	transport := "usb"
+	if job.device != nil {
+		if job.device.remoteConnection {
+			transport = "remote"
+		} else if isNetworkConnection(job.device.Connection) {
+			transport = "wifi"
+		}
+	}
+	requestedMode := job.request.Mode
+	if requestedMode == "" {
+		requestedMode = "auto"
+	}
+	app.mu.RLock()
+	observedMode := job.observedMode
+	diag := job.failureDiag
+	app.mu.RUnlock()
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "event=backup.failed code=%s transport=%s mode=%s", errorCode, transport, requestedMode)
+	if diag != nil && diag.effectiveMode != "" && diag.effectiveMode != requestedMode {
+		fmt.Fprintf(&b, " effective_mode=%s", diag.effectiveMode)
+	}
+	if observedMode != "" {
+		fmt.Fprintf(&b, " observed_mode=%s", observedMode)
+	}
+	if diag != nil && diag.commandRan {
+		if diag.phase != "" {
+			fmt.Fprintf(&b, " phase=%s", diag.phase)
+		}
+		if diag.hasExitCode {
+			fmt.Fprintf(&b, " exit_code=%d", diag.exitCode)
+		}
+		if diag.signal != "" {
+			fmt.Fprintf(&b, " signal=%s", diag.signal)
+		}
+	}
+	fmt.Fprintf(&b, " error=%q", sanitizeBackupDiagnosticLine(err.Error(), false))
+	if diag != nil && len(diag.lines) > 0 {
+		fmt.Fprintf(&b, " diagnostics=%q", strings.Join(diag.lines, " | "))
+	}
+	return b.String()
 }

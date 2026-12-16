@@ -7,10 +7,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 var errBackupStalled = errors.New("backup stalled and was stopped; check device authorization and network before retrying")
@@ -32,6 +35,207 @@ type backupActivity struct {
 	// awaitingAuth 仅在非原生（无 IOSBK_ACTIVITY）模式下跟踪是否仍停在授权等待阶段；
 	// 原生模式以 stderr 的权威协议阶段 a.phase 为准，不受延迟到达的 stdout 文本影响。
 	awaitingAuth bool
+	// diagnostics 按白名单保存脱敏后的受控错误行，供失败时写入 WARN 摘要。
+	diagnostics []string
+}
+
+const (
+	backupDiagMaxLines = 4
+	backupDiagMaxBytes = 200
+)
+
+var (
+	diagSingleQuotedPathRE = regexp.MustCompile(`'[^']*[\\/][^']*'`)
+	diagDoubleQuotedPathRE = regexp.MustCompile(`"[^"]*[\\/][^"]*"`)
+	diagAnySingleQuotedRE  = regexp.MustCompile(`'[^']*'`)
+	diagAnyDoubleQuotedRE  = regexp.MustCompile(`"[^"]*"`)
+	diagUnixAbsPathRE      = regexp.MustCompile(`(^|[\s=:(])/[^\s,;:)'"]+`)
+	diagErrorDomainTokenRE = regexp.MustCompile(`\(([A-Za-z][A-Za-z0-9._-]{1,63}/-?[0-9]+)\)`)
+)
+
+// backupFailureDiagnostic 保存一次备份命令失败后的受控脱敏摘要，
+// 仅供 WARN 级运维日志排障，不写入 *.events.jsonl、SSE 或外部通知。
+type backupFailureDiagnostic struct {
+	commandRan     bool
+	effectiveMode  string
+	phase          string
+	nativeActivity bool
+	hasExitCode    bool
+	exitCode       int
+	signal         string
+	lines          []string
+}
+
+// formatStructuredDeviceErrorCode 只保留显式数值错误码、受控 (Domain/Code) 标记及固定已知说明，
+// 不透传设备侧自由文本 ErrorDescription，防止相对路径、文件名或应用名泄露到 WARN 日志。
+func formatStructuredDeviceErrorCode(code int, line string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "ErrorCode %d", code)
+	if match := diagErrorDomainTokenRE.FindStringSubmatch(line); len(match) == 2 {
+		fmt.Fprintf(&b, " (%s)", match[1])
+	}
+	switch code {
+	case errCodeEncryptedBackup:
+		b.WriteString(": Invalid backup password")
+	case 208:
+		b.WriteString(": Device locked")
+	}
+	return b.String()
+}
+
+// matchBackupDiagnosticLine 仅接受已知工具/设备错误前缀，并跳过文件传输与进度行，
+// 防止备份内容伪造诊断或泄露用户文件路径。
+func matchBackupDiagnosticLine(line string) (string, bool) {
+	if line == "" || strings.HasPrefix(line, "IOSBK_ACTIVITY ") {
+		return "", false
+	}
+	if backupDirectionRE.MatchString(line) || backupOverallProgressRE.MatchString(line) || backupFileProgressRE.MatchString(line) {
+		return "", false
+	}
+	if code, ok := parseExplicitDeviceErrorCode(line); ok {
+		return formatStructuredDeviceErrorCode(code, line), true
+	}
+	redactAllQuotes := false
+	matched := false
+	switch {
+	case strings.HasPrefix(line, "Error opening "),
+		strings.HasPrefix(line, "Could not remove "),
+		strings.HasPrefix(line, "ERROR: Source directory does not exist "),
+		strings.HasPrefix(line, "ERROR: Unable to create destination directory "),
+		strings.HasPrefix(line, "ERROR: Backup directory "),
+		strings.Contains(line, ": Error opening local file "):
+		matched = true
+		redactAllQuotes = true
+	case strings.HasPrefix(line, "ERROR: Could not "),
+		strings.HasPrefix(line, "ERROR: Backup "),
+		strings.HasPrefix(line, "ERROR: No "),
+		strings.HasPrefix(line, "ERROR: Invalid "),
+		strings.HasPrefix(line, "ERROR: Unsupported "),
+		strings.HasPrefix(line, "ERROR: Malformed "),
+		strings.HasPrefix(line, "ERROR: Cannot "),
+		strings.HasPrefix(line, "ERROR: Can't "),
+		strings.HasPrefix(line, "ERROR: a backup password "),
+		strings.HasPrefix(line, "ERROR: passwords "),
+		strings.HasPrefix(line, "ERROR: could not "),
+		strings.HasPrefix(line, "ERROR: timeout "),
+		strings.HasPrefix(line, "Error: sent only "),
+		strings.HasPrefix(line, "Backup Failed"),
+		line == "Backup Aborted.",
+		strings.HasPrefix(line, "No device found"),
+		strings.HasPrefix(line, "Could not "),
+		strings.HasPrefix(line, "Failed to "),
+		strings.HasPrefix(line, "Error closing "),
+		strings.Contains(line, ": ERROR "):
+		matched = true
+	}
+	if !matched {
+		return "", false
+	}
+	sanitized := sanitizeBackupDiagnosticLine(line, redactAllQuotes)
+	if sanitized == "" {
+		return "", false
+	}
+	return sanitized, true
+}
+
+func sanitizeBackupDiagnosticLine(line string, redactAllQuotes bool) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	prevSpace := false
+	for _, r := range line {
+		if r < 0x20 || r == 0x7f {
+			r = ' '
+		}
+		if r == ' ' {
+			if prevSpace {
+				continue
+			}
+			prevSpace = true
+			b.WriteByte(' ')
+			continue
+		}
+		prevSpace = false
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if cleaned == "" {
+		return ""
+	}
+	if redactAllQuotes {
+		cleaned = diagAnySingleQuotedRE.ReplaceAllString(cleaned, "'<path>'")
+		cleaned = diagAnyDoubleQuotedRE.ReplaceAllString(cleaned, `"<path>"`)
+	} else {
+		cleaned = diagSingleQuotedPathRE.ReplaceAllString(cleaned, "'<path>'")
+		cleaned = diagDoubleQuotedPathRE.ReplaceAllString(cleaned, `"<path>"`)
+	}
+	cleaned = diagUnixAbsPathRE.ReplaceAllString(cleaned, "${1}<path>")
+	return truncateUTF8(cleaned, backupDiagMaxBytes)
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= 3 {
+		return s[:maxBytes]
+	}
+	limit := maxBytes - 3
+	n := 0
+	for i := range s {
+		if i > limit {
+			break
+		}
+		n = i
+	}
+	if n == 0 {
+		for n < limit && n < len(s) {
+			_, size := utf8.DecodeRuneInString(s[n:])
+			if n+size > limit {
+				break
+			}
+			n += size
+		}
+	}
+	return s[:n] + "..."
+}
+
+func (a *backupActivity) appendDiagnosticUnsafe(line string) {
+	for _, existing := range a.diagnostics {
+		if existing == line {
+			return
+		}
+	}
+	if len(a.diagnostics) < backupDiagMaxLines {
+		a.diagnostics = append(a.diagnostics, line)
+		return
+	}
+	// 超过上限时保留首两条（首个根因）与末两条（终态结论）。
+	a.diagnostics[2] = a.diagnostics[3]
+	a.diagnostics[3] = line
+}
+
+func (a *backupActivity) failureDiagnostic(effectiveMode string, commandErr, finalErr error) *backupFailureDiagnostic {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	diag := &backupFailureDiagnostic{
+		commandRan:     true,
+		effectiveMode:  effectiveMode,
+		phase:          a.phase,
+		nativeActivity: a.native,
+		lines:          append([]string(nil), a.diagnostics...),
+	}
+	var exitErr *exec.ExitError
+	if errors.As(finalErr, &exitErr) {
+		diag.hasExitCode = true
+		diag.exitCode = exitErr.ExitCode()
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			diag.signal = ws.Signal().String()
+		}
+	} else if commandErr == nil && !a.success {
+		diag.hasExitCode = true
+		diag.exitCode = 0
+	}
+	return diag
 }
 
 // mobilebackup2UnknownErrorLine 是设备未发送 DLMessageProcessMessage（例如直接关闭通道/EOF）
@@ -77,6 +281,9 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 	}
 	if line == mobilebackup2UnknownErrorLine {
 		a.sawUnknownError = true
+	}
+	if diagLine, ok := matchBackupDiagnosticLine(line); ok {
+		a.appendDiagnosticUnsafe(diagLine)
 	}
 	if stream == "STDERR" && strings.HasPrefix(line, "IOSBK_ACTIVITY ") {
 		parts := strings.Fields(line)
@@ -317,15 +524,30 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 		_ = w.Close()
 	}
 	readers.Wait() // 旧输出必须在终态与下一任务前全部收束。
+	var finalErr error
 	if commandErr != nil {
 		var exitErr *exec.ExitError
 		if activity.diagnosedDeviceLocked() && errors.As(commandErr, &exitErr) {
-			return fmt.Errorf("device locked: %w", commandErr)
+			finalErr = fmt.Errorf("device locked: %w", commandErr)
+		} else {
+			finalErr = commandErr
 		}
-		return commandErr
+	} else if !activity.success {
+		finalErr = errors.New("backup tool exited without confirming backup completion")
 	}
-	if !activity.success {
-		return errors.New("backup tool exited without confirming backup completion")
+	if finalErr != nil && !errors.Is(finalErr, errBackupStoppedByUser) {
+		app.recordBackupFailureDiagnostic(udid, sessionID, activity.failureDiagnostic(request.Mode, commandErr, finalErr))
 	}
-	return nil
+	return finalErr
+}
+
+func (app *application) recordBackupFailureDiagnostic(udid, sessionID string, diag *backupFailureDiagnostic) {
+	if diag == nil {
+		return
+	}
+	app.mu.Lock()
+	if job := app.backupJobs[udid]; job != nil && job.id == sessionID {
+		job.failureDiag = diag
+	}
+	app.mu.Unlock()
 }
