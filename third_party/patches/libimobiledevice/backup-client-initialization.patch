@@ -1,0 +1,303 @@
+From: iosbackup maintainers
+Subject: idevicebackup2: check service client initialization and clean up resources
+
+Check mobilebackup2_client_new(), notification_proxy, and AFC client
+initialization results so lower-layer errors are not masked as -1
+(MOBILEBACKUP2_E_INVALID_ARG) during version exchange; fail fast on
+NP/AFC initialization failures during backup and restore while
+tolerating NP client setup failures on non-backup/restore commands
+(info, list, encryption, changepw, cloud, unback); observe NP
+notifications before starting the callback thread; initialize np in
+do_post_notification(); and free service descriptors on every path.
+
+
+diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
+index 8c1c821..a25a608 100644
+--- a/tools/idevicebackup2.c
++++ b/tools/idevicebackup2.c
+@@ -690,7 +690,7 @@ static int mb2_status_check_snapshot_state(const char *path, const char *udid, c
+ static void do_post_notification(idevice_t device, const char *notification)
+ {
+ 	lockdownd_service_descriptor_t service = NULL;
+-	np_client_t np;
++	np_client_t np = NULL;
+ 
+ 	lockdownd_client_t lockdown = NULL;
+ 
+@@ -699,14 +699,15 @@ static void do_post_notification(idevice_t device, const char *notification)
+ 	}
+ 
+ 	lockdownd_error_t ldret = lockdownd_start_service(lockdown, NP_SERVICE_NAME, &service);
+-	if (ldret == LOCKDOWN_E_SUCCESS) {
+-		np_client_new(device, service, &np);
+-		if (np) {
++	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
++		if (np_client_new(device, service, &np) == NP_E_SUCCESS && np) {
+ 			np_post_notification(np, notification);
+ 			np_client_free(np);
++			np = NULL;
+ 		}
+ 	} else {
+-		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(ldret));
++		lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(start_err));
+ 	}
+ 
+ 	if (service) {
+@@ -1741,6 +1742,162 @@ static void print_usage(int argc, char **argv, int is_error)
+ 	);
+ }
+ 
++static int iosbk_init_backup_services(
++	idevice_t device,
++	lockdownd_client_t *lockdown_io,
++	int cmd,
++	np_client_t *np_out,
++	afc_client_t *afc_out,
++	mobilebackup2_client_t *mobilebackup2_out,
++	double *remote_version_out)
++{
++	lockdownd_service_descriptor_t service = NULL;
++	lockdownd_error_t ldret = LOCKDOWN_E_UNKNOWN_ERROR;
++	mobilebackup2_error_t err = MOBILEBACKUP2_E_UNKNOWN_ERROR;
++	double local_versions[2] = {2.0, 2.1};
++	double remote_version = 0.0;
++
++	if (!device || !lockdown_io || !*lockdown_io || !np_out || !afc_out || !mobilebackup2_out) {
++		return -1;
++	}
++
++	/* start notification_proxy */
++	ldret = lockdownd_start_service(*lockdown_io, NP_SERVICE_NAME, &service);
++	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
++		int np_strict = (cmd == CMD_BACKUP || cmd == CMD_RESTORE);
++		np_error_t npret = np_client_new(device, service, np_out);
++		lockdownd_service_descriptor_free(service);
++		service = NULL;
++		if (npret != NP_E_SUCCESS || !*np_out) {
++			if (npret == NP_E_SUCCESS) {
++				npret = NP_E_UNKNOWN_ERROR;
++			}
++			fprintf(stderr, "ERROR: Could not initialize service %s, error code %d\n", NP_SERVICE_NAME, npret);
++			if (*np_out) {
++				np_client_free(*np_out);
++				*np_out = NULL;
++			}
++			if (np_strict) {
++				goto fail;
++			}
++		} else {
++			/* Register notifications before spawning the callback receive thread so
++			 * np_observe_notifications() does not contend with the receiver loop lock. */
++			const char *noties[7] = {
++				NP_SYNC_CANCEL_REQUEST,
++				NP_SYNC_SUSPEND_REQUEST,
++				NP_SYNC_RESUME_REQUEST,
++				NP_BACKUP_DOMAIN_CHANGED,
++				"com.apple.LocalAuthentication.ui.presented",
++				"com.apple.LocalAuthentication.ui.dismissed",
++				NULL
++			};
++			npret = np_observe_notifications(*np_out, noties);
++			if (npret != NP_E_SUCCESS) {
++				fprintf(stderr, "ERROR: Could not observe notifications on %s, error code %d\n", NP_SERVICE_NAME, npret);
++				np_client_free(*np_out);
++				*np_out = NULL;
++				if (np_strict) {
++					goto fail;
++				}
++			} else {
++				npret = np_set_notify_callback(*np_out, notify_cb, NULL);
++				if (npret != NP_E_SUCCESS) {
++					fprintf(stderr, "ERROR: Could not set notify callback for %s, error code %d\n", NP_SERVICE_NAME, npret);
++					np_client_free(*np_out);
++					*np_out = NULL;
++					if (np_strict) {
++						goto fail;
++					}
++				}
++			}
++		}
++	} else {
++		lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(start_err));
++		goto fail;
++	}
++
++	if (cmd == CMD_BACKUP || cmd == CMD_RESTORE) {
++		/* start AFC, we need this for the lock file */
++		ldret = lockdownd_start_service(*lockdown_io, AFC_SERVICE_NAME, &service);
++		if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
++			afc_error_t afcret = afc_client_new(device, service, afc_out);
++			lockdownd_service_descriptor_free(service);
++			service = NULL;
++			if (afcret != AFC_E_SUCCESS || !*afc_out) {
++				if (afcret == AFC_E_SUCCESS) {
++					afcret = AFC_E_UNKNOWN_ERROR;
++				}
++				fprintf(stderr, "ERROR: Could not initialize service %s, error code %d\n", AFC_SERVICE_NAME, afcret);
++				goto fail;
++			}
++		} else {
++			lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++			printf("ERROR: Could not start service %s: %s\n", AFC_SERVICE_NAME, lockdownd_strerror(start_err));
++			goto fail;
++		}
++	}
++
++	/* start mobilebackup service and retrieve port */
++	ldret = lockdownd_start_service_with_escrow_bag(*lockdown_io, MOBILEBACKUP2_SERVICE_NAME, &service);
++	lockdownd_client_free(*lockdown_io);
++	*lockdown_io = NULL;
++	if (!((ldret == LOCKDOWN_E_SUCCESS) && service && service->port)) {
++		lockdownd_error_t start_err = (ldret != LOCKDOWN_E_SUCCESS) ? ldret : LOCKDOWN_E_UNKNOWN_ERROR;
++		printf("ERROR: Could not start service %s: %s\n", MOBILEBACKUP2_SERVICE_NAME, lockdownd_strerror(start_err));
++		goto fail;
++	}
++
++	PRINT_VERBOSE(1, "Started \"%s\" service on port %d.\n", MOBILEBACKUP2_SERVICE_NAME, service->port);
++	err = mobilebackup2_client_new(device, service, mobilebackup2_out);
++	lockdownd_service_descriptor_free(service);
++	service = NULL;
++	if (err != MOBILEBACKUP2_E_SUCCESS || !*mobilebackup2_out) {
++		if (err == MOBILEBACKUP2_E_SUCCESS) {
++			err = MOBILEBACKUP2_E_UNKNOWN_ERROR;
++		}
++		fprintf(stderr, "ERROR: Could not initialize mobilebackup2 client, error code %d\n", err);
++		goto fail;
++	}
++
++	/* send Hello message */
++	err = mobilebackup2_version_exchange(*mobilebackup2_out, local_versions, 2, &remote_version);
++	if (err != MOBILEBACKUP2_E_SUCCESS) {
++		printf("Could not perform backup protocol version exchange, error code %d\n", err);
++		goto fail;
++	}
++
++	if (remote_version_out) {
++		*remote_version_out = remote_version;
++	}
++	PRINT_VERBOSE(1, "Negotiated Protocol Version %.1f\n", remote_version);
++	return 0;
++
++fail:
++	if (service) {
++		lockdownd_service_descriptor_free(service);
++		service = NULL;
++	}
++	if (*lockdown_io) {
++		lockdownd_client_free(*lockdown_io);
++		*lockdown_io = NULL;
++	}
++	if (*mobilebackup2_out) {
++		mobilebackup2_client_free(*mobilebackup2_out);
++		*mobilebackup2_out = NULL;
++	}
++	if (*afc_out) {
++		afc_client_free(*afc_out);
++		*afc_out = NULL;
++	}
++	if (*np_out) {
++		np_client_free(*np_out);
++		*np_out = NULL;
++	}
++	return -1;
++}
++
+ int main(int argc, char *argv[])
+ {
+ 	const char *activity_env = getenv("IOSBK_BACKUP_ACTIVITY");
+@@ -1752,7 +1909,6 @@ int main(int argc, char *argv[])
+ 	char* udid = NULL;
+ 	char* source_udid = NULL;
+ 	int use_network = 0;
+-	lockdownd_service_descriptor_t service = NULL;
+ 	int cmd = -1;
+ 	int cmd_flags = 0;
+ 	int is_full_backup = 0;
+@@ -2125,73 +2281,7 @@ int main(int argc, char *argv[])
+ 	/* get ProductVersion */
+ 	int device_version = idevice_get_device_version(device);
+ 
+-	/* start notification_proxy */
+-	ldret = lockdownd_start_service(lockdown, NP_SERVICE_NAME, &service);
+-	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
+-		np_client_new(device, service, &np);
+-		np_set_notify_callback(np, notify_cb, NULL);
+-		const char *noties[7] = {
+-			NP_SYNC_CANCEL_REQUEST,
+-			NP_SYNC_SUSPEND_REQUEST,
+-			NP_SYNC_RESUME_REQUEST,
+-			NP_BACKUP_DOMAIN_CHANGED,
+-			"com.apple.LocalAuthentication.ui.presented",
+-			"com.apple.LocalAuthentication.ui.dismissed",
+-			NULL
+-		};
+-		np_observe_notifications(np, noties);
+-	} else {
+-		printf("ERROR: Could not start service %s: %s\n", NP_SERVICE_NAME, lockdownd_strerror(ldret));
+-		cmd = CMD_LEAVE;
+-		goto checkpoint;
+-	}
+-	if (service) {
+-		lockdownd_service_descriptor_free(service);
+-		service = NULL;
+-	}
+-
+-	if (cmd == CMD_BACKUP || cmd == CMD_RESTORE) {
+-		/* start AFC, we need this for the lock file */
+-		ldret = lockdownd_start_service(lockdown, AFC_SERVICE_NAME, &service);
+-		if ((ldret == LOCKDOWN_E_SUCCESS) && service->port) {
+-			afc_client_new(device, service, &afc);
+-		} else {
+-			printf("ERROR: Could not start service %s: %s\n", AFC_SERVICE_NAME, lockdownd_strerror(ldret));
+-			cmd = CMD_LEAVE;
+-			goto checkpoint;
+-		}
+-	}
+-
+-	if (service) {
+-		lockdownd_service_descriptor_free(service);
+-		service = NULL;
+-	}
+-
+-	/* start mobilebackup service and retrieve port */
+-	ldret = lockdownd_start_service_with_escrow_bag(lockdown, MOBILEBACKUP2_SERVICE_NAME, &service);
+-	lockdownd_client_free(lockdown);
+-	lockdown = NULL;
+-	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
+-		PRINT_VERBOSE(1, "Started \"%s\" service on port %d.\n", MOBILEBACKUP2_SERVICE_NAME, service->port);
+-		mobilebackup2_client_new(device, service, &mobilebackup2);
+-
+-		if (service) {
+-			lockdownd_service_descriptor_free(service);
+-			service = NULL;
+-		}
+-
+-		/* send Hello message */
+-		double local_versions[2] = {2.0, 2.1};
+-		double remote_version = 0.0;
+-		err = mobilebackup2_version_exchange(mobilebackup2, local_versions, 2, &remote_version);
+-		if (err != MOBILEBACKUP2_E_SUCCESS) {
+-			printf("Could not perform backup protocol version exchange, error code %d\n", err);
+-			cmd = CMD_LEAVE;
+-			goto checkpoint;
+-		}
+-
+-		PRINT_VERBOSE(1, "Negotiated Protocol Version %.1f\n", remote_version);
+-
++	if (iosbk_init_backup_services(device, &lockdown, cmd, &np, &afc, &mobilebackup2, NULL) == 0) {
+ 		/* check abort conditions */
+ 		if (quit_flag > 0) {
+ 			PRINT_VERBOSE(1, "Aborting as requested by user...\n");
+@@ -2920,10 +3010,6 @@ files_out:
+ 			if (cmd == CMD_BACKUP || cmd == CMD_RESTORE)
+ 				do_post_notification(device, NP_SYNC_DID_FINISH);
+ 		}
+-	} else {
+-		printf("ERROR: Could not start service %s: %s\n", MOBILEBACKUP2_SERVICE_NAME, lockdownd_strerror(ldret));
+-		lockdownd_client_free(lockdown);
+-		lockdown = NULL;
+ 	}
+ 
+ 	if (lockdown) {

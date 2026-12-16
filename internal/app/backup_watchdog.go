@@ -399,7 +399,9 @@ func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {
 // 设备连接类型决定 socket：Wi-Fi 走 netmuxd，远端隧道走 remote-mux-bridge，
 // 本地 USB 用默认 socket。远端标记优先于网络判断（两者互斥）。
 func (app *application) backupCommandEnv(device *device) []string {
-	env := append(os.Environ(), "IOSBK_BACKUP_ACTIVITY=1")
+	env := withoutEnv(os.Environ(), "IOSBK_BACKUP_DIAG")
+	env = withoutEnv(env, "IOSBK_BACKUP_ACTIVITY")
+	env = append(env, "IOSBK_BACKUP_ACTIVITY=1", "IOSBK_BACKUP_DIAG=1")
 	switch {
 	case device != nil && device.remoteConnection:
 		env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
@@ -451,6 +453,7 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 	}
 
 	activity := &backupActivity{last: time.Now(), phase: "preparing"}
+	handshake := newBackupHandshakeDiagnostics()
 	var readers sync.WaitGroup
 	var writers []*io.PipeWriter
 	for _, stream := range []string{"STDOUT", "STDERR"} {
@@ -465,6 +468,9 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 		go func(stream string) {
 			defer readers.Done()
 			app.readBackupOutput(udid, sessionID, r, stream, func(line, kind string) bool {
+				if handshake.observe(line, kind) {
+					return true
+				}
 				at := time.Now()
 				app.observeBackupMode(udid, sessionID, line, kind)
 				update, internal := activity.observe(line, kind, at)
@@ -524,6 +530,16 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 		_ = w.Close()
 	}
 	readers.Wait() // 旧输出必须在终态与下一任务前全部收束。
+	handshakeFailed := (commandErr != nil &&
+		!errors.Is(commandErr, errBackupStoppedByUser) &&
+		!errors.Is(commandErr, context.Canceled) &&
+		!errors.Is(commandErr, errDeviceDisconnected)) ||
+		(commandErr == nil && !activity.success)
+	if handshakeFailed {
+		if msg, ok := handshake.failureLogLine(); ok {
+			app.addWarnLog("SYSTEM", backupSessionLog(sessionID, msg))
+		}
+	}
 	var finalErr error
 	if commandErr != nil {
 		var exitErr *exec.ExitError

@@ -23,7 +23,8 @@ ARG LIBPLIST_REF=32428abacb909988e8e960a8845a6430b17b6a60
 ARG LIBGLUE_REF=da770a7687f35fbb981db4d7b47b1b032cd5c2c7
 ARG LIBUSBMUXD_REF=93eb168bf6b07472d17781328c21df0c60300524
 ARG LIBTATSU_REF=60a39f36d719344360ec2e87563ed43f61f0530f
-ARG LIBIMD_REF=fa0f79190142bc309307967c058f89c1b36eb6b8
+ARG LIBIMD_REF=9d5151f2200f7cc52a2c243df30106b71dfca429
+ARG LIBIMD_ENABLE_DEBUG=0
 ARG LIBGENERAL_REF=81e4636784f1bc3fda6a90911fc15bf529975577
 ARG USBMUXD2_REF=744c46fc7faf61ed87b38bc97b1ac793d50e163d
 ARG NETMUXD_REF=ac8da97420c2ab1f05efcf62b3c7aa0f9c596336
@@ -99,25 +100,51 @@ RUN git clone https://github.com/libimobiledevice/libtatsu.git && \
     make && \
     make install
 
-# Clone and build libimobiledevice (master 以支持 iPadOS 26)
-COPY third_party/patches/libimobiledevice/afc-return-after-receive-error.patch /build/patches/libimobiledevice-afc-return-after-receive-error.patch
+# Clone and build libimobiledevice (master 以支持 iPadOS 26；9d5151f 已包含上游 AFC 接收错误修复)
 COPY third_party/patches/libimobiledevice/backup-activity-records.patch /build/patches/libimobiledevice-backup-activity-records.patch
+COPY third_party/patches/libimobiledevice/mobilebackup2-hello-cleanup.patch /build/patches/libimobiledevice-mobilebackup2-hello-cleanup.patch
+COPY third_party/patches/libimobiledevice/backup-client-initialization.patch /build/patches/libimobiledevice-backup-client-initialization.patch
+COPY third_party/patches/libimobiledevice/backup-handshake-diagnostics.patch /build/patches/libimobiledevice-backup-handshake-diagnostics.patch
+# 可选诊断开关（默认 0，发布镜像不编译 debug 输出）；
+# 上游 configure.ac 只要传入 --enable-debug 或 --disable-debug 都会启用 debug，
+# 因此必须通过显式 case 分支在 0 时完全不传该参数。
+# 开启（LIBIMD_ENABLE_DEBUG=1）仅将调试代码编入二进制，需手动 `docker exec ... idevicebackup2 -d`
+# 才会输出；debug 日志会包含 EscrowBag 与配对相关 plist 载荷，严禁接入自动化备份流程。
 ARG LIBIMD_REF
+ARG LIBIMD_ENABLE_DEBUG
 RUN git clone https://github.com/libimobiledevice/libimobiledevice.git && \
     cd libimobiledevice && { [ -z "$LIBIMD_REF" ] || git checkout "$LIBIMD_REF"; } && \
-    patch -p1 < /build/patches/libimobiledevice-afc-return-after-receive-error.patch && \
     patch -p1 < /build/patches/libimobiledevice-backup-activity-records.patch && \
-    ./autogen.sh --without-cython && \
+    patch -p1 < /build/patches/libimobiledevice-mobilebackup2-hello-cleanup.patch && \
+    patch -p1 < /build/patches/libimobiledevice-backup-client-initialization.patch && \
+    patch -p1 < /build/patches/libimobiledevice-backup-handshake-diagnostics.patch && \
+    case "${LIBIMD_ENABLE_DEBUG:-0}" in \
+        0) ./autogen.sh --without-cython ;; \
+        1) ./autogen.sh --without-cython --enable-debug ;; \
+        *) echo "Invalid LIBIMD_ENABLE_DEBUG: ${LIBIMD_ENABLE_DEBUG}" >&2; exit 1 ;; \
+    esac && \
     make && \
     make install
 
-# 验证活动报告的真实 C 调用顺序：模拟协议 I/O，无需设备或网络。
+# 验证活动报告、服务初始化与底层握手诊断的真实 C 调用顺序：模拟协议 I/O，无需设备或网络。
 COPY tools/backup_activity_test.c /build/iosbk-tools/backup_activity_test.c
+COPY tools/backup_handshake_test.c /build/iosbk-tools/backup_handshake_test.c
+COPY tools/backup_handshake_library_test.c /build/iosbk-tools/backup_handshake_library_test.c
 RUN cc -DHAVE_CONFIG_H -I/build/libimobiledevice -I/build/libimobiledevice/tools \
         -I/build/libimobiledevice/include -I/build/libimobiledevice/common \
         /build/iosbk-tools/backup_activity_test.c -o /build/iosbk-tools/backup_activity_test \
         $(pkg-config --cflags --libs libimobiledevice-1.0 libimobiledevice-glue-1.0 libplist-2.0) && \
-    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_activity_test
+    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_activity_test && \
+    cc -DHAVE_CONFIG_H -I/build/libimobiledevice -I/build/libimobiledevice/tools \
+        -I/build/libimobiledevice/include -I/build/libimobiledevice/common \
+        /build/iosbk-tools/backup_handshake_test.c -o /build/iosbk-tools/backup_handshake_test \
+        $(pkg-config --cflags --libs libimobiledevice-1.0 libimobiledevice-glue-1.0 libplist-2.0) && \
+    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_handshake_test && \
+    cc -DHAVE_CONFIG_H -I/build/libimobiledevice -I/build/libimobiledevice/src \
+        -I/build/libimobiledevice/include -I/build/libimobiledevice/common \
+        /build/iosbk-tools/backup_handshake_library_test.c -o /build/iosbk-tools/backup_handshake_library_test \
+        $(pkg-config --cflags openssl) $(pkg-config --cflags --libs libplist-2.0) && \
+    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/backup_handshake_library_test
 
 # 独立 Wireless Sync Power Assertion 诊断工具。协议/TLS/长度帧复用锁定版
 # libimobiledevice 的 public property_list_service API；先运行纯请求构造测试再安装工具。

@@ -1,0 +1,25 @@
+From: iosbackup maintainers
+Subject: mobilebackup2: clear freed Hello dict before error jump
+
+In mobilebackup2_version_exchange(), freeing dict before checking the
+Hello send error and clearing dict=NULL only after the jump causes a
+double-free at leave: when sending Hello fails.
+
+
+diff --git a/src/mobilebackup2.c b/src/mobilebackup2.c
+index a8d673f..6270a0f 100644
+--- a/src/mobilebackup2.c
++++ b/src/mobilebackup2.c
+@@ -287,11 +287,11 @@ mobilebackup2_error_t mobilebackup2_version_exchange(mobilebackup2_client_t clie
+ 
+ 	mobilebackup2_error_t err = mobilebackup2_send_message(client, "Hello", dict);
+ 	plist_free(dict);
++	dict = NULL;
+ 
+ 	if (err != MOBILEBACKUP2_E_SUCCESS)
+ 		goto leave;
+ 
+-	dict = NULL;
+ 	err = internal_mobilebackup2_receive_message(client, "Response", &dict);
+ 	if (err != MOBILEBACKUP2_E_SUCCESS)
+ 		goto leave;

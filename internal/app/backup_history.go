@@ -60,6 +60,9 @@ func (m *backupStorage) deviceState(udid string) (historyDeviceState, error) {
 	return m.locations.Devices[udid], nil
 }
 func (m *backupStorage) saveDevice(udid string, state historyDeviceState) error {
+	if !isEmptyGeneration(state.WritableGeneration) && state.WritableGeneration.Validate() != nil {
+		return backupstore.ErrInvalid
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.uncertain {
@@ -704,10 +707,11 @@ func (app *application) generationForHistoryResult(ctx context.Context, udid, di
 		return fallback, backupstore.ErrInvalid
 	}
 	kind := "unencrypted"
+	digest := ""
 	if encrypted {
 		kind = "encrypted"
+		digest = historyKeybagDigest(manifest)
 	}
-	digest := historyKeybagDigest(manifest)
 	if encrypted && digest != "" && digest != fallback.KeybagDigest && app.sameHistoryEncryption(ctx, udid, manifest, fallback) {
 		gen, continued, err := app.generationRegistry().continueHistoryGeneration(udid, fallback, digest)
 		if err != nil {
@@ -1262,11 +1266,11 @@ func (app *application) importHistoryGeneration(ctx context.Context, udid, dir s
 		values, e := app.plistLimit().readPlist(ctx, root, "Manifest.plist", nil)
 		root.Close()
 		if e == nil {
-			keybag = historyKeybagDigest(values)
 			if encrypted, ok := values["IsEncrypted"].(bool); ok {
 				kind = "unencrypted"
 				if encrypted {
 					kind = "encrypted"
+					keybag = historyKeybagDigest(values)
 				}
 			}
 		}

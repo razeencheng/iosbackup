@@ -65,6 +65,7 @@ func (m *backupStorage) load(ctx context.Context) error {
 		ids[location.ID] = true
 		paths[location.Path] = true
 	}
+	dirty := false
 	for udid, st := range locations.Devices {
 		if !udidPattern.MatchString(udid) || !backupstore.ValidID(st.EpochID) || !ids[st.StoreID] || st.Count < 1 || st.Count > 365 || !filepath.IsAbs(st.Root) || filepath.Clean(st.Root) != st.Root {
 			return backupstore.ErrInvalid
@@ -81,8 +82,16 @@ func (m *backupStorage) load(ctx context.Context) error {
 		if st.TransitionSource == "current" && (st.WritableStore == "" || st.WritableID == "") {
 			return backupstore.ErrInvalid
 		}
-		if st.WritableGeneration.ID != "" && st.WritableGeneration.Validate() != nil {
-			return backupstore.ErrInvalid
+		if st.WritableGeneration.ID != "" {
+			fixed, changed, err := migrateLegacyUnencryptedGeneration(st.WritableGeneration)
+			if err != nil {
+				return err
+			}
+			if changed {
+				st.WritableGeneration = fixed
+				locations.Devices[udid] = st
+				dirty = true
+			}
 		}
 		for _, location := range locations.Stores {
 			if location.ID == st.StoreID && location.UDID != udid {
@@ -110,24 +119,31 @@ func (m *backupStorage) load(ctx context.Context) error {
 			}
 		}
 	}
-	// Resolve a prior atomic-save uncertainty before permitting lifecycle changes.
-	f, err := os.Open(m.registry)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	f.Close()
-	if err != nil {
-		return err
-	}
-	d, err := os.Open(filepath.Dir(m.registry))
-	if err != nil {
-		return err
-	}
-	err = d.Sync()
-	d.Close()
-	if err != nil {
-		return err
+	if dirty {
+		// WriteFileAtomic 内部已对临时文件与父目录完成 Sync，迁移写盘成功后无需再次显式刷盘。
+		if err = m.saveLocations(locations); err != nil {
+			return fmt.Errorf("migrate backup storage registry %s: %w", m.registry, err)
+		}
+	} else {
+		// Resolve a prior atomic-save uncertainty before permitting lifecycle changes.
+		f, err := os.Open(m.registry)
+		if err != nil {
+			return err
+		}
+		err = f.Sync()
+		f.Close()
+		if err != nil {
+			return err
+		}
+		d, err := os.Open(filepath.Dir(m.registry))
+		if err != nil {
+			return err
+		}
+		err = d.Sync()
+		d.Close()
+		if err != nil {
+			return err
+		}
 	}
 	m.locations = locations
 	for _, location := range locations.Stores {
@@ -152,7 +168,10 @@ func (m *backupStorage) load(ctx context.Context) error {
 	return nil
 }
 func (m *backupStorage) save() error {
-	data, err := json.Marshal(m.locations)
+	return m.saveLocations(m.locations)
+}
+func (m *backupStorage) saveLocations(locations historyLocations) error {
+	data, err := json.Marshal(locations)
 	if err != nil {
 		return err
 	}
