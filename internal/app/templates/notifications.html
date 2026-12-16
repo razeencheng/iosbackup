@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#EDF2F6">
+<script>(function(){var s;try{s=localStorage.getItem('iosbk_theme');}catch(_){}var d=s==='dark'||(s!=='light'&&typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.querySelector('meta[name="color-scheme"]');if(m&&(s==='light'||s==='dark'))m.content=s;var t=document.querySelector('meta[name="theme-color"]');if(t)t.content=d?'#0D131B':'#EDF2F6';})();</script>
 <meta name="iosbk-csrf" content="{{.CSRFToken}}">
 <title data-i18n="page.notifications">{{t $.Locale "page.notifications"}}</title>
 <link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
@@ -58,6 +61,7 @@
 <script src="/static/ui-messages.js?v={{.Version}}"></script>
 <script src="/static/api-messages.js?v={{.Version}}"></script>
 <script src="/static/term-hints.js?v={{.Version}}"></script>
+<script src="/static/theme.js?v={{.Version}}"></script>
 </head>
 <body>
 <div class="iosbk-page">
@@ -85,6 +89,14 @@
               <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
                 <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
                 <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+              </div>
+            </div>
+            <div class="menu-control-row">
+              <span class="menu-control-label" data-i18n="common.theme">{{t $.Locale "common.theme"}}</span>
+              <div class="segmented-switch segmented-compact" role="group" data-i18n-aria="common.theme" aria-label="{{t $.Locale "common.theme"}}">
+                <button type="button" class="segmented-btn active" data-theme-option="system" aria-pressed="true" data-i18n="theme.system">{{t $.Locale "theme.system"}}</button>
+                <button type="button" class="segmented-btn" data-theme-option="light" aria-pressed="false" data-i18n="theme.light">{{t $.Locale "theme.light"}}</button>
+                <button type="button" class="segmented-btn" data-theme-option="dark" aria-pressed="false" data-i18n="theme.dark">{{t $.Locale "theme.dark"}}</button>
               </div>
             </div>
             <div class="menu-sep"></div>
@@ -255,27 +267,27 @@ function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,
 let cfg = { enabled:true, language:'zh-CN', telegram_configs:[], email_configs:[], wecom_configs:[], bark_configs:[], webhook_configs:[], notification_rules:{}, notification_templates:{} };
 
 const CHANNELS = [
-  { key:'telegram_configs', type:'Telegram', titleKey:'notif.tg', descKey:'notif.tgDesc', icon:'telegram', color:'#2C62C6', soft:'#EAF1FC', border:'#C5DAF6', dn:'telegram',
+  { key:'telegram_configs', type:'Telegram', titleKey:'notif.tg', descKey:'notif.tgDesc', icon:'telegram', color:'var(--iosbk-brand-text)', soft:'var(--iosbk-brand-soft)', border:'var(--iosbk-brand-border)', dn:'telegram',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'bot_token',lbl:'notif.botToken',type:'password',ph:'123456:ABC…',secret:true},{k:'chat_id',lbl:'notif.chatId',type:'text',ph:'-100…'}] },
-  { key:'email_configs', type:'Email', titleKey:'notif.email', descKey:'notif.emailDesc', icon:'mail', color:'#9F231C', soft:'#FFF2F1', border:'#F1C9C5', dn:'email',
+  { key:'email_configs', type:'Email', titleKey:'notif.email', descKey:'notif.emailDesc', icon:'mail', color:'var(--iosbk-danger-ink)', soft:'var(--iosbk-danger-soft)', border:'var(--iosbk-danger-border)', dn:'email',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'smtp_host',lbl:'notif.smtpHost',type:'text',ph:'smtp.gmail.com'},{k:'smtp_port',lbl:'notif.smtpPort',type:'number',ph:'587'},{k:'username',lbl:'notif.username',type:'text'},{k:'password',lbl:'notif.password',type:'password',secret:true},{k:'from',lbl:'notif.from',type:'text'},{k:'to',lbl:'notif.to',type:'text'}] },
-  { key:'wecom_configs', type:'Wecom', titleKey:'notif.wecom', descKey:'notif.wecomDesc', icon:'message', color:'#0B7565', soft:'#E2F3EF', border:'#B9E2DA', dn:'wecom',
+  { key:'wecom_configs', type:'Wecom', titleKey:'notif.wecom', descKey:'notif.wecomDesc', icon:'message', color:'var(--iosbk-teal)', soft:'var(--iosbk-teal-soft)', border:'var(--iosbk-success-border)', dn:'wecom',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'webhook_url',lbl:'notif.url',type:'password',ph:'https://qyapi.weixin.qq.com/…',secret:true}] },
-  { key:'bark_configs', type:'Bark', titleKey:'notif.bark', descKey:'notif.barkDesc', icon:'bell', color:'#A16012', soft:'#FFF8EB', border:'#EDD5A8', dn:'bark',
+  { key:'bark_configs', type:'Bark', titleKey:'notif.bark', descKey:'notif.barkDesc', icon:'bell', color:'var(--iosbk-warning-ink)', soft:'var(--iosbk-warning-soft)', border:'var(--iosbk-warning-border)', dn:'bark',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'server_url',lbl:'notif.serverUrl',type:'text',ph:'https://api.day.app'},{k:'device_key',lbl:'notif.deviceKey',type:'password',ph:'your-device-key',secret:true}] },
-  { key:'webhook_configs', type:'Webhook', titleKey:'notif.webhook', descKey:'notif.webhookDesc', icon:'webhook', color:'#6B4FB8', soft:'#EFEAF8', border:'#D6C9EE', dn:'webhook',
+  { key:'webhook_configs', type:'Webhook', titleKey:'notif.webhook', descKey:'notif.webhookDesc', icon:'webhook', color:'var(--iosbk-purple)', soft:'var(--iosbk-purple-soft)', border:'var(--iosbk-purple-border)', dn:'webhook',
     fields:[{k:'name',lbl:'notif.configName',type:'text'},{k:'method',lbl:'notif.method',type:'text',ph:'POST'},{k:'url',lbl:'notif.url',type:'password',ph:'https://…',secret:true}] }
 ];
 
 const RULE_DEFS = [
-  { rk:'backup_start', lbl:'notif.evtStart', icon:'play', color:'#718090' },
-  { rk:'backup_success', lbl:'notif.evtSuccess', icon:'check-circle', color:'#2E7D5B' },
-  { rk:'backup_failed', lbl:'notif.evtFailed', icon:'x-circle', color:'#B8322A' },
-  { rk:'backup_check_attention', lbl:'notif.evtCheck', icon:'info', color:'#A16012' },
-  { rk:'backup_history_attention', lbl:'notif.evtHistory', icon:'info', color:'#A16012' },
-  { rk:'device_online', lbl:'notif.evtOnline', icon:'wifi', color:'#0B7565' },
-  { rk:'device_offline', lbl:'notif.evtOffline', icon:'power', color:'#718090' },
-  { rk:'system_error', lbl:'notif.evtError', icon:'alert', color:'#A16012' }
+  { rk:'backup_start', lbl:'notif.evtStart', icon:'play', color:'var(--iosbk-ink-muted)' },
+  { rk:'backup_success', lbl:'notif.evtSuccess', icon:'check-circle', color:'var(--iosbk-success)' },
+  { rk:'backup_failed', lbl:'notif.evtFailed', icon:'x-circle', color:'var(--iosbk-danger-ink)' },
+  { rk:'backup_check_attention', lbl:'notif.evtCheck', icon:'info', color:'var(--iosbk-warning)' },
+  { rk:'backup_history_attention', lbl:'notif.evtHistory', icon:'info', color:'var(--iosbk-warning)' },
+  { rk:'device_online', lbl:'notif.evtOnline', icon:'wifi', color:'var(--iosbk-teal)' },
+  { rk:'device_offline', lbl:'notif.evtOffline', icon:'power', color:'var(--iosbk-ink-muted)' },
+  { rk:'system_error', lbl:'notif.evtError', icon:'alert', color:'var(--iosbk-warning)' }
 ];
 
 function notifierNames(){

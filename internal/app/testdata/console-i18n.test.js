@@ -183,13 +183,13 @@ for(const locale of ['en','zh-CN']){
     const other=locale==='en'?'zh-CN':'en';app.api.setLocale(other);
     app.run("patchDevice({udid:'PHONE',pairing_state:'checking',pairing_error_code:''})");
     assert.equal(app.get('pairingResult-PHONE').textContent,catalogs[other]['action.trackPairingResult.cannotReadThePairingResult']);
-    assert.equal(app.get('pairingResult-PHONE').style.color,'#9A6B66');
+    assert.equal(app.get('pairingResult-PHONE').style.color,'var(--iosbk-danger-text)');
     app.run("patchDevice({udid:'PHONE',pairing_state:'waiting_for_trust'})");
     assert.equal(app.get('pairingResult-PHONE').textContent,catalogs[other]['action.pairingStatusText.tapTrustThisComputerAnd']);
-    assert.equal(app.get('pairingResult-PHONE').style.color,'#718090');
+    assert.equal(app.get('pairingResult-PHONE').style.color,'var(--iosbk-ink-muted)');
     app.run("patchDevice({udid:'PHONE',pairing_state:'paired'})");app.api.setLocale(locale);
     assert.equal(app.get('pairingResult-PHONE').textContent,catalogs[locale]['action.pairingStatusText.devicePairingIsValid']);
-    assert.equal(app.get('pairingResult-PHONE').style.color,'#0B7565');
+    assert.equal(app.get('pairingResult-PHONE').style.color,'var(--iosbk-teal)');
   });
   test('new external pairing progress replaces a rejected request '+locale,async()=>{
     const app=page(locale);app.run("patchDevice({udid:'PHONE',pairing_state:'paired'})");

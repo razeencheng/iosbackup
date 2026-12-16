@@ -30,6 +30,7 @@ node internal/app/testdata/backup-history.test.js
 node internal/app/testdata/history-ui.test.js
 node internal/app/testdata/backup-console.test.js
 node internal/app/testdata/term-hints.test.js
+node internal/app/testdata/theme.test.js
 
 # 运行所有通知相关的测试
 echo "📋 运行通知管理器测试..."

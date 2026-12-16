@@ -151,6 +151,57 @@ func repoTestPath(t *testing.T, name string) string {
 	return filepath.Join(findModuleRoot(t), filepath.FromSlash(name))
 }
 
+func TestDockerBuildAppliesLockedLibGlueTCPAutoTuningPatch(t *testing.T) {
+	dockerfile := readRepoFile(t, "Dockerfile")
+	lock := readRepoFile(t, "third_party/components.lock.json")
+	patchPath := "third_party/patches/libimobiledevice-glue/linux-tcp-autotuning.patch"
+
+	if !strings.Contains(dockerfile, "patch -p1 < /build/patches/libimobiledevice-glue-linux-tcp-autotuning.patch") {
+		t.Fatal("Dockerfile must apply the locked libimobiledevice-glue Linux TCP auto-tuning patch")
+	}
+	if !strings.Contains(lock, patchPath) {
+		t.Fatalf("component lock must record %s", patchPath)
+	}
+	patch := readRepoFile(t, patchPath)
+	diffIdx := strings.Index(patch, "--- a/src/socket.c\n+++ b/src/socket.c\n")
+	if diffIdx < 0 {
+		t.Fatal("TCP auto-tuning patch must contain a unified diff against src/socket.c")
+	}
+	diffBody := patch[diffIdx:]
+	if strings.Contains(diffBody, "socket_connect_unix") {
+		t.Fatal("TCP auto-tuning patch must not alter socket_connect_unix")
+	}
+
+	hunksByFn := map[string]string{}
+	for _, chunk := range strings.Split(diffBody, "\n@@ ")[1:] {
+		header, _, ok := strings.Cut(chunk, "\n")
+		if !ok {
+			continue
+		}
+		for _, fn := range []string{"socket_connect_addr(", "socket_connect("} {
+			if strings.Contains(header, fn) {
+				hunksByFn[fn] += "\n@@ " + chunk
+			}
+		}
+	}
+
+	for _, fn := range []string{"socket_connect_addr(", "socket_connect("} {
+		fnDiff := hunksByFn[fn]
+		if fnDiff == "" {
+			t.Fatalf("TCP auto-tuning patch must patch %s", fn)
+		}
+		for _, want := range []string{
+			"+#ifndef __linux__\n \tint bufsize = 0x20000;\n+#endif",
+			"+#ifndef __linux__\n \tif (setsockopt(sfd, SOL_SOCKET, SO_SNDBUF, (void*)&bufsize, sizeof(int)) == -1) {",
+			" \t\tSOCKET_ERR(1, \"Could not set receive buffer for socket: %s\\n\", strerror(errno));\n \t}\n+#endif",
+		} {
+			if !strings.Contains(fnDiff, want) {
+				t.Fatalf("TCP auto-tuning patch for %s must guard buffer override with %q", fn, want)
+			}
+		}
+	}
+}
+
 func TestDockerBuildAppliesLockedAFCReceivePatch(t *testing.T) {
 	dockerfile := readRepoFile(t, "Dockerfile")
 	lock := readRepoFile(t, "third_party/components.lock.json")
