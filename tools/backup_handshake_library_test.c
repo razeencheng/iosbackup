@@ -34,6 +34,7 @@
 #undef lockdownd_service_descriptor_free
 #undef lockdownd_strerror
 
+#undef NDEBUG
 #include <assert.h>
 #include <stdarg.h>
 #include <unistd.h>

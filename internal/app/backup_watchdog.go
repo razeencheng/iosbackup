@@ -193,6 +193,7 @@ func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {
 // 本地 USB 用默认 socket。远端标记优先于网络判断（两者互斥）。
 func (app *application) backupCommandEnv(device *device) []string {
 	env := withoutEnv(os.Environ(), "IOSBK_BACKUP_DIAG")
+	env = withoutEnv(env, "IOSBK_BACKUP_ACTIVITY")
 	env = append(env, "IOSBK_BACKUP_ACTIVITY=1", "IOSBK_BACKUP_DIAG=1")
 	switch {
 	case device != nil && device.remoteConnection:
@@ -322,7 +323,10 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 		_ = w.Close()
 	}
 	readers.Wait() // 旧输出必须在终态与下一任务前全部收束。
-	handshakeFailed := (commandErr != nil && !errors.Is(commandErr, errBackupStoppedByUser)) ||
+	handshakeFailed := (commandErr != nil &&
+		!errors.Is(commandErr, errBackupStoppedByUser) &&
+		!errors.Is(commandErr, context.Canceled) &&
+		!errors.Is(commandErr, errDeviceDisconnected)) ||
 		(commandErr == nil && !activity.success)
 	if handshakeFailed {
 		if msg, ok := handshake.failureLogLine(); ok {

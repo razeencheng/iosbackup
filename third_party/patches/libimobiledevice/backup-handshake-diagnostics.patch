@@ -4,7 +4,8 @@ Subject: iosbackup: add payload-free staged backup handshake diagnostics
 Emit fixed-format, payload-free stderr diagnostics (IOSBK_BACKUP_DIAG)
 only when IOSBK_BACKUP_DIAG=1 is enabled for backup runs, covering
 lockdown/service/TLS/DeviceLink/Hello stages without altering protocol
-behavior or logging sensitive data.
+behavior or logging sensitive data (also adds a defensive allocation
+NULL check in service_client_new).
 
 
 diff --git a/common/iosbk_diag.h b/common/iosbk_diag.h
@@ -424,7 +425,7 @@ index 9474021..143cce3 100644
  	/* all done, return success */
  	*client = client_loc;
 diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
-index db73388..bcc1c08 100644
+index a25a608..3b47dca 100644
 --- a/tools/idevicebackup2.c
 +++ b/tools/idevicebackup2.c
 @@ -51,6 +51,7 @@
@@ -453,7 +454,7 @@ index db73388..bcc1c08 100644
 +	}
  	ldret = lockdownd_start_service(*lockdown_io, NP_SERVICE_NAME, &service);
  	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
- 		int np_strict = (cmd != CMD_INFO && cmd != CMD_LIST);
+ 		int np_strict = (cmd == CMD_BACKUP || cmd == CMD_RESTORE);
 @@ -1772,6 +1779,9 @@ static int iosbk_init_backup_services(
  			if (npret == NP_E_SUCCESS) {
  				npret = NP_E_UNKNOWN_ERROR;

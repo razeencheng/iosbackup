@@ -192,8 +192,10 @@ func (app *application) ideviceCommand(ctx context.Context, kind cmdKind, device
 	}
 	args = append(args, extraArgs...)
 
-	// 构造环境变量（一律 cmd.Env，禁用 os.Setenv 全局注入）
-	env := os.Environ()
+	// 构造环境变量（一律 cmd.Env，禁用 os.Setenv 全局注入）；
+	// 剥离备份专用的活动与握手诊断开关，避免容器全局注入污染非备份工具。
+	env := withoutEnv(os.Environ(), "IOSBK_BACKUP_DIAG")
+	env = withoutEnv(env, "IOSBK_BACKUP_ACTIVITY")
 	if isNetwork {
 		env = append(env, app.networkIdeviceEnvVars()...)
 	}

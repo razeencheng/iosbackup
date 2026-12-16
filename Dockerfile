@@ -108,6 +108,8 @@ COPY third_party/patches/libimobiledevice/backup-handshake-diagnostics.patch /bu
 # 可选诊断开关（默认 0，发布镜像不编译 debug 输出）；
 # 上游 configure.ac 只要传入 --enable-debug 或 --disable-debug 都会启用 debug，
 # 因此必须通过显式 case 分支在 0 时完全不传该参数。
+# 开启（LIBIMD_ENABLE_DEBUG=1）仅将调试代码编入二进制，需手动 `docker exec ... idevicebackup2 -d`
+# 才会输出；debug 日志会包含 EscrowBag 与配对相关 plist 载荷，严禁接入自动化备份流程。
 ARG LIBIMD_REF
 ARG LIBIMD_ENABLE_DEBUG
 RUN git clone https://github.com/libimobiledevice/libimobiledevice.git && \

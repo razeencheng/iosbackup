@@ -3,14 +3,16 @@ Subject: idevicebackup2: check service client initialization and clean up resour
 
 Check mobilebackup2_client_new(), notification_proxy, and AFC client
 initialization results so lower-layer errors are not masked as -1
-(MOBILEBACKUP2_E_INVALID_ARG) during version exchange; observe NP
-notifications before starting the callback thread; tolerate NP client
-setup failures on read-only info/list commands; initialize np in
+(MOBILEBACKUP2_E_INVALID_ARG) during version exchange; fail fast on
+NP/AFC initialization failures during backup and restore while
+tolerating NP client setup failures on non-backup/restore commands
+(info, list, encryption, changepw, cloud, unback); observe NP
+notifications before starting the callback thread; initialize np in
 do_post_notification(); and free service descriptors on every path.
 
 
 diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
-index 8c1c821..db73388 100644
+index 8c1c821..a25a608 100644
 --- a/tools/idevicebackup2.c
 +++ b/tools/idevicebackup2.c
 @@ -690,7 +690,7 @@ static int mb2_status_check_snapshot_state(const char *path, const char *udid, c
@@ -68,7 +70,7 @@ index 8c1c821..db73388 100644
 +	/* start notification_proxy */
 +	ldret = lockdownd_start_service(*lockdown_io, NP_SERVICE_NAME, &service);
 +	if ((ldret == LOCKDOWN_E_SUCCESS) && service && service->port) {
-+		int np_strict = (cmd != CMD_INFO && cmd != CMD_LIST);
++		int np_strict = (cmd == CMD_BACKUP || cmd == CMD_RESTORE);
 +		np_error_t npret = np_client_new(device, service, np_out);
 +		lockdownd_service_descriptor_free(service);
 +		service = NULL;

@@ -24,7 +24,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 - **libimobiledevice-glue/linux-tcp-autotuning.patch** ：跳过 Linux TCP 连接上的固定 128 KiB `SO_SNDBUF`/`SO_RCVBUF` 覆盖，保留内核缓冲区自动调优以解除 Wi-Fi 备份吞吐瓶颈
 - **libimobiledevice/backup-activity-records.patch** ：为备份任务增加可选的无载荷协议活动计数和阶段标记，供无活动超时判断使用
 - **libimobiledevice/mobilebackup2-hello-cleanup.patch** ：修复 `mobilebackup2_version_exchange()` 在发送 Hello 失败时重复释放 `dict` 的问题
-- **libimobiledevice/backup-client-initialization.patch** ：检查 `mobilebackup2_client_new()`、`notification_proxy` 和 `afc` 初始化返回值，避免真实错误被掩盖为 `-1` 并保证资源规范释放
+- **libimobiledevice/backup-client-initialization.patch** ：检查 `mobilebackup2_client_new()`、`notification_proxy` 和 `afc` 初始化返回值，避免真实错误被掩盖为 `-1` 并保证资源规范释放；`backup`/`restore` 遇到 NP/AFC 初始化失败时快速失败，其余命令对 NP 初始化失败保持容错
 - **libimobiledevice/backup-handshake-diagnostics.patch** ：为备份任务增加可选（`IOSBK_BACKUP_DIAG=1`）的无载荷分阶段握手诊断输出，覆盖 lockdown、服务连接/TLS、DeviceLink 与 Hello 阶段而不改变既有协议行为
 - **usbmuxd2/client-disconnect-exception.patch** ：修复客户端断开时的异常处理
 - **netmuxd/observability.patch** ：增加可观察性日志

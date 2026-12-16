@@ -35,6 +35,7 @@
 #undef mobilebackup2_version_exchange
 #undef mobilebackup2_client_free
 
+#undef NDEBUG
 #include <assert.h>
 
 static struct {
@@ -401,24 +402,30 @@ int main(void)
 	assert(run_init_capturing_io(CMD_BACKUP, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
 	assert(st.np_obs_calls == 1 && st.np_cb_calls == 1 && st.afc_new_calls == 0 && st.np_frees == 1 && st.lockdown_frees == 1);
 
-	/* 6b. Read-only CMD_INFO / CMD_LIST tolerate NP client/observe/callback failure safely. */
-	int ro_cmds[] = { CMD_INFO, CMD_LIST };
-	for (size_t i = 0; i < sizeof(ro_cmds) / sizeof(ro_cmds[0]); i++) {
+	/* 6b. Non-backup/restore commands (info, list, changepw/encryption, cloud, unback) tolerate NP failures safely. */
+	int non_strict_cmds[] = { CMD_INFO, CMD_LIST, CMD_CHANGEPW, CMD_CLOUD, CMD_UNBACK };
+	for (size_t i = 0; i < sizeof(non_strict_cmds) / sizeof(non_strict_cmds[0]); i++) {
 		reset_state();
 		st.np_new_ret = NP_E_CONN_FAILED;
-		assert(run_init_capturing_io(ro_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+		assert(run_init_capturing_io(non_strict_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
 		assert(np == NULL && afc == NULL && mb2 != NULL && st.np_frees == 0 && st.service_allocs == st.service_frees);
 
 		reset_state();
 		st.np_obs_ret = NP_E_UNKNOWN_ERROR;
-		assert(run_init_capturing_io(ro_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+		assert(run_init_capturing_io(non_strict_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
 		assert(np == NULL && afc == NULL && mb2 != NULL && st.np_frees == 1 && st.np_cb_calls == 0);
 
 		reset_state();
 		st.np_cb_ret = NP_E_UNKNOWN_ERROR;
-		assert(run_init_capturing_io(ro_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
+		assert(run_init_capturing_io(non_strict_cmds[i], outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == 0);
 		assert(np == NULL && afc == NULL && mb2 != NULL && st.np_frees == 1 && st.np_obs_calls == 1);
 	}
+
+	/* 6c. CMD_RESTORE also fails fast on NP client/observe/callback setup errors. */
+	reset_state();
+	st.np_new_ret = NP_E_CONN_FAILED;
+	assert(run_init_capturing_io(CMD_RESTORE, outbuf, sizeof(outbuf), errbuf, sizeof(errbuf), &np, &afc, &mb2, &remote_ver) == -1);
+	assert(st.np_obs_calls == 0 && st.afc_new_calls == 0 && st.service_allocs == st.service_frees && st.lockdown_frees == 1);
 
 	/* 7. AFC initialization failures (NULL descriptor, port=0, client_new error). */
 	reset_state();

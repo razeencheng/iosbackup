@@ -357,12 +357,15 @@ func TestBackupHandshakeDiagnosticsAggregation(t *testing.T) {
 
 func TestBackupHandshakeDiagEnvInjection(t *testing.T) {
 	t.Setenv("IOSBK_BACKUP_DIAG", "0")
+	t.Setenv("IOSBK_BACKUP_ACTIVITY", "0")
 	app := newApplication()
 	dev := &device{UDID: "CONTROL", Connection: connectionTypeDesc(connectTypeUSB)}
 
 	backupEnv := app.backupCommandEnv(dev)
 	diagCount := 0
 	hasDiagEnabled := false
+	activityCount := 0
+	hasActivityEnabled := false
 	for _, entry := range backupEnv {
 		if strings.HasPrefix(entry, "IOSBK_BACKUP_DIAG=") {
 			diagCount++
@@ -370,13 +373,24 @@ func TestBackupHandshakeDiagEnvInjection(t *testing.T) {
 				hasDiagEnabled = true
 			}
 		}
+		if strings.HasPrefix(entry, "IOSBK_BACKUP_ACTIVITY=") {
+			activityCount++
+			if entry == "IOSBK_BACKUP_ACTIVITY=1" {
+				hasActivityEnabled = true
+			}
+		}
 	}
 	if diagCount != 1 || !hasDiagEnabled {
 		t.Fatalf("backupCommandEnv must set single IOSBK_BACKUP_DIAG=1, got count=%d enabled=%v", diagCount, hasDiagEnabled)
 	}
+	if activityCount != 1 || !hasActivityEnabled {
+		t.Fatalf("backupCommandEnv must set single IOSBK_BACKUP_ACTIVITY=1, got count=%d enabled=%v", activityCount, hasActivityEnabled)
+	}
 
-	// 非备份命令（如 ideviceinfo / idevicebackup2 info）绝不主动注入 IOSBK_BACKUP_DIAG=1。
-	t.Setenv("IOSBK_BACKUP_DIAG", "")
+	// 即使容器全局设置了 IOSBK_BACKUP_DIAG=1 / IOSBK_BACKUP_ACTIVITY=1，
+	// 非备份命令（如 ideviceinfo / idevicebackup2 info）也必须彻底剥离这两个变量。
+	t.Setenv("IOSBK_BACKUP_DIAG", "1")
+	t.Setenv("IOSBK_BACKUP_ACTIVITY", "1")
 	for _, tc := range []struct {
 		bin  string
 		args []string
@@ -389,10 +403,44 @@ func TestBackupHandshakeDiagEnvInjection(t *testing.T) {
 			cancel()
 		}
 		for _, entry := range env {
-			if entry == "IOSBK_BACKUP_DIAG=1" {
-				t.Fatalf("ideviceCommand(%s %v) must not inject IOSBK_BACKUP_DIAG=1", tc.bin, tc.args)
+			if strings.HasPrefix(entry, "IOSBK_BACKUP_DIAG=") || strings.HasPrefix(entry, "IOSBK_BACKUP_ACTIVITY=") {
+				t.Fatalf("ideviceCommand(%s %v) leaked backup-only env %q", tc.bin, tc.args, entry)
 			}
 		}
+	}
+}
+
+func TestBackupCommandNeverPassesDebugFlag(t *testing.T) {
+	// LIBIMD_ENABLE_DEBUG=1 仅用于手动排障；自动备份路径绝不能向 idevicebackup2 传递 -d/--debug，
+	// 防止 libimobiledevice 的 debug_plist 输出 EscrowBag/配对信息。
+	t.Setenv("LIBIMD_ENABLE_DEBUG", "1")
+	for _, tc := range []struct {
+		name string
+		conn string
+		mode string
+	}{
+		{name: "usb-auto", conn: connectionTypeDesc(connectTypeUSB), mode: "auto"},
+		{name: "network-full", conn: connectionTypeDesc(connectTypeNetwork), mode: "full"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newBackupControlTestApp(t)
+			app.devices["CONTROL"].Connection = tc.conn
+			var gotArgs []string
+			app.backupCommand = func(ctx context.Context, _ string, args ...string) *execCmd {
+				gotArgs = append([]string(nil), args...)
+				return newExecCmd(ctx, "/bin/sh", "-c", "printf 'Backup Successful.\\n'")
+			}
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			if err := app.runBackupCommand(ctx, cancel, app.devices["CONTROL"], "sess-nodebug", app.configs["CONTROL"].BackupDirectory, backupRequest{Mode: tc.mode}); err != nil {
+				t.Fatalf("runBackupCommand(%s) unexpected error: %v", tc.name, err)
+			}
+			for _, arg := range gotArgs {
+				if arg == "-d" || arg == "--debug" || strings.HasPrefix(arg, "--debug=") {
+					t.Fatalf("runBackupCommand(%s) must never pass debug flag, got args=%v", tc.name, gotArgs)
+				}
+			}
+		})
 	}
 }
 
@@ -637,6 +685,63 @@ while :; do sleep 0.05; done`)
 		}
 		if strings.Contains(logs.String(), "event=backup.handshake_failed") {
 			t.Fatalf("user-stopped backup must not emit handshake_failed:\n%s", logs.String())
+		}
+	})
+
+	t.Run("app cancellation and device disconnect suppress handshake_failed", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			cause error
+		}{
+			{name: "context_canceled", cause: context.Canceled},
+			{name: "device_disconnected", cause: errDeviceDisconnected},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				logs := captureAppLogs(t, logLevelWarn)
+				app := newBackupControlTestApp(t)
+				app.hub = newEventHub()
+				updates := app.hub.Subscribe()
+				defer app.hub.Unsubscribe(updates)
+				app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
+					return newExecCmd(ctx, "/bin/sh", "-c", `trap 'exit 1' INT
+printf 'IOSBK_BACKUP_DIAG v=1 stage=device_link_initial_receive domain=dl result=begin code=0\n' >&2
+printf 'IOSBK_ACTIVITY 1 waiting_device\n' >&2
+while :; do sleep 0.05; done`)
+				}
+				job, err := app.beginBackupJob("CONTROL", connectionTypeDesc(connectTypeUSB), "", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result := make(chan error, 1)
+				go func() { result <- app.runBackupJob(job) }()
+				t.Cleanup(func() { job.cancel(context.Canceled) })
+				deadline := time.After(5 * time.Second)
+				ready := false
+				for !ready {
+					select {
+					case data := <-updates:
+						var snap statusSnapshot
+						if err := json.Unmarshal(data, &snap); err != nil {
+							t.Fatal(err)
+						}
+						ready = len(snap.Devices) > 0 && snap.Devices[0].BackupProgress != nil && snap.Devices[0].BackupProgress.Phase == "waiting_device"
+					case <-deadline:
+						t.Fatal("tool did not become ready")
+					}
+				}
+				job.cancel(tc.cause)
+				select {
+				case err := <-result:
+					if !errors.Is(err, tc.cause) {
+						t.Fatalf("expected %v, got %v", tc.cause, err)
+					}
+				case <-deadline:
+					t.Fatal("cancelled process did not exit")
+				}
+				if strings.Contains(logs.String(), "event=backup.handshake_failed") {
+					t.Fatalf("%s must not emit handshake_failed:\n%s", tc.name, logs.String())
+				}
+			})
 		}
 	})
 
