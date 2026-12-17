@@ -129,6 +129,22 @@ CGO_ENABLED=0 go build -trimpath -o iosbackup ./cmd/iosbackup
 
 Contributions are licensed inbound = outbound under `AGPL-3.0-only`; no CLA, DCO, or `Signed-off-by` is required. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Contributors
+
+<a href="https://github.com/razeencheng/iosbackup/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=razeencheng/iosbackup" alt="Contributors" />
+</a>
+
+## Star history
+
+<a href="https://www.star-history.com/#razeencheng/iosbackup&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=razeencheng/iosbackup&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=razeencheng/iosbackup&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=razeencheng/iosbackup&type=Date" />
+  </picture>
+</a>
+
 ## License and trademarks
 
 Project source is licensed under [GNU AGPL v3.0 only](LICENSE), SPDX `AGPL-3.0-only`. Container components keep their own licenses; see [Licensing](docs/LICENSING.md) and [Third-party notices](THIRD_PARTY_NOTICES.md).

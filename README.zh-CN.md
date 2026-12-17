@@ -129,6 +129,22 @@ CGO_ENABLED=0 go build -trimpath -o iosbackup ./cmd/iosbackup
 
 贡献采用 inbound = outbound 的 `AGPL-3.0-only`，不要求 CLA、DCO 或 `Signed-off-by`。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
+## 贡献者
+
+<a href="https://github.com/razeencheng/iosbackup/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=razeencheng/iosbackup" alt="贡献者" />
+</a>
+
+## Star 趋势
+
+<a href="https://www.star-history.com/#razeencheng/iosbackup&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=razeencheng/iosbackup&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=razeencheng/iosbackup&type=Date" />
+    <img alt="Star 趋势图" src="https://api.star-history.com/svg?repos=razeencheng/iosbackup&type=Date" />
+  </picture>
+</a>
+
 ## 许可证与商标
 
 项目源码采用 [GNU AGPL v3.0 only](LICENSE)，SPDX 标识为 `AGPL-3.0-only`。容器组件继续适用各自许可证，详见[许可证说明](docs/LICENSING.md)与[第三方声明](THIRD_PARTY_NOTICES.md)。
