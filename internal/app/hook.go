@@ -610,13 +610,29 @@ func (app *application) handleHookBackup(w http.ResponseWriter, r *http.Request)
 
 	job, err := app.beginShortcutBackupJob(ref.UDID, request)
 	if err != nil {
+		status := http.StatusConflict
 		payload := operationErrorPayload(w, err, i18n.OperationFailed)
 		payload["ok"] = false
-		if translated, ok := err.(*i18n.Error); ok && translated.Code == i18n.BackupBusy {
-			payload["error_code"] = "backup_busy"
+		if admissionStatus, code, ok := historyAdmissionHTTPStatus(err); ok {
+			status = admissionStatus
+			payload["error_code"] = code
+		} else {
+			var translated *i18n.Error
+			if errors.As(err, &translated) {
+				switch translated.Code {
+				case i18n.BackupBusy:
+					payload["error_code"] = "backup_busy"
+				case i18n.NotCharging:
+					payload["error_code"] = "not_charging"
+				case i18n.LowBattery:
+					payload["error_code"] = "low_battery"
+				case i18n.Offline:
+					payload["error_code"] = "offline"
+				}
+			}
 		}
 		payload["device"] = hookDevicePayload(ref)
-		writeHookResponse(w, r, http.StatusConflict, payload)
+		writeHookResponse(w, r, status, payload)
 		return
 	}
 	log.Printf("event=hook.backup_triggered udid=%s device_id=%s job_id=%s mode=%s carrier=%s", ref.UDID, ref.DeviceID, job.id, job.request.Mode, carrier)

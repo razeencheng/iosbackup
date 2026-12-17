@@ -59,8 +59,29 @@ func (s *Store) Recover(ctx context.Context) (RecoveryReport, error) {
 			if _, err = s.root.Lstat(filepath.Join("objects", id)); !errors.Is(err, os.ErrNotExist) {
 				return report, ErrUncertain
 			}
+			if tx.Phase == "sealing" {
+				_, workErr := s.root.Lstat(filepath.Join("work", id))
+				if errors.Is(workErr, os.ErrNotExist) {
+					// v1.6.0 AbortWork 先删 work/<id> 后删事务；若两步间崩溃后升级，且 descriptor 也不存在，
+					// 说明实际数据已不存在，清理空事务文件以免造成无数据的永久 409。
+					if _, descErr := s.root.Lstat(filepath.Join("descriptors", id+".json")); !errors.Is(descErr, os.ErrNotExist) {
+						return report, ErrUncertain
+					}
+					if err = s.root.Remove(filepath.Join("transactions", id+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+						return report, err
+					}
+					if err = s.syncDirs("transactions"); err != nil {
+						return report, err
+					}
+					report.Recovered = append(report.Recovered, id)
+					continue
+				}
+				if workErr != nil {
+					return report, ErrUncertain
+				}
+				knownDescriptors[id+".json"] = true
+			}
 			knownWork[id] = true
-			knownDescriptors[id+".json"] = true
 			report.Uncommitted = append(report.Uncommitted, id)
 		case "ready":
 			path := filepath.Join("work", id)

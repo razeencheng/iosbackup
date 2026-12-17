@@ -19,6 +19,17 @@ type historyPolicyPreview struct {
 }
 
 func (app *application) previewHistoryPolicy(ctx context.Context, udid string, policy backupstore.Policy) (historyPolicyPreview, error) {
+	normalized, err := policy.Normalize()
+	if err != nil {
+		return historyPolicyPreview{}, err
+	}
+	if err := app.checkDeviceSealingAdmission(ctx, udid, false, !normalized.Enabled); err != nil {
+		return historyPolicyPreview{}, err
+	}
+	return app.computeHistoryPolicyPreview(ctx, udid, normalized)
+}
+
+func (app *application) computeHistoryPolicyPreview(ctx context.Context, udid string, policy backupstore.Policy) (historyPolicyPreview, error) {
 	policy, err := policy.Normalize()
 	if err != nil {
 		return historyPolicyPreview{}, err
@@ -113,7 +124,7 @@ type historyPolicyWork struct {
 	release func()
 }
 
-// 先持久化目标策略并占用设备，再把耗时转换交给任务执行；配置锁不跨越复制。
+// 先预占设备并在配置锁外完成待处理扫描与预览，再持配置锁复核并持久化目标策略；配置锁不跨越 Store 操作与复制。
 func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid string, policy backupstore.Policy, confirmed *historyPolicyPreview) (_ *historyPolicyWork, retErr error) {
 	policy, err := policy.Normalize()
 	if err != nil {
@@ -122,8 +133,6 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	app.configPersistMu.Lock()
-	defer app.configPersistMu.Unlock()
 	app.mu.Lock()
 	if err = app.deviceRemovalBlockedUnsafe(udid); err != nil {
 		app.mu.Unlock()
@@ -144,19 +153,16 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 	}
 	app.backupInProgress[udid] = true
 	app.mu.Unlock()
-	root := cfg.BackupDirectory
-	if root == "" {
-		root = app.paths.BackupsRoot
-	}
-	root, err = filepath.Abs(root)
-	if err != nil {
-		app.mu.Lock()
-		delete(app.backupInProgress, udid)
-		app.mu.Unlock()
-		return nil, err
-	}
-	app.beginBackupIndexWrite(udid, root, true)
+
+	indexWriteAcquired := false
 	release := func() {
+		if !indexWriteAcquired {
+			app.mu.Lock()
+			delete(app.backupInProgress, udid)
+			app.mu.Unlock()
+			app.broadcastStatus()
+			return
+		}
 		manager := app.lockBackupIndexFinish()
 		app.mu.Lock()
 		delete(app.backupInProgress, udid)
@@ -174,6 +180,14 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 			release()
 		}
 	}()
+
+	// 锁外完成待提交副本扫描与在线恢复，避免在 configPersistMu 内等待 Store.opMu。
+	if err = app.checkDeviceSealingAdmission(ctx, udid, true, !policy.Enabled); err != nil {
+		return nil, err
+	}
+
+	var preview historyPolicyPreview
+	hasPreview := false
 	// 仅重试已持久化且未改变的目标可跳过预览；尚未建立纪元时允许直接切换为关闭以退出卡死。
 	if !cfg.HistoryPolicyPending || cfg.History != policy {
 		if cfg.HistoryPolicyPending {
@@ -188,10 +202,11 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 				return nil, errDeviceBusy
 			}
 		}
-		preview, err := app.previewHistoryPolicy(ctx, udid, policy)
+		preview, err = app.computeHistoryPolicyPreview(ctx, udid, policy)
 		if err != nil {
 			return nil, err
 		}
+		hasPreview = true
 		if confirmed != nil && (!sameHistoryPreview(preview, *confirmed) || preview.Root != confirmed.Root) {
 			return nil, backupstore.ErrConflict
 		}
@@ -203,16 +218,86 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 			return nil, backupstore.ErrConflict
 		}
 	}
-	cfg.History = policy
-	cfg.HistoryPolicyPending = true
-	if err = app.configStore.Put(*cfg); err != nil {
+
+	app.configPersistMu.Lock()
+	app.mu.RLock()
+	if err = app.deviceRemovalBlockedUnsafe(udid); err != nil {
+		app.mu.RUnlock()
+		app.configPersistMu.Unlock()
+		return nil, err
+	}
+	latestCfg := cloneBackupConfig(app.configs[udid])
+	app.mu.RUnlock()
+	if latestCfg == nil {
+		app.configPersistMu.Unlock()
+		return nil, errDeviceNotFound
+	}
+	if latestCfg.HistoryPolicyPending && latestCfg.History != policy && policy.Enabled {
+		app.configPersistMu.Unlock()
+		return nil, errDeviceBusy
+	}
+	if hasPreview {
+		if latestCfg.BackupDirectory != preview.Root || latestCfg.History != cfg.History || latestCfg.HistoryPolicyPending != cfg.HistoryPolicyPending {
+			app.configPersistMu.Unlock()
+			return nil, backupstore.ErrConflict
+		}
+	} else if !latestCfg.HistoryPolicyPending || latestCfg.History != policy {
+		app.configPersistMu.Unlock()
+		return nil, backupstore.ErrConflict
+	}
+	if !latestCfg.HistoryPolicyPending || latestCfg.History != policy {
+		if latestCfg.HistoryPolicyPending {
+			if app.backupStorage == nil {
+				app.configPersistMu.Unlock()
+				return nil, backupstore.ErrUncertain
+			}
+			st, err := app.backupStorage.deviceState(udid)
+			if err != nil {
+				app.configPersistMu.Unlock()
+				return nil, err
+			}
+			if st.EpochID != "" {
+				app.configPersistMu.Unlock()
+				return nil, errDeviceBusy
+			}
+		}
+		if app.backupStorage != nil {
+			st, err := app.backupStorage.deviceState(udid)
+			if err != nil {
+				app.configPersistMu.Unlock()
+				return nil, err
+			}
+			if policy.Enabled && st.Phase == "active" && policy.Count < st.Count && confirmed == nil {
+				app.configPersistMu.Unlock()
+				return nil, backupstore.ErrConflict
+			}
+		}
+	}
+	root := latestCfg.BackupDirectory
+	if root == "" {
+		root = app.paths.BackupsRoot
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		app.configPersistMu.Unlock()
+		return nil, err
+	}
+	latestCfg.History = policy
+	latestCfg.HistoryPolicyPending = true
+	if err = app.configStore.Put(*latestCfg); err != nil {
+		app.configPersistMu.Unlock()
 		return nil, err
 	}
 	app.mu.Lock()
-	app.overlayBackupHoldUnsafe(cfg)
-	app.configs[udid] = cfg
+	app.overlayBackupHoldUnsafe(latestCfg)
+	app.configs[udid] = latestCfg
+	jobConfig := cloneBackupConfig(latestCfg)
 	app.mu.Unlock()
-	job := &backupJob{udid: udid, id: newBackupSessionID(), config: cloneBackupConfig(cfg), ctx: ctx, request: backupRequest{Mode: "auto"}, historyPolicyOnly: true}
+	app.configPersistMu.Unlock()
+
+	app.beginBackupIndexWrite(udid, root, true)
+	indexWriteAcquired = true
+	job := &backupJob{udid: udid, id: newBackupSessionID(), config: jobConfig, ctx: ctx, request: backupRequest{Mode: "auto"}, historyPolicyOnly: true}
 	return &historyPolicyWork{job: job, root: root, release: release}, nil
 }
 

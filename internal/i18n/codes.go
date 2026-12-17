@@ -100,6 +100,7 @@ const (
 	HistoryConflict                       = "api.history_conflict"
 	HistoryExportNoResume                 = "api.history_export_no_resume"
 	HistoryImportFailed                   = "api.history_import_failed"
+	HistoryPendingWork                    = "api.history_pending_work"
 	HistorySessionExpired                 = "api.history_session_expired"
 	HistoryStoragePermission              = "api.history_storage_permission"
 	HistoryUnavailable                    = "api.history_unavailable"

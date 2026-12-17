@@ -136,6 +136,12 @@ func (app *application) checkAndBackup(udid string, config backupConfig, deviceS
 		return
 	}
 
+	// 配对探测前检查是否存在待提交封存副本或不可用存储；
+	// 仅对“已打开但处于 ErrUncertain”的库做一次设备独占在线恢复，其余情况静默跳过且不重复刷日志。
+	if !app.schedulerSealingReady(udid) {
+		return
+	}
+
 	// 到期检查先验证信任。离线/超时不触发配对，也不产生备份失败通知。
 	device.Connection = deviceStatus.Connection
 	device.remoteConnection = deviceStatus.RemoteConnection

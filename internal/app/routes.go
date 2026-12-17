@@ -782,13 +782,36 @@ func (app *application) handleBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := app.beginBackupJob(udid, "", "", false, request)
+	job, err := app.beginBackupJobWithOptions(udid, "", "", backupJobOptions{
+		automatic:        false,
+		source:           "manual",
+		resumeHold:       true,
+		checkBusyProbe:   true,
+		checkBatteryGate: true,
+		request:          request,
+	})
 	if err != nil {
+		status := http.StatusConflict
 		payload := operationErrorPayload(w, err, i18n.OperationFailed)
-		if translated, ok := err.(*i18n.Error); ok && translated.Code == i18n.BackupBusy {
-			payload["error_code"] = "backup_busy"
+		if admissionStatus, code, ok := historyAdmissionHTTPStatus(err); ok {
+			status = admissionStatus
+			payload["error_code"] = code
+		} else {
+			var translated *i18n.Error
+			if errors.As(err, &translated) {
+				switch translated.Code {
+				case i18n.BackupBusy:
+					payload["error_code"] = "backup_busy"
+				case i18n.NotCharging:
+					payload["error_code"] = "not_charging"
+				case i18n.LowBattery:
+					payload["error_code"] = "low_battery"
+				case i18n.Offline:
+					payload["error_code"] = "offline"
+				}
+			}
 		}
-		writeJSON(w, http.StatusConflict, payload)
+		writeJSON(w, status, payload)
 		return
 	}
 	app.broadcastStatus()
@@ -831,12 +854,101 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 	}
 
 	app.configPersistMu.Lock()
-	defer app.configPersistMu.Unlock()
+	candidate, oldDirectory, oldIP, status, err := app.prepareSaveConfigCandidateLocked(udid, rawFields)
+	if err != nil {
+		app.configPersistMu.Unlock()
+		writeOperationError(w, status, err, i18n.ConfigInvalid)
+		return
+	}
+	if oldDirectory != candidate.BackupDirectory {
+		if candidate.HistoryPolicyPending {
+			app.configPersistMu.Unlock()
+			writeError(w, http.StatusConflict, i18n.Busy)
+			return
+		}
+		// 改目录需在释放 configPersistMu 后预占设备并扫描待提交副本，避免持配置锁等待 Store.opMu，
+		// 同时绝不提前调用 acquireHistoryMutation，防止 409/503 时产生取消索引扫描/清缓存副作用。
+		app.configPersistMu.Unlock()
+
+		app.mu.Lock()
+		if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
+			app.mu.Unlock()
+			writeOperationError(w, http.StatusConflict, err, i18n.OperationFailed)
+			return
+		}
+		if app.backupInProgress[udid] || app.checkInProgress[udid] || app.deviceRemovalPending[udid] {
+			app.mu.Unlock()
+			writeOperationError(w, http.StatusConflict, errDeviceBusy, i18n.Busy)
+			return
+		}
+		app.backupInProgress[udid] = true
+		app.mu.Unlock()
+		defer func() {
+			app.mu.Lock()
+			delete(app.backupInProgress, udid)
+			app.mu.Unlock()
+			app.broadcastStatus()
+		}()
+
+		if err := app.checkDeviceSealingAdmission(r.Context(), udid, true, !candidate.History.Enabled); err != nil {
+			status := http.StatusConflict
+			payload := operationErrorPayload(w, err, i18n.HistoryUnavailable)
+			if admissionStatus, code, ok := historyAdmissionHTTPStatus(err); ok {
+				status = admissionStatus
+				payload["error_code"] = code
+			}
+			writeJSON(w, status, payload)
+			return
+		}
+
+		// 扫描通过后重新获取配置锁，基于最新配置重做 merge、默认值、校验与 pending 检查，保留并发写入的其他字段。
+		app.configPersistMu.Lock()
+		candidate, oldDirectory, oldIP, status, err = app.prepareSaveConfigCandidateLocked(udid, rawFields)
+		if err != nil {
+			app.configPersistMu.Unlock()
+			writeOperationError(w, status, err, i18n.ConfigInvalid)
+			return
+		}
+		if oldDirectory != candidate.BackupDirectory && candidate.HistoryPolicyPending {
+			app.configPersistMu.Unlock()
+			writeError(w, http.StatusConflict, i18n.Busy)
+			return
+		}
+	}
+	if err := app.configStore.Put(candidate); err != nil {
+		app.configPersistMu.Unlock()
+		writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
+		return
+	}
+	app.mu.Lock()
+	app.overlayBackupHoldUnsafe(&candidate)
+	app.configs[udid] = &candidate
+	app.mu.Unlock()
+	app.configPersistMu.Unlock()
+	if oldDirectory != candidate.BackupDirectory {
+		app.invalidateBackupIndexDevice(udid)
+	}
+
+	// netmuxd 同步：IP 改址/清空 → 重启 netmuxd 清掉旧条目再重放当前 IP（netmuxd 不更新已存
+	// UDID 的地址，否则旧 IP 残留）；仅新增/不变 → add_device 重放（幂等）。均异步，不阻塞响应。
+	newIP := candidate.NetworkAddress
+	switch netmuxdSyncDecision(oldIP, newIP) {
+	case netmuxdReset:
+		app.addInfoLog(udid, fmt.Sprintf("event=network.address_changed old_ip=%q new_ip=%q Restarting netmuxd", oldIP, newIP))
+		app.queueNetworkServiceRestart()
+	case netmuxdReplay:
+		go app.replayAddDevice()
+	}
+
+	writeSuccess(w, i18n.ConfigSaved)
+}
+
+// prepareSaveConfigCandidateLocked 必须在持有 app.configPersistMu 时调用。
+func (app *application) prepareSaveConfigCandidateLocked(udid string, rawFields map[string]json.RawMessage) (backupConfig, string, string, int, error) {
 	app.mu.RLock()
 	if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
 		app.mu.RUnlock()
-		writeOperationError(w, http.StatusConflict, err, i18n.OperationFailed)
-		return
+		return backupConfig{}, "", "", http.StatusConflict, err
 	}
 
 	// 取出旧配置（或创建新配置）
@@ -857,8 +969,7 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 
 	// merge：只更新请求中明确出现的字段
 	if err := mergeBackupConfig(&candidate, rawFields); err != nil {
-		writeOperationError(w, http.StatusBadRequest, err, i18n.ConfigInvalid)
-		return
+		return backupConfig{}, "", "", http.StatusBadRequest, err
 	}
 
 	// UDID 始终以 URL 路径为准
@@ -873,46 +984,9 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 	app.overlayBackupHoldUnsafe(&candidate)
 	app.mu.RUnlock()
 	if err := validateBackupConfig(candidate, []string{app.paths.BackupsRoot}); err != nil {
-		writeOperationError(w, http.StatusBadRequest, err, i18n.ConfigInvalid)
-		return
+		return backupConfig{}, "", "", http.StatusBadRequest, err
 	}
-	if oldDirectory != candidate.BackupDirectory {
-		if candidate.HistoryPolicyPending {
-			writeError(w, http.StatusConflict, i18n.Busy)
-			return
-		}
-		// 占用持续到落盘和内存切换完成，避免检查忙状态后又启动旧来源任务。
-		release, err := app.acquireHistoryMutation(udid)
-		if err != nil {
-			writeOperationError(w, http.StatusConflict, err, i18n.Busy)
-			return
-		}
-		defer release()
-	}
-	if err := app.configStore.Put(candidate); err != nil {
-		writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
-		return
-	}
-	app.mu.Lock()
-	app.overlayBackupHoldUnsafe(&candidate)
-	app.configs[udid] = &candidate
-	app.mu.Unlock()
-	if oldDirectory != candidate.BackupDirectory {
-		app.invalidateBackupIndexDevice(udid)
-	}
-
-	// netmuxd 同步：IP 改址/清空 → 重启 netmuxd 清掉旧条目再重放当前 IP（netmuxd 不更新已存
-	// UDID 的地址，否则旧 IP 残留）；仅新增/不变 → add_device 重放（幂等）。均异步，不阻塞响应。
-	newIP := candidate.NetworkAddress
-	switch netmuxdSyncDecision(oldIP, newIP) {
-	case netmuxdReset:
-		app.addInfoLog(udid, fmt.Sprintf("event=network.address_changed old_ip=%q new_ip=%q Restarting netmuxd", oldIP, newIP))
-		app.queueNetworkServiceRestart()
-	case netmuxdReplay:
-		go app.replayAddDevice()
-	}
-
-	writeSuccess(w, i18n.ConfigSaved)
+	return candidate, oldDirectory, oldIP, http.StatusOK, nil
 }
 
 // handleCheckBackupDir 校验「保存位置」是否可用（可创建+可写，未被文件占用）。不限制目录范围。
