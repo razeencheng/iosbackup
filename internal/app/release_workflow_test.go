@@ -212,7 +212,7 @@ func TestReleaseWorkflowPinsActionsAndRegistryDependencies(t *testing.T) {
 		"docker/setup-buildx-action":  "f87e5991a6d7451dcb8d9637bfbc97413f497069",
 		"docker/setup-qemu-action":    "99012661954931238ded8c8b007157a8430204e1",
 		"sigstore/cosign-installer":   "881c63bd87e38389154debd8331404ce7ca8a3ab",
-		"softprops/action-gh-release": "8a0cd651e5b2365bd640854a3fa5dfc70e4875f3",
+		"softprops/action-gh-release": "76df9a0d4636bcedaa4271df5a97749b18adabf5",
 	}
 	assertPinnedUses(t, workflow, wantUses)
 	if strings.Contains(workflow, "actions/attest@") {
