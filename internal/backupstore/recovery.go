@@ -84,16 +84,9 @@ func (s *Store) Recover(ctx context.Context) (RecoveryReport, error) {
 			knownWork[id] = true
 			report.Uncommitted = append(report.Uncommitted, id)
 		case "ready":
-			path := filepath.Join("work", id)
-			if _, err = s.root.Lstat(path); errors.Is(err, os.ErrNotExist) {
-				path = filepath.Join("objects", id)
-			} else if err != nil {
-				return report, err
-			}
-			if err = s.syncObject(ctx, path); err != nil {
-				return report, err
-			}
-			if err = s.publish(tx); err != nil {
+			// ready 仅在数据全量刷盘后落盘；恢复阶段通过 publish(ctx, tx, true) 完整复核对象形态、
+			// 挂载隔离、硬链接与 SourceStamp，避免启动期在慢存储上重复全树逐文件 fsync。
+			if err = s.publish(ctx, tx, true); err != nil {
 				return report, err
 			}
 			report.Recovered = append(report.Recovered, id)

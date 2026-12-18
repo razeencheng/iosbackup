@@ -172,3 +172,120 @@ assert.equal(api.pointChecks({review:passed,review_attempt:issues}).primary,issu
  }
  console.log('unpin confirms actual cleanup candidates and submits the matching preview token');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// PR 2 封存状态文案、折叠清理渲染与二次确认请求验证
+assert.equal(api.sealingNotice({sealing_operation:{state:'queued'}}),'history.sealing.queued');
+assert.equal(api.sealingNotice({sealing_operation:{state:'running',phase:'syncing',scanned_files:120,synced_files:40}}),'history.sealing.syncing');
+assert.equal(api.sealingNotice({sealing_operation:{state:'running',phase:'verifying',scanned_files:120,synced_files:80}}),'history.sealing.verifying');
+assert.equal(api.sealingNotice({sealing_operation:{state:'running',phase:'publishing'}}),'history.sealing.publishing');
+assert.equal(api.sealingNotice({sealing_operation:{state:'stopping'}}),'history.sealing.stopping');
+assert.equal(api.sealingNotice({sealing_operation:{state:'paused'}}),'history.sealing.paused');
+assert.equal(api.sealingNotice({sealing_operation:{state:'data_suspect'}}),'history.sealing.dataSuspect');
+assert.equal(api.sealingNotice({sealing_operation:{state:'discarding'}}),'history.sealing.discarding');
+assert.match(api.sealingNotice({sealing_operation:{state:'failed',error_code:'api.history_capacity'}}),/history\.sealing\.failed.*api\.history_capacity/);
+
+(async()=>{
+ function makeNode(tag){
+  const node={tag,dataset:{},children:[],className:'',textContent:'',open:false,disabled:false,
+   classList:{classes:new Set(),add(...c){c.forEach(x=>this.classes.add(x));},remove(...c){c.forEach(x=>this.classes.delete(x));},toggle(x,f){if(f===undefined){if(this.classes.has(x))this.classes.delete(x);else this.classes.add(x);}else if(f)this.classes.add(x);else this.classes.delete(x);},contains(x){return this.classes.has(x);}},
+   setAttribute(){},addEventListener(){},appendChild(child){this.children.push(child);return child;},replaceChildren(){this.children=[];},
+   querySelector(sel){
+    if(sel==='details'){return this.children.find(c=>c.tag==='details')||null;}
+    if(sel&&sel.startsWith('.')){
+     const cls=sel.slice(1);
+     const queue=this.children.slice();
+     while(queue.length){const cur=queue.shift();if((cur.className||'').split(/\s+/).includes(cls))return cur;(cur.children||[]).forEach(c=>queue.push(c));}
+    }
+    return null;
+   },
+   showModal(){dialogs.push(this);},close(){},remove(){},focus(){}
+  };
+  return node;
+ }
+ function flatten(node){
+  let out=[node];(node.children||[]).forEach(c=>{out=out.concat(flatten(c));});return out;
+ }
+ const listeners={},dialogs=[],requests=[],workId='b'.repeat(32);
+ const sealingHost=makeNode('div');sealingHost.id='historySealing-A';
+ let serverPayload={policy:{enabled:true,count:2},points:[],unavailable_stores:[],total:0,sealing_operation:{state:'running',phase:'syncing',work_id:workId,attempt_id:'att-1',scanned_files:50,synced_files:20,can_pause:true},can_pause_sealing:true,can_retry_sealing:false};
+ const document={
+  activeElement:{isConnected:true,focus(){}},
+  addEventListener(k,fn){listeners[k]=fn;},
+  getElementById(id){return id==='historySealing-A'?sealingHost:null;},
+  querySelector(){return null;},
+  createElement:makeNode,
+  body:{appendChild(){}}
+ };
+ const host={document,addEventListener(){},setTimeout(){return 1;},clearTimeout(){},toast(){},
+  IOSBKI18n:{t:(key,params)=>params?key+':'+JSON.stringify(params):key,has:()=>true,message:()=>'',getLocale:()=>'zh-CN',formatDate:x=>x},
+  IOSBKConsole:{updateHistory(){}},
+  csrfFetch:async(url,options)=>{requests.push([url,options&&options.method||'GET',options&&options.body||'']);return {ok:true,json:async()=>serverPayload};}
+ };
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/backup-history.js'),'utf8'),{window:host,AbortController,console});
+
+ // 1. running 态：只允许暂停，绝不展示清理按钮或折叠区；进度刷新原地更新文案，保留暂停按钮 DOM 引用（不丢焦点）。
+ host.IOSBKHistory.section('A','backups');await host.IOSBKHistory.refresh();
+ let nodes=flatten(sealingHost);
+ const pauseBtnBefore=nodes.find(n=>n.dataset&&n.dataset.historyAction==='sealingPause');
+ assert.ok(pauseBtnBefore,'running state shows pause button');
+ assert.ok(!nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingDiscard'),'running state must never show discard');
+ assert.ok(!nodes.some(n=>n.tag==='details'),'running state must not render fallback details');
+ host.IOSBKHistory.syncSealing('A',{state:'running',phase:'syncing',work_id:workId,attempt_id:'att-1',scanned_files:50,synced_files:45,can_pause:true});
+ const pauseBtnAfter=flatten(sealingHost).find(n=>n.dataset&&n.dataset.historyAction==='sealingPause');
+ assert.strictEqual(pauseBtnAfter,pauseBtnBefore,'progress tick updates text in place without rebuilding pause button');
+ assert.match(sealingHost.querySelector('.history-sealing-text').textContent,/45/,'progress text updates in place');
+
+ // 2. paused 态：只有继续整理按钮，绝不展示清理按钮。
+ host.IOSBKHistory.syncSealing('A',{state:'paused',work_id:workId,can_retry:true,can_discard:false});
+ nodes=flatten(sealingHost);
+ assert.ok(nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingRetry'),'paused state shows resume/retry button');
+ assert.ok(!nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingDiscard'),'paused state must never show discard');
+
+ // 3. failed 态：主按钮重试整理 + 折叠区兜底清理，同 work_id 重绘保留 <details open>，换 work_id 重新折叠。
+ host.IOSBKHistory.syncSealing('A',{state:'failed',work_id:workId,error_code:'api.history_capacity',can_retry:true,can_discard:true});
+ nodes=flatten(sealingHost);
+ assert.ok(nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingRetry'),'failed state shows retry button');
+ const details=nodes.find(n=>n.tag==='details');
+ assert.ok(details,'failed state renders collapsed fallback details');
+ assert.equal(details.open,false,'fallback starts collapsed');
+ details.open=true;
+ host.IOSBKHistory.syncSealing('A',{state:'failed',work_id:workId,error_code:'api.history_unavailable',can_retry:true,can_discard:true});
+ assert.equal(flatten(sealingHost).find(n=>n.tag==='details').open,true,'re-render preserves open fallback details for same work_id');
+ host.IOSBKHistory.syncSealing('A',{state:'failed',work_id:'c'.repeat(32),error_code:'api.history_unavailable',can_retry:true,can_discard:true});
+ assert.equal(flatten(sealingHost).find(n=>n.tag==='details').open,false,'new work_id starts with collapsed fallback details');
+
+ // 3b. 历史接口返回 busy=true 且省略 discardable_work_id 时，绝不能从 op.can_discard 复活清理/重试按钮；
+ // SSE 收到解忙后的 can_discard=true / can_retry=true 时必须立即恢复按钮，不依赖下一次轮询。
+ serverPayload={policy:{enabled:true,count:2},points:[],unavailable_stores:[],total:0,busy:true,sealing_operation:{state:'failed',work_id:workId,error_code:'api.history_unavailable',can_retry:true,can_discard:true},can_pause_sealing:false,can_retry_sealing:false};
+ await host.IOSBKHistory.refresh();
+ nodes=flatten(sealingHost);
+ assert.ok(!nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingDiscard'),'busy history response hides discard button');
+ assert.ok(!nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingRetry'),'busy history response hides retry button');
+ host.IOSBKHistory.syncSealing('A',{state:'failed',work_id:workId,error_code:'api.history_unavailable',can_retry:true,can_discard:true});
+ nodes=flatten(sealingHost);
+ assert.ok(nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingDiscard'),'SSE unbusy immediately restores discard button');
+ assert.ok(nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingRetry'),'SSE unbusy immediately restores retry button');
+ serverPayload={policy:{enabled:true,count:2},points:[],unavailable_stores:[],total:0,busy:false,sealing_operation:{state:'data_suspect',work_id:workId,error_code:'api.history_sealing_writeback_failed',can_retry:false,can_discard:true},can_pause_sealing:false,can_retry_sealing:false,discardable_work_id:workId};
+ await host.IOSBKHistory.refresh();
+
+ // 4. data_suspect 态（方案 B）：无重试按钮，仅展示主清理按钮并走二次确认 DELETE。
+ host.IOSBKHistory.syncSealing('A',{state:'data_suspect',work_id:workId,error_code:'api.history_sealing_writeback_failed',can_retry:false,can_discard:true});
+ nodes=flatten(sealingHost);
+ assert.ok(!nodes.some(n=>n.dataset&&n.dataset.historyAction==='sealingRetry'),'data_suspect must not show retry');
+ assert.ok(!nodes.some(n=>n.tag==='details'),'data_suspect elevates discard directly without hidden fallback');
+ const discardBtn=nodes.find(n=>n.dataset&&n.dataset.historyAction==='sealingDiscard');
+ assert.ok(discardBtn,'data_suspect shows discard button');
+
+ listeners.click({target:{closest:()=>discardBtn}});
+ await new Promise(setImmediate);
+ const confirmDialog=dialogs.at(-1);
+ assert.ok(confirmDialog,'discard requires confirmation dialog');
+ confirmDialog.children.at(-1).children.find(b=>b.dataset.historyAction==='dialogConfirm').onclick();
+ await new Promise(setImmediate);
+ const delReq=requests.find(([url,method])=>method==='DELETE'&&url.endsWith('/sealing/'+workId));
+ assert.ok(delReq,'confirmed discard sends DELETE /sealing/{work_id}');
+ assert.deepEqual(JSON.parse(delReq[2]),{confirm:workId});
+
+ host.IOSBKHistory.hide();
+ console.log('sealing banner enforces zero-choice normal flow, collapsed failure fallback, and Plan B data_suspect discard');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -29,7 +29,7 @@ func (app *application) acquireDeviceOp(udid string) (device *device, dir string
 	if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
 		return nil, "", nil, err
 	}
-	if app.backupInProgress[udid] {
+	if app.backupInProgress[udid] || app.sealingInProgress[udid] {
 		return nil, "", nil, i18n.NewError(i18n.Busy, nil)
 	}
 	dev, ok := app.devices[udid]
@@ -69,12 +69,19 @@ func (app *application) SetBackupEncryption(ctx context.Context, udid string, en
 	if enable && (app.secretStore == nil || !app.secretStore.Available()) {
 		return errEncryptionUnavailable
 	}
+	if err := app.checkDeviceSealingAdmission(ctx, udid, false, true); err != nil {
+		return err
+	}
 
 	device, _, release, err := app.acquireDeviceOp(udid)
 	if err != nil {
 		return err
 	}
 	defer release()
+	// 占槽后再复核一次待封存准入，消除预检与占槽之间被并发备份插入的 TOCTOU 窗口。
+	if err := app.checkDeviceSealingAdmission(ctx, udid, false, true); err != nil {
+		return err
+	}
 
 	state := "off"
 	if enable {
@@ -117,12 +124,19 @@ func (app *application) ChangeBackupPassword(ctx context.Context, udid, oldPw, n
 	if app.secretStore == nil || !app.secretStore.Available() {
 		return errEncryptionUnavailable
 	}
+	if err := app.checkDeviceSealingAdmission(ctx, udid, false, true); err != nil {
+		return err
+	}
 
 	device, _, release, err := app.acquireDeviceOp(udid)
 	if err != nil {
 		return err
 	}
 	defer release()
+	// 占槽后再复核一次待封存准入，消除预检与占槽之间被并发备份插入的 TOCTOU 窗口。
+	if err := app.checkDeviceSealingAdmission(ctx, udid, false, true); err != nil {
+		return err
+	}
 
 	app.addWarnLog(udid, "event=encryption.password_change_started")
 	generations := app.generationRegistry()

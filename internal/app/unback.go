@@ -148,12 +148,18 @@ func (app *application) acquireLocalBackupOp(udid string, mutates ...bool) (stri
 	if !udidPattern.MatchString(udid) {
 		return "", nil, i18n.NewError(i18n.InvalidUDID, nil)
 	}
+	changed := len(mutates) > 0 && mutates[0]
+	if changed {
+		if err := app.checkDeviceSealingAdmission(app.rootCtx, udid, false, true); err != nil {
+			return "", nil, err
+		}
+	}
 	app.mu.Lock()
 	if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
 		app.mu.Unlock()
 		return "", nil, err
 	}
-	if app.backupInProgress[udid] || app.checkInProgress[udid] {
+	if app.backupInProgress[udid] || app.sealingInProgress[udid] || app.checkInProgress[udid] {
 		app.mu.Unlock()
 		return "", nil, i18n.NewError(i18n.Busy, nil)
 	}
@@ -167,7 +173,15 @@ func (app *application) acquireLocalBackupOp(udid string, mutates ...bool) (stri
 	}
 	app.backupInProgress[udid] = true
 	app.mu.Unlock()
-	changed := len(mutates) > 0 && mutates[0]
+	if changed {
+		// 占槽后复核待封存准入，杜绝预检与占槽间的并发备份竞态。
+		if err := app.checkDeviceSealingAdmission(app.rootCtx, udid, false, true); err != nil {
+			app.mu.Lock()
+			delete(app.backupInProgress, udid)
+			app.mu.Unlock()
+			return "", nil, err
+		}
+	}
 	app.beginBackupIndexWrite(udid, root, changed)
 	app.broadcastStatus()
 	release := func() {

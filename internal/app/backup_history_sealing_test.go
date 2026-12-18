@@ -466,6 +466,15 @@ func TestHistoryStageSealingFailurePreservesWorkAndDoesNotAdvanceLastBackup(t *t
 	if resp["code"] != i18n.HistoryPendingWork || resp["error_code"] != "history_pending_work" {
 		t.Fatalf("unexpected retry response: %+v", resp)
 	}
+	if stores, sErr := app.backupStorage.deviceStores("CONTROL"); sErr != nil {
+		t.Fatalf("deviceStores: %v", sErr)
+	} else {
+		for _, st := range stores {
+			if _, rErr := st.Recover(context.Background()); rErr != nil {
+				t.Fatalf("online store.Recover after clearing fault: %v", rErr)
+			}
+		}
+	}
 	if err := app.backupStorage.reclaimHistoryWork(context.Background(), "CONTROL"); err != nil {
 		t.Fatalf("reclaimHistoryWork: %v", err)
 	}

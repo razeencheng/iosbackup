@@ -147,7 +147,7 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 		app.mu.Unlock()
 		return nil, errDeviceBusy
 	}
-	if app.backupInProgress[udid] || app.checkInProgress[udid] {
+	if app.backupInProgress[udid] || app.sealingInProgress[udid] || app.checkInProgress[udid] {
 		app.mu.Unlock()
 		return nil, errDeviceBusy
 	}

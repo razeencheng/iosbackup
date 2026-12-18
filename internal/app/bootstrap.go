@@ -131,6 +131,7 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 		app.mu.Lock()
 		app.backupJobRecords = jobs
 		app.mu.Unlock()
+		app.backfillStartupRecoveredPoints()
 		defer func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -166,11 +167,13 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 		app.mu.Unlock()
 		app.closeBackupIndex()
 		workers.Wait()
+		app.sealingWorkers.Wait()
 		app.connectionRecoveryWorkers.Wait()
 		app.StopNetmuxd()
 		app.StopUSBMuxD()
 	}()
 	startWorker(app.autoBackupScheduler)
+	startWorker(app.historySealingResumeLoop)
 
 	// 启动 SSE 事件总线 + 中央状态轮询（实时推送设备状态给浏览器）
 	startWorker(app.statusPoller)

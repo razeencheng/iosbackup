@@ -9,10 +9,31 @@ import (
 	"strings"
 )
 
+var mountIdentityFileHook func(*os.File) (string, error)
+
 // mnt_id 区分同一设备上的 bind mount，也不把 overlayfs 的文件设备号差异当成跨挂载。
-// 无法取得实际打开文件的挂载身份时拒绝封存，不退回不完整的路径判断。
+// 仅对已打开的目录或文件 FD 读取 /proc/self/fdinfo/<fd>，绝不退回 st_dev。
 func mountIdentity(file *os.File) (string, error) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", file.Fd()))
+	if hook := mountIdentityFileHook; hook != nil {
+		return hook(file)
+	}
+	raw, err := file.SyscallConn()
+	if err != nil {
+		return "", err
+	}
+	var mountID string
+	var innerErr error
+	ctrlErr := raw.Control(func(fd uintptr) {
+		mountID, innerErr = fdinfoMountID(int(fd))
+	})
+	if ctrlErr != nil {
+		return "", ctrlErr
+	}
+	return mountID, innerErr
+}
+
+func fdinfoMountID(fd int) (string, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
 	if err != nil {
 		return "", err
 	}

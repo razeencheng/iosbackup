@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"iosbackup/internal/i18n"
@@ -27,6 +28,7 @@ type backupJob struct {
 	device                            *device
 	config                            *backupConfig
 	release                           func()
+	workerDone                        func()
 	result                            error
 	failureDiag                       *backupFailureDiagnostic
 	resultSet, finished, stopAccepted bool
@@ -142,7 +144,7 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 		app.mu.Unlock()
 		return nil, err
 	}
-	if app.backupInProgress[udid] || (opts.checkBusyProbe && app.checkInProgress[udid]) {
+	if app.backupInProgress[udid] || app.sealingInProgress[udid] || (opts.checkBusyProbe && app.checkInProgress[udid]) {
 		app.mu.Unlock()
 		return nil, errDeviceBusy
 	}
@@ -189,8 +191,8 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 		}
 		app.mu.Unlock()
 	}()
-	if app.rootCtx != nil && app.rootCtx.Err() != nil {
-		return nil, app.rootCtx.Err()
+	if app.connectionClosed || (app.rootCtx != nil && app.rootCtx.Err() != nil) {
+		return nil, errConnectionUnavailable
 	}
 	if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
 		return nil, err
@@ -259,7 +261,12 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 		sessionID = newBackupSessionID()
 	}
 	ctx, cancel := context.WithCancelCause(app.rootCtx)
-	job := &backupJob{request: request, startedAt: app.nowTime(), id: sessionID, udid: udid, automatic: automatic, ctx: ctx, cancel: cancel, device: d, config: cfg, release: release}
+	// 在持 app.mu 且确认未关停后立即登记到 sealingWorkers，并在 finishBackupJob 写入终态记录后才 Done，
+	// 防止关停先完成 backupJobRecords.close 而遗漏本次任务终态。
+	app.sealingWorkers.Add(1)
+	var workerDoneOnce sync.Once
+	workerDone := func() { workerDoneOnce.Do(app.sealingWorkers.Done) }
+	job := &backupJob{request: request, startedAt: app.nowTime(), id: sessionID, udid: udid, automatic: automatic, ctx: ctx, cancel: cancel, device: d, config: cfg, release: release, workerDone: workerDone}
 	if hold := app.backupHoldUnsafe(udid); opts.resumeHold && hold.Held {
 		job.resumeHoldVersion = hold.Version
 	}
@@ -289,6 +296,9 @@ func (app *application) recordBackupResult(job *backupJob, err error) {
 }
 
 func (app *application) finishBackupJob(job *backupJob, err error) {
+	if job.workerDone != nil {
+		defer job.workerDone()
+	}
 	app.recordBackupResult(job, err)
 	job.cancel(nil)
 	job.release()

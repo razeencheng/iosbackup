@@ -77,7 +77,7 @@ func TestCommitRejectsChangesDuringSealing(t *testing.T) {
 	s := storeFixture(t)
 	w, p := preparePoint(t, s)
 	s.step = func(stage string) error {
-		if stage == "intent.after" {
+		if stage == "data.after" {
 			return os.WriteFile(filepath.Join(w.Directory, "Info.plist"), []byte("mutated-longer-content"), 0600)
 		}
 		return nil
@@ -86,6 +86,10 @@ func TestCommitRejectsChangesDuringSealing(t *testing.T) {
 		t.Fatalf("changed source published: %v", err)
 	}
 	s.step = nil
+	// Pass 1/2 期间检测到源变更不污染 Store.uncertain，已有只读路径持续可用。
+	if c, err := s.ReadSnapshot(); err != nil || len(c.Points) != 0 {
+		t.Fatalf("store poisoned or changed point visible before recover: %+v %v", c, err)
+	}
 	report, err := s.Recover(context.Background())
 	if err != nil {
 		t.Fatal(err)

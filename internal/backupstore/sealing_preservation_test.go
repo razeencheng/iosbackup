@@ -236,14 +236,14 @@ func TestStoreCommitPreWalkSealingAndWalkCancelPreservesWork(t *testing.T) {
 		}
 	})
 
-	for _, stage := range []string{"intent.before", "intent.after", "data.before", "data.after"} {
+	for _, stage := range []string{"intent.before", "intent.after", "data.before", "data.after", "verify.before", "verify.after"} {
 		t.Run("fault_"+stage, func(t *testing.T) {
 			s := storeFixture(t)
 			w, p := preparePoint(t, s)
-			if stage == "intent.before" {
+			if stage != "intent.after" {
 				staged := p
 				staged.State = "pending"
-				staged.Check = Check{State: "unavailable", Scope: "quick", Reason: "commit_pending", CheckedAt: p.CompletedAt}
+				staged.Check = Check{State: "unavailable", Scope: "quick", Reason: SealingReasonTransferConfirmed, CheckedAt: p.CompletedAt}
 				if err := s.StageSealing(w.ID, staged); err != nil {
 					t.Fatal(err)
 				}

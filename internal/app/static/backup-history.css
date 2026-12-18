@@ -43,6 +43,15 @@
 .history-detail{background:var(--iosbk-surface);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);padding:20px;min-width:0;align-self:start;position:sticky;top:14px}
 .history-detail h3{font-size:18px;font-weight:700;margin:14px 0 8px;overflow-wrap:anywhere;color:var(--iosbk-ink)}
 .history-warning{padding:11px 14px;background:var(--iosbk-warning-soft);color:var(--iosbk-warning-ink);border:1px solid var(--iosbk-warning-border);border-radius:var(--iosbk-radius);font-size:var(--iosbk-text-xs);line-height:1.65;white-space:pre-line;overflow-wrap:anywhere}
+.history-sealing{margin-bottom:12px;padding:12px 14px;background:var(--iosbk-surface-subtle);color:var(--iosbk-ink);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius);font-size:var(--iosbk-text-xs);line-height:1.6}
+.history-sealing.attention{background:var(--iosbk-warning-soft);color:var(--iosbk-warning-ink);border-color:var(--iosbk-warning-border)}
+.history-sealing.danger{background:var(--iosbk-danger-soft,var(--iosbk-warning-soft));color:var(--iosbk-danger-ink,var(--iosbk-warning-ink));border-color:var(--iosbk-danger-border,var(--iosbk-warning-border))}
+.history-sealing-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.history-sealing-text{margin:0;flex:1;min-width:200px;white-space:pre-line;overflow-wrap:anywhere}
+.history-sealing-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.history-sealing-fallback{margin-top:10px;padding-top:8px;border-top:1px solid var(--iosbk-border-subtle,var(--iosbk-border))}
+.history-sealing-fallback summary{cursor:pointer;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-xs)}
+.history-sealing-fallback-body{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .history-empty{padding:28px 16px;text-align:center;color:var(--iosbk-ink-muted);font-size:var(--iosbk-text-sm);line-height:1.7}
 .history-settings{padding:18px;margin-top:18px;background:var(--iosbk-surface-subtle);border:1px solid var(--iosbk-border);border-radius:var(--iosbk-radius)}
 .history-settings h3{margin:0 0 14px;font-size:var(--iosbk-text-lg)}

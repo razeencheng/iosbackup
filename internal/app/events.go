@@ -84,40 +84,41 @@ func (h *eventHub) clientCount() int {
 // ---- 状态快照 ----
 
 type deviceStatusDTO struct {
-	ActiveOperation           string             `json:"active_operation"`
-	BackupCheck               *backupCheckResult `json:"backup_check,omitempty"`
-	BackupCheckActive         bool               `json:"backup_check_active"`
-	RequestedMode             string             `json:"requested_mode,omitempty"`
-	ObservedMode              string             `json:"observed_mode,omitempty"`
-	BackupJobActive           bool               `json:"backup_job_active"`
-	BackupStorageMode         string             `json:"backup_storage_mode,omitempty"`
-	BackupIndex               *backupIndexBrief  `json:"backup_index,omitempty"`
-	PresenceKnown             bool               `json:"presence_known"`
-	LastSeen                  string             `json:"last_seen,omitempty"`
-	OperationsAvailable       bool               `json:"operations_available"`
-	UDID                      string             `json:"udid"`
-	Name                      string             `json:"name"`
-	DeviceType                string             `json:"device_type"`
-	Conn                      string             `json:"conn"` // usb | wifi | offline
-	Online                    bool               `json:"online"`
-	Battery                   int                `json:"battery"`
-	Charging                  bool               `json:"charging"`
-	LastBackupAt              string             `json:"last_backup_at,omitempty"`
-	LastBackup                string             `json:"last_backup"` // 北京时间 "2006-01-02 15:04" 或空
-	BackingUp                 bool               `json:"backing_up"`
-	PairingState              string             `json:"pairing_state"`
-	PairingErrorCode          string             `json:"pairing_error_code"`
-	PairingError              string             `json:"pairing_error"`
-	BackupState               string             `json:"backup_state"`
-	BackupJobID               string             `json:"backup_job_id"`
-	AutoBackupHold            bool               `json:"auto_backup_hold"`
-	AutoBackupHoldVersion     string             `json:"auto_backup_hold_version"`
-	AutoBackupHoldPersistence string             `json:"auto_backup_hold_persistence"`
-	LastBackupErrorCode       string             `json:"last_backup_error_code"`
-	LastBackupError           string             `json:"last_backup_error"`
-	LastBackupMessageCode     string             `json:"last_backup_message_code,omitempty"`
-	LastBackupMessageParams   map[string]any     `json:"last_backup_message_params,omitempty"`
-	BackupProgress            *backupProgressDTO `json:"backup_progress,omitempty"`
+	ActiveOperation           string                   `json:"active_operation"`
+	BackupCheck               *backupCheckResult       `json:"backup_check,omitempty"`
+	BackupCheckActive         bool                     `json:"backup_check_active"`
+	RequestedMode             string                   `json:"requested_mode,omitempty"`
+	ObservedMode              string                   `json:"observed_mode,omitempty"`
+	BackupJobActive           bool                     `json:"backup_job_active"`
+	BackupStorageMode         string                   `json:"backup_storage_mode,omitempty"`
+	BackupIndex               *backupIndexBrief        `json:"backup_index,omitempty"`
+	PresenceKnown             bool                     `json:"presence_known"`
+	LastSeen                  string                   `json:"last_seen,omitempty"`
+	OperationsAvailable       bool                     `json:"operations_available"`
+	UDID                      string                   `json:"udid"`
+	Name                      string                   `json:"name"`
+	DeviceType                string                   `json:"device_type"`
+	Conn                      string                   `json:"conn"` // usb | wifi | offline
+	Online                    bool                     `json:"online"`
+	Battery                   int                      `json:"battery"`
+	Charging                  bool                     `json:"charging"`
+	LastBackupAt              string                   `json:"last_backup_at,omitempty"`
+	LastBackup                string                   `json:"last_backup"` // 北京时间 "2006-01-02 15:04" 或空
+	BackingUp                 bool                     `json:"backing_up"`
+	PairingState              string                   `json:"pairing_state"`
+	PairingErrorCode          string                   `json:"pairing_error_code"`
+	PairingError              string                   `json:"pairing_error"`
+	BackupState               string                   `json:"backup_state"`
+	BackupJobID               string                   `json:"backup_job_id"`
+	AutoBackupHold            bool                     `json:"auto_backup_hold"`
+	AutoBackupHoldVersion     string                   `json:"auto_backup_hold_version"`
+	AutoBackupHoldPersistence string                   `json:"auto_backup_hold_persistence"`
+	LastBackupErrorCode       string                   `json:"last_backup_error_code"`
+	LastBackupError           string                   `json:"last_backup_error"`
+	LastBackupMessageCode     string                   `json:"last_backup_message_code,omitempty"`
+	LastBackupMessageParams   map[string]any           `json:"last_backup_message_params,omitempty"`
+	BackupProgress            *backupProgressDTO       `json:"backup_progress,omitempty"`
+	SealingOperation          *historySealingOperation `json:"sealing_operation,omitempty"`
 }
 
 type backupProgressDTO struct {
@@ -183,6 +184,7 @@ func lastBackupStr(t time.Time) string {
 func (app *application) buildStatusSnapshot() statusSnapshot {
 	connectorSession := app.connectorStatusSnapshot()
 	activeTunnel := app.activeConnectorTunnelSnapshot()
+	sealingSnapshots := app.allSealingOperationSnapshots()
 	app.mu.RLock()
 	defer app.mu.RUnlock()
 	devs := make([]deviceStatusDTO, 0, len(app.devices))
@@ -248,6 +250,17 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 			}
 			jobActive = !job.finished
 		}
+		var sealingOp *historySealingOperation
+		if op, ok := sealingSnapshots[udid]; ok {
+			copyOp := op
+			// 与 /api/backup-history/{udid} 使用完全一致的 busy/removed 权限口径，确保 SSE 实时反映解忙后的按钮恢复。
+			busy := app.backupInProgress[udid] || app.sealingInProgress[udid] || app.checkInProgress[udid]
+			removed := app.isDeviceRemovedUnsafe(udid)
+			copyOp.CanPause = copyOp.CanPause && !removed
+			copyOp.CanRetry = copyOp.CanRetry && !busy && !removed
+			copyOp.CanDiscard = copyOp.CanDiscard && !busy && !removed
+			sealingOp = &copyOp
+		}
 		devs = append(devs, deviceStatusDTO{
 			ActiveOperation: app.activeOperationUnsafe(udid),
 			BackupCheck:     app.backupCheckSnapshotUnsafe(udid), BackupCheckActive: app.backupChecks[udid] != nil,
@@ -277,6 +290,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 			LastBackupMessageCode:   operationState.LastBackupMessageCode,
 			LastBackupMessageParams: cloneBackupMessageParams(operationState.LastBackupMessageParams),
 			BackupProgress:          progressDTO,
+			SealingOperation:        sealingOp,
 		})
 	}
 	sort.Slice(devs, func(i, j int) bool {
