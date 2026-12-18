@@ -34,7 +34,7 @@ type backupStorage struct {
 	stores        map[string]*backupstore.Store
 	unavailable   map[string]error
 	recoverFailed map[string]bool
-	preservedWork map[string]map[string]struct{}
+	preservedWork map[string]map[string]preservedWorkRecord
 	slot          chan struct{}
 	write         func(string, []byte, os.FileMode) error
 }
@@ -48,24 +48,40 @@ func newBackupStorage(registry string, limit plistReadLimit) *backupStorage {
 		stores:        map[string]*backupstore.Store{},
 		unavailable:   map[string]error{},
 		recoverFailed: map[string]bool{},
-		preservedWork: map[string]map[string]struct{}{},
+		preservedWork: map[string]map[string]preservedWorkRecord{},
 		locations:     historyLocations{Schema: 1},
 	}
 }
 
-func (m *backupStorage) markPreservedWork(storeID, workID string) {
-	if storeID == "" || workID == "" {
+// preservedWork 仅在当前进程内存中登记首次 StageSealing 失败的已完成副本，
+// 防止同进程在线恢复或回收误删，不落盘额外 sidecar 文件。
+func (m *backupStorage) markPreservedWorkRecord(rec preservedWorkRecord) {
+	if rec.StoreID == "" || rec.WorkID == "" {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.preservedWork == nil {
-		m.preservedWork = map[string]map[string]struct{}{}
+		m.preservedWork = map[string]map[string]preservedWorkRecord{}
 	}
-	if m.preservedWork[storeID] == nil {
-		m.preservedWork[storeID] = map[string]struct{}{}
+	if m.preservedWork[rec.StoreID] == nil {
+		m.preservedWork[rec.StoreID] = map[string]preservedWorkRecord{}
 	}
-	m.preservedWork[storeID][workID] = struct{}{}
+	m.preservedWork[rec.StoreID][rec.WorkID] = rec
+}
+
+func (m *backupStorage) clearPreservedWork(storeID, workID string) {
+	if storeID == "" || workID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.preservedWork[storeID] != nil {
+		delete(m.preservedWork[storeID], workID)
+		if len(m.preservedWork[storeID]) == 0 {
+			delete(m.preservedWork, storeID)
+		}
+	}
 }
 
 func (m *backupStorage) isPreservedWork(storeID, workID string) bool {
@@ -76,6 +92,17 @@ func (m *backupStorage) isPreservedWork(storeID, workID string) bool {
 	defer m.mu.Unlock()
 	_, ok := m.preservedWork[storeID][workID]
 	return ok
+}
+
+func (m *backupStorage) storePath(id string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, loc := range m.locations.Stores {
+		if loc.ID == id {
+			return loc.Path, true
+		}
+	}
+	return "", false
 }
 func (m *backupStorage) load(ctx context.Context) error {
 	m.mu.Lock()
@@ -463,6 +490,7 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 		udids = append(udids, udid)
 	}
 	sort.Strings(udids)
+	app.sealingController().reset()
 	for _, udid := range udids {
 		if _, hasDevice := storage.locations.Devices[udid]; hasDevice {
 			if _, err := storage.reconcileHistoryLatest(udid); err != nil {
@@ -479,11 +507,13 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 			for _, point := range scan.Sealing {
 				app.addWarnLog(udid, fmt.Sprintf("event=backup.history_sealing_work_preserved store_id=%s work_id=%s job_id=%s", point.StoreID, point.ID, point.JobID))
 			}
+			app.seedSealingSnapshots(udid, scan.Sealing, scan.PreservedWork)
 		}
 	}
 	app.mu.Lock()
 	app.backupStorage = storage
 	app.mu.Unlock()
+	app.sealingController().wake()
 	for id, err := range storage.unavailable {
 		app.addErrorLog("SYSTEM", fmt.Sprintf("event=backup.history_store_unavailable store_id=%s error=%v", id, err))
 	}

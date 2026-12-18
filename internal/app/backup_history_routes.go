@@ -155,6 +155,12 @@ func historyError(w http.ResponseWriter, err error) {
 		writeJSON(w, status, payload)
 		return
 	}
+	if status, code, ok := historySealingHTTPStatus(err); ok {
+		payload := operationErrorPayload(w, err, code)
+		payload["error_code"] = code
+		writeJSON(w, status, payload)
+		return
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, errDeviceNotFound):
 		writeError(w, 404, i18n.NotFound)
@@ -188,22 +194,40 @@ func historyBody(w http.ResponseWriter, r *http.Request, target any) bool {
 func (app *application) handleBackupHistory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/backup-history/"), "/")
-	if len(parts) > 2 || !udidPattern.MatchString(parts[0]) {
+	if len(parts) > 3 || !udidPattern.MatchString(parts[0]) {
 		writeError(w, 404, i18n.NotFound)
 		return
 	}
 	udid := parts[0]
-	if len(parts) == 2 {
-		app.handleHistoryPolicy(w, r, udid, parts[1])
+	if len(parts) == 3 {
+		if parts[1] != "sealing" || !backupstore.ValidID(parts[2]) {
+			writeError(w, 404, i18n.NotFound)
+			return
+		}
+		app.handleHistorySealingDiscard(w, r, udid, parts[2])
 		return
+	}
+	if len(parts) == 2 {
+		switch parts[1] {
+		case "sealing-pause":
+			app.handleHistorySealingPause(w, r, udid)
+			return
+		case "sealing-retry":
+			app.handleHistorySealingRetry(w, r, udid)
+			return
+		default:
+			app.handleHistoryPolicy(w, r, udid, parts[1])
+			return
+		}
 	}
 	if r.Method != http.MethodGet {
 		writeError(w, 405, i18n.MethodNotAllowed)
 		return
 	}
+	sealingOp := app.sealingOperationSnapshot(udid)
 	app.mu.RLock()
 	cfg := cloneBackupConfig(app.configs[udid])
-	busy := app.backupInProgress[udid] || app.checkInProgress[udid]
+	busy := app.backupInProgress[udid] || app.sealingInProgress[udid] || app.checkInProgress[udid]
 	removed := app.isDeviceRemovedUnsafe(udid)
 	app.mu.RUnlock()
 	locations := app.historyLocations(udid)
@@ -301,13 +325,87 @@ func (app *application) handleBackupHistory(w http.ResponseWriter, r *http.Reque
 		next = end
 	}
 	pending := cfg != nil && cfg.HistoryPolicyPending
-	currentSource, currentDir := app.historyCurrentSourceWithDir(r.Context(), udid, cfg)
+	currentSource, currentDir := app.historyCurrentSourceNonBlocking(r.Context(), udid, cfg, st)
 	// 没有恢复点时（如历史未开启或关闭后已删点），复用 current_source 定位到的真实当前集，避免 0 B 误读或错读旧目录。
 	currentBytes, currentBytesState := int64(0), currentBackupSizeNone
 	if total == 0 && (len(unavailable) == 0 || (st.EpochID == "" && !policy.Enabled)) && !removed && currentSource.Kind == "current" && currentSource.Available && currentDir != "" {
 		currentBytes, currentBytesState = app.currentBackupBytes(udid, currentDir, !busy)
 	}
-	writeJSON(w, 200, map[string]any{"udid": udid, "policy": policy, "policy_operation": app.historyPolicyStatus(udid, cfg), "phase": st.Phase, "points": points[offset:end], "total": total, "next_offset": next, "unavailable_stores": unavailable, "busy": busy, "can_retry_policy": pending && !busy && !removed, "can_edit_policy": !busy && !removed && ((!pending && len(unavailable) == 0) || st.EpochID == ""), "logical_bytes": bytes, "bytes_known": allKnown, "legacy_bytes": st.LegacyBytes, "current_bytes": currentBytes, "current_bytes_known": currentBytesState == currentBackupSizeKnown, "current_bytes_state": currentBytesState, "current_source": currentSource, "storage": app.historyStorageStatus(cfg)})
+	canPauseSealing := sealingOp != nil && sealingOp.CanPause && !removed
+	canRetrySealing := sealingOp != nil && sealingOp.CanRetry && !busy && !removed
+	discardableWorkID := ""
+	if sealingOp != nil && sealingOp.CanDiscard && !busy && !removed {
+		discardableWorkID = sealingOp.WorkID
+	}
+	resp := map[string]any{"udid": udid, "policy": policy, "policy_operation": app.historyPolicyStatus(udid, cfg), "phase": st.Phase, "points": points[offset:end], "total": total, "next_offset": next, "unavailable_stores": unavailable, "busy": busy, "can_retry_policy": pending && !busy && !removed, "can_edit_policy": !busy && !removed && ((!pending && len(unavailable) == 0) || st.EpochID == ""), "logical_bytes": bytes, "bytes_known": allKnown, "legacy_bytes": st.LegacyBytes, "current_bytes": currentBytes, "current_bytes_known": currentBytesState == currentBackupSizeKnown, "current_bytes_state": currentBytesState, "current_source": currentSource, "storage": app.historyStorageStatus(cfg), "can_pause_sealing": canPauseSealing, "can_retry_sealing": canRetrySealing}
+	if sealingOp != nil {
+		resp["sealing_operation"] = sealingOp
+	}
+	if discardableWorkID != "" {
+		resp["discardable_work_id"] = discardableWorkID
+	}
+	writeJSON(w, 200, resp)
+}
+
+func (app *application) handleHistorySealingPause(w http.ResponseWriter, r *http.Request, udid string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
+		return
+	}
+	var req struct {
+		AttemptID string `json:"attempt_id"`
+	}
+	if !historyBody(w, r, &req) {
+		return
+	}
+	op, err := app.requestSealingPause(udid, req.AttemptID)
+	if err != nil {
+		historyError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation": op})
+}
+
+func (app *application) handleHistorySealingRetry(w http.ResponseWriter, r *http.Request, udid string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
+		return
+	}
+	var req struct {
+		WorkID string `json:"work_id"`
+	}
+	if !historyBody(w, r, &req) {
+		return
+	}
+	op, err := app.requestSealingRetry(udid, req.WorkID)
+	if err != nil {
+		historyError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation": op})
+}
+
+func (app *application) handleHistorySealingDiscard(w http.ResponseWriter, r *http.Request, udid, workID string) {
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, i18n.MethodNotAllowed)
+		return
+	}
+	var req struct {
+		Confirm string `json:"confirm"`
+	}
+	if !historyBody(w, r, &req) {
+		return
+	}
+	if req.Confirm != workID {
+		writeError(w, http.StatusBadRequest, i18n.InvalidJSON)
+		return
+	}
+	op, err := app.startSealingDiscard(udid, workID)
+	if err != nil {
+		historyError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation": op})
 }
 func (app *application) handleHistoryPolicy(w http.ResponseWriter, r *http.Request, udid, action string) {
 	if action != "policy-preview" && action != "policy" && action != "policy-retry" {
@@ -416,7 +514,7 @@ func (app *application) handleHistoryPolicy(w http.ResponseWriter, r *http.Reque
 }
 func (app *application) acquireHistoryMutation(udid string) (func(), error) {
 	app.mu.Lock()
-	if app.backupInProgress[udid] || app.checkInProgress[udid] || app.deviceRemovalPending[udid] {
+	if app.backupInProgress[udid] || app.sealingInProgress[udid] || app.checkInProgress[udid] || app.deviceRemovalPending[udid] {
 		app.mu.Unlock()
 		return nil, errDeviceBusy
 	}
@@ -478,7 +576,7 @@ func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request
 		}
 		v := pointView(p, c, used, "")
 		app.mu.RLock()
-		busy := app.backupInProgress[p.UDID] || app.checkInProgress[p.UDID] || app.deviceRemovalPending[p.UDID]
+		busy := app.backupInProgress[p.UDID] || app.sealingInProgress[p.UDID] || app.checkInProgress[p.UDID] || app.deviceRemovalPending[p.UDID]
 		app.mu.RUnlock()
 		v.CanPin = !busy
 		v.CanDelete = v.CanDelete && !busy
@@ -523,7 +621,7 @@ func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request
 			return
 		}
 		app.mu.RLock()
-		busy := app.backupInProgress[p.UDID] || app.checkInProgress[p.UDID] || app.deviceRemovalPending[p.UDID]
+		busy := app.backupInProgress[p.UDID] || app.sealingInProgress[p.UDID] || app.checkInProgress[p.UDID] || app.deviceRemovalPending[p.UDID]
 		app.mu.RUnlock()
 		if busy {
 			historyError(w, errDeviceBusy)
@@ -562,6 +660,12 @@ func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request
 		}
 		writeJSON(w, 200, map[string]any{"token": token, "revision": preview.Plan.Revision, "affected_count": len(affected), "points": affected})
 		return
+	}
+	if action == "" || action == "pin" {
+		if app.sealingController().hasPendingOrActive(p.UDID) {
+			historyError(w, newHistoryAdmissionError(i18n.HistoryPendingWork, errHistoryPendingWork))
+			return
+		}
 	}
 	release, e := app.acquireHistoryMutation(p.UDID)
 	if e != nil {

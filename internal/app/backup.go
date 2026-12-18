@@ -308,7 +308,7 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	// 必须早于 LastBackup 与快检把 work 升格为 sealing，防止快检超时、代际失败或重启回收误删副本。
 	if history != nil && history.active && (cmdOutcome.ConfirmedSuccess || (cmdOutcome.ExitedZero && cmdOutcome.OutputDamaged)) {
 		preserveWork = true
-		if stageErr := app.stageBackupHistorySealing(job, history, executionAt); stageErr != nil {
+		if stageErr := app.stageBackupHistorySealing(job, history, executionAt, cmdOutcome.ConfirmedSuccess); stageErr != nil {
 			skipCommit = true
 			if err == nil {
 				err = stageErr

@@ -53,6 +53,32 @@ func (app *application) stopBackup(udid, jobID string) error {
 		app.mu.Unlock()
 		return i18n.NewError(i18n.BackupJobStale, nil)
 	}
+	if job.commandFinished {
+		app.mu.Unlock()
+		// 仅拦截同一前台任务已进入前台封存阶段的停止请求：发布阶段返回冲突，
+		// 尚未进入前台封存（仍在输出收尾）时沿用原有 AutoBackupHold 语义。
+		if matched, pauseErr := app.requestForegroundSealingPause(udid, jobID); matched {
+			if pauseErr != nil {
+				return pauseErr
+			}
+			app.addInfoLog(udid, backupSessionLog(jobID, "event=backup.sealing_stop_requested"))
+			return nil
+		}
+		app.mu.Lock()
+		if app.configs[udid] == nil {
+			app.mu.Unlock()
+			return errDeviceNotFound
+		}
+		if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
+			app.mu.Unlock()
+			return err
+		}
+		job = app.backupJobs[udid]
+		if job == nil || job.id != jobID {
+			app.mu.Unlock()
+			return i18n.NewError(i18n.BackupJobStale, nil)
+		}
+	}
 	var cancel func(error)
 	first := !job.stopAccepted
 	if first {
@@ -86,6 +112,9 @@ func (app *application) stopBackup(udid, jobID string) error {
 
 // persistBackupHold 可靠保存后才解除暂缓；落盘失败不能回滚已发出的进程取消。
 func (app *application) persistBackupHold(udid, version string, resume bool) error {
+	if resume && app.sealingController().isStopping(udid) {
+		return i18n.NewError(i18n.BackupStopping, nil)
+	}
 	app.configPersistMu.Lock()
 	defer app.configPersistMu.Unlock()
 	app.mu.Lock()

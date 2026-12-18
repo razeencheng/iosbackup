@@ -171,8 +171,12 @@ type application struct {
 	loginTemplate             *template.Template
 	onboardingTemplate        *template.Template
 	backupInProgress          map[string]bool // 备份及其他互斥操作共用的占用标志
+	sealingInProgress         map[string]bool // 后台历史封存/兜底清理独占标志（不显示为正在连接设备备份）
 	historyReviewInProgress   map[string]bool // 仅用于区分历史检查的界面状态
 	backupStorage             *backupStorage
+	sealing                   *sealingCoordinator
+	sealingWorkers            sync.WaitGroup
+	sealingBusyRetryDelay     time.Duration
 	backupGenerations         *generationStore
 	backupJobRecords          *backupJobStore
 	backupCheckResults        map[string]backupCheckResult
@@ -258,6 +262,8 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		csrfManager:                  newEphemeralCSRFManager(),
 		sseLimiter:                   newSSELimiter(defaultSSEGlobalLimit, defaultSSEPerIPLimit),
 		backupInProgress:             make(map[string]bool),
+		sealingInProgress:            make(map[string]bool),
+		sealing:                      newSealingCoordinator(),
 		checkInProgress:              make(map[string]bool),
 		deviceOperationStates:        make(map[string]deviceOperationState),
 		backupProgress:               make(map[string]backupProgress),

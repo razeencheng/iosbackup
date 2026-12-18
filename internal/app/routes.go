@@ -876,7 +876,7 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 			writeOperationError(w, http.StatusConflict, err, i18n.OperationFailed)
 			return
 		}
-		if app.backupInProgress[udid] || app.checkInProgress[udid] || app.deviceRemovalPending[udid] {
+		if app.backupInProgress[udid] || app.sealingInProgress[udid] || app.checkInProgress[udid] || app.deviceRemovalPending[udid] {
 			app.mu.Unlock()
 			writeOperationError(w, http.StatusConflict, errDeviceBusy, i18n.Busy)
 			return
@@ -1531,6 +1531,16 @@ func (app *application) handleEncryption(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, i18n.EncryptionPasswordRequired)
 		return
 	}
+	if err := app.checkDeviceSealingAdmission(r.Context(), udid, false, true); err != nil {
+		status := http.StatusConflict
+		payload := operationErrorPayload(w, err, i18n.OperationFailed)
+		if admissionStatus, code, ok := historyAdmissionHTTPStatus(err); ok {
+			status = admissionStatus
+			payload["error_code"] = code
+		}
+		writeJSON(w, status, payload)
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), encryptionOpTimeout)
 		defer cancel()
@@ -1571,6 +1581,16 @@ func (app *application) handleChangePassword(w http.ResponseWriter, r *http.Requ
 	}
 	if req.Old == "" || req.New == "" {
 		writeError(w, http.StatusBadRequest, i18n.PasswordsRequired)
+		return
+	}
+	if err := app.checkDeviceSealingAdmission(r.Context(), udid, false, true); err != nil {
+		status := http.StatusConflict
+		payload := operationErrorPayload(w, err, i18n.OperationFailed)
+		if admissionStatus, code, ok := historyAdmissionHTTPStatus(err); ok {
+			status = admissionStatus
+			payload["error_code"] = code
+		}
+		writeJSON(w, status, payload)
 		return
 	}
 	go func() {

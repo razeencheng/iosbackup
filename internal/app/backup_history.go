@@ -678,6 +678,10 @@ func (app *application) migrateHistorySource(ctx context.Context, job *backupJob
 	}
 	saved, err := store.Commit(ctx, work.ID, point)
 	if err != nil {
+		if errors.Is(err, backupstore.ErrSyncWriteback) {
+			// 历史导入源目录未被改写，写回失败的临时副本直接尝试清理；即便清理失败也会因可疑标记禁止发布。
+			_ = store.DiscardSealingWork(context.Background(), work.ID)
+		}
 		return st, err
 	}
 	if saved.State == "normal" {
@@ -826,66 +830,7 @@ func (app *application) finishBackupHistory(job *backupJob, run *backupHistoryRu
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(app.rootCtx, historyIOTimeout)
-	defer cancel()
-	gen := run.generation
-	app.setHistoryJobPhase(job, "commit", "")
-	var err error
-	if check.State == "passed" {
-		gen, err = app.generationForHistoryResult(ctx, job.udid, run.work.Directory, gen)
-	}
-	var saved backupstore.Point
-	if err == nil {
-		saved, err = run.store.Commit(ctx, run.work.ID, app.historyPoint(run.state, gen, at, *check))
-	}
-	if err == nil {
-		// 可靠提交后立即记录点 ID，后续引用保存或清理失败不能抹去已保存的事实。
-		app.setHistoryJobPhase(job, "reference", saved.ID)
-		if saved.State == "normal" {
-			run.state.LatestStore, run.state.LatestPoint = saved.StoreID, saved.ID
-			run.state.CurrentDeleted = false
-			run.state.CurrentReset = false
-			err = app.backupStorage.saveDevice(job.udid, run.state)
-		}
-		if err == nil {
-			app.setHistoryJobPhase(job, "cleanup", saved.ID)
-			err = app.collectBackupHistory(ctx, job.udid, run.state, gen)
-		}
-	}
-	if err != nil {
-		state := "failed"
-		if errors.Is(err, backupstore.ErrUncertain) {
-			state = "uncertain"
-		}
-		app.setHistoryJobState(job, state)
-		app.addErrorLog(job.udid, fmt.Sprintf("event=backup.history_save_failed job_id=%s error=%v", job.id, err))
-		return // Uncertain publication is retained for recovery, never aborted.
-	}
-	state := "saved"
-	if saved.State == "pending" {
-		state = "pending"
-	}
-	app.setHistoryJobPhase(job, "completed", saved.ID)
-	app.setHistoryJobState(job, state)
-	// The immutable point replaces the work source identity in the check result.
-	src, sourceErr := resolveBackupIndexSourceAt(ctx, job.udid, filepath.Join(filepath.Dir(filepath.Dir(run.work.Parent)), "objects", saved.ID))
-	if sourceErr == nil {
-		check.SourceRef = "point:" + saved.ID
-		check.SourceKey = indexDigest(filepath.Clean(run.state.Root) + "\x00" + job.udid)
-		check.SourceIdentity = src.Identity
-		check.SourceFingerprint = src.Fingerprint
-		check.Freshness = "stale"
-		if saved.State == "normal" {
-			check.Freshness = "current"
-		}
-	}
-	app.mu.Lock()
-	app.markCheckSourceUnsafe(job.udid, check)
-	app.backupCheckResults[job.udid] = *check
-	app.mu.Unlock()
-	if app.backupJobRecords != nil {
-		app.backupJobRecords.setCheck(job.id, *check)
-	}
+	app.runForegroundHistorySealing(job, run, check, at)
 }
 func (app *application) setHistoryJobState(job *backupJob, state string) {
 	job.historyState = state
