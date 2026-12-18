@@ -20,8 +20,9 @@ const metadataLimit = 16 << 20
 
 type Store struct {
 	// opMu 串行化事务、工作目录操作与关闭；顺序始终是 opMu → mu。
+	// 只读事务探测（ScanWork / TryScanWork）使用读锁共享，避免并发只读探测之间误报 ErrBusy。
 	// 物理回收可临时释放 mu，让目录读取和其他点的读租约继续工作。
-	opMu      sync.Mutex
+	opMu      sync.RWMutex
 	mu        sync.Mutex
 	path      string
 	root      *os.Root

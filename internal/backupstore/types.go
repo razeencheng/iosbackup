@@ -11,14 +11,52 @@ import (
 )
 
 var (
-	ErrInvalid   = errors.New("invalid backup store metadata")
-	ErrUncertain = errors.New("backup store needs recovery")
-	ErrConflict  = errors.New("backup store revision conflict")
-	ErrBusy      = errors.New("backup object is in use")
-	ErrUnsafe    = errors.New("unsafe backup source")
-	ErrChanged   = errors.New("backup source changed")
-	ErrCapacity  = errors.New("insufficient backup storage capacity")
+	ErrInvalid       = errors.New("invalid backup store metadata")
+	ErrUncertain     = errors.New("backup store needs recovery")
+	ErrConflict      = errors.New("backup store revision conflict")
+	ErrBusy          = errors.New("backup object is in use")
+	ErrUnsafe        = errors.New("unsafe backup source")
+	ErrChanged       = errors.New("backup source changed")
+	ErrCapacity      = errors.New("insufficient backup storage capacity")
+	ErrSyncWriteback = errors.New("backup data sync writeback failed")
 )
+
+const (
+	DefaultSealSyncConcurrency = 2
+	MaxSealSyncConcurrency     = 4
+
+	SealingReasonTransferConfirmed   = "transfer_confirmed"
+	SealingReasonTransferUnconfirmed = "transfer_unconfirmed"
+	SealingReasonSyncStarted         = "sync_started"
+	SealingReasonSyncWritebackFailed = "sync_writeback_failed"
+)
+
+type WorkScan struct {
+	Sealing        []Point
+	PendingDiscard []string
+	Uncommitted    []string
+}
+
+type CommitProgress struct {
+	Phase        string // syncing | verifying | publishing
+	ScannedFiles int64
+	SyncedFiles  int64
+	Bytes        int64
+}
+
+type CommitOptions struct {
+	// SyncConcurrency 控制 Pass 1 逐文件 fsync 并发度；<=0 默认 2，上限 4，1 表示串行。
+	SyncConcurrency int
+	// Progress 在 Store.mu 外节流回调；禁止重入任何获取 Store.opMu 的方法。
+	Progress func(CommitProgress)
+}
+
+// ResumePatch 仅携带续跑封存允许更新的结果字段，不可变身份与传输时间戳由原 sealing 事务继承。
+type ResumePatch struct {
+	Generation Generation
+	State      string // normal | pending
+	Check      Check
+}
 
 type Policy struct {
 	Enabled bool `json:"enabled"`
