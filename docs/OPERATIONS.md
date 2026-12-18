@@ -34,6 +34,14 @@ Before enabling a schedule, **complete one USB backup on a non-critical device**
 
 The [previous inspection guide](manual/inspection.md) points to the local backup browser instructions.
 
+## Before restarting or upgrading after a v1.6.0 history failure
+
+If an unencrypted backup completed and passed its quick check but the log shows `backup.history_save_failed` with `invalid backup store metadata`, **preserve the transfer before restarting, upgrading, or running another backup**. Recovery can discard uncommitted work even when the phone finished sending files. Repairing the encryption metadata does not publish that work.
+
+1. Pause scheduled runs and wait for all transfers to finish. Record the failed job ID. Take a protected snapshot of the backup and configuration directories, including hidden files.
+2. In the snapshot, look under `<backup-root>/.iosbackup-history/v1/<device-id>/transactions/`. Match `job_id` in the JSON file, not just its timestamp. For phase `work`, the candidate backup is `work/<transaction-id>/<device-id>/` beside `transactions/`. For other phases, do not move files or edit the catalog.
+3. Keep a private copy outside the managed backup root. Preserve the device directory name and all subdirectories. Check for `Info.plist`, `Manifest.plist`, `Manifest.db` and `Status.plist`. A `SnapshotState` of `finished` is not a restore test. Verify the copy with a compatible backup reader before deleting anything. Never post these files in an issue.
+
 ## Routine checks
 
 Run in the actual Compose deployment directory, replacing `9000` if changed:
