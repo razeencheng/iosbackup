@@ -178,6 +178,9 @@ func (app *application) historySourceRoot(udid, root string) (string, error) {
 
 // Called only while the common device admission and index writer are held.
 func (app *application) prepareBackupHistory(job *backupJob, root string) (*backupHistoryRun, error) {
+	if err := app.checkDeviceSealingAdmission(job.ctx, job.udid, true, !job.config.History.Enabled); err != nil {
+		return nil, err
+	}
 	if job.config.HistoryPolicyPending && !job.historyPolicyOnly {
 		// 重启或迁移中断后先完成已保存的目标策略，不能按旧来源模式开始写手机数据。
 		// 仅拷贝不可变任务上下文，避免与 app.mu 保护的 stopAccepted 等字段产生数据竞争。
@@ -224,6 +227,9 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	}
 	st, err = m.reconcileHistoryLatest(job.udid)
 	if err != nil {
+		return nil, err
+	}
+	if err = app.checkDeviceSealingAdmission(job.ctx, job.udid, false, false); err != nil {
 		return nil, err
 	}
 	if err = m.reclaimHistoryWork(job.ctx, job.udid); err != nil {

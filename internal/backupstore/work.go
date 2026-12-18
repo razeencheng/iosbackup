@@ -46,7 +46,7 @@ func (s *Store) lockWork(id string, mode int) (*os.File, error) {
 	return f, nil
 }
 
-// UncommittedWork 仅列出可识别的未发布事务。由应用层核对持久引用后回收。
+// UncommittedWork 仅列出未进入封存的普通 work 事务。由应用层核对持久引用后回收。
 func (s *Store) UncommittedWork() ([]string, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -72,11 +72,44 @@ func (s *Store) UncommittedWork() ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if tx.Phase == "work" || tx.Phase == "sealing" {
+		if tx.Phase == "work" {
 			ids = append(ids, id)
 		}
 	}
 	return ids, nil
+}
+
+// SealingWork 列出处于 sealing 阶段的待提交事务，用于保护已完成传输的副本不被误删或覆盖。
+func (s *Store) SealingWork() ([]Point, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkReady(); err != nil {
+		return nil, err
+	}
+	names, err := s.names("transactions")
+	if err != nil {
+		return nil, err
+	}
+	var points []Point
+	for _, name := range names {
+		if strings.HasPrefix(name, ".atomic-") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if name != id+".json" {
+			return nil, ErrUncertain
+		}
+		tx, err := s.readTransaction(id)
+		if err != nil {
+			return nil, err
+		}
+		if tx.Phase == "sealing" && tx.Point != nil {
+			points = append(points, *tx.Point)
+		}
+	}
+	return points, nil
 }
 
 // WorkLocation only returns an existing, owned, unpublished writable transaction.

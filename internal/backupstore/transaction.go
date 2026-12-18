@@ -93,6 +93,61 @@ func (s *Store) NewWork(jobID string) (Work, error) {
 	parent := filepath.Join(s.path, "work", id)
 	return Work{ID: id, Parent: parent, Directory: filepath.Join(parent, s.identity.UDID)}, nil
 }
+func (s *Store) prepareCommitPoint(workID, jobID string, point Point) Point {
+	point.ID, point.StoreID, point.UDID, point.JobID = workID, s.identity.ID, s.identity.UDID, jobID
+	point.CompletedAt = point.CompletedAt.UTC()
+	point.Generation.CreatedAt = point.Generation.CreatedAt.UTC()
+	point.Check.CheckedAt = point.Check.CheckedAt.UTC()
+	point.CommittedAt = time.Now().UTC()
+	point.Bytes, point.BytesKnown = 0, false
+	return point
+}
+
+// StageSealing 在设备传输完成后尽早落盘 sealing 意图，保护副本不被快检、代际失败或重启清理误删。
+func (s *Store) StageSealing(workID string, point Point) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkReady(); err != nil {
+		return err
+	}
+	tx, err := s.readTransaction(workID)
+	if err != nil {
+		return err
+	}
+	if tx.Phase != "work" {
+		return ErrConflict
+	}
+	if _, ok := s.catalog.Points[workID]; ok {
+		return ErrConflict
+	}
+	if _, err = s.root.Lstat(filepath.Join("objects", workID)); !errors.Is(err, os.ErrNotExist) {
+		return s.uncertainError(err)
+	}
+	if _, err = s.root.Lstat(filepath.Join("descriptors", workID+".json")); !errors.Is(err, os.ErrNotExist) {
+		return s.uncertainError(err)
+	}
+	writer, err := s.lockWork(workID, syscall.LOCK_EX)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if err = s.checkObjectShape(filepath.Join("work", workID)); err != nil {
+		return err
+	}
+	point = s.prepareCommitPoint(workID, tx.JobID, point)
+	if err = point.Validate(s.identity); err != nil {
+		return err
+	}
+	tx.Point = &point
+	tx.Phase = "sealing"
+	if err = s.stage("sealing", func() error { return s.saveTransaction(tx) }); err != nil {
+		return s.uncertainError(err)
+	}
+	return nil
+}
+
 func (s *Store) Commit(ctx context.Context, workID string, point Point) (Point, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -108,20 +163,28 @@ func (s *Store) Commit(ctx context.Context, workID string, point Point) (Point, 
 	if err != nil {
 		return Point{}, err
 	}
-	if tx.Phase != "work" {
+	if tx.Phase != "work" && !(tx.Phase == "sealing" && tx.Point != nil && !tx.Point.BytesKnown && tx.Point.EpochID == point.EpochID) {
 		return Point{}, ErrConflict
+	}
+	if _, ok := s.catalog.Points[workID]; ok {
+		return Point{}, ErrConflict
+	}
+	if _, err = s.root.Lstat(filepath.Join("objects", workID)); !errors.Is(err, os.ErrNotExist) {
+		return Point{}, s.uncertainError(err)
+	}
+	if _, err = s.root.Lstat(filepath.Join("descriptors", workID+".json")); !errors.Is(err, os.ErrNotExist) {
+		return Point{}, s.uncertainError(err)
 	}
 	writer, err := s.lockWork(workID, syscall.LOCK_EX)
 	if err != nil {
 		return Point{}, err
 	}
 	defer writer.Close()
-	point.ID, point.StoreID, point.UDID, point.JobID = workID, s.identity.ID, s.identity.UDID, tx.JobID
-	point.CompletedAt = point.CompletedAt.UTC()
-	point.Generation.CreatedAt = point.Generation.CreatedAt.UTC()
-	point.Check.CheckedAt = point.Check.CheckedAt.UTC()
-	point.CommittedAt = time.Now().UTC()
+	point = s.prepareCommitPoint(workID, tx.JobID, point)
 	if err = point.Validate(s.identity); err != nil {
+		return Point{}, err
+	}
+	if err = s.checkObjectShape(filepath.Join("work", workID)); err != nil {
 		return Point{}, err
 	}
 	root, statErr := s.root.OpenRoot(filepath.Join("work", workID, s.identity.UDID))
@@ -312,13 +375,16 @@ func (s *Store) AbortWork(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if tx.Phase != "work" && tx.Phase != "sealing" {
+	if tx.Phase != "work" {
 		return ErrConflict
 	}
 	if _, ok := s.catalog.Points[id]; ok {
 		return ErrConflict
 	}
 	if _, err = s.root.Lstat(filepath.Join("objects", id)); !errors.Is(err, os.ErrNotExist) {
+		return ErrUncertain
+	}
+	if _, err = s.root.Lstat(filepath.Join("descriptors", id+".json")); !errors.Is(err, os.ErrNotExist) {
 		return ErrUncertain
 	}
 	writer, err := s.lockWork(id, syscall.LOCK_EX)
@@ -328,14 +394,11 @@ func (s *Store) AbortWork(ctx context.Context, id string) error {
 	if writer != nil {
 		defer writer.Close()
 	}
-	// 已确认工作副本归属后完成清理，原 work/sealing 事务保护中途崩溃。
+	// 已确认工作副本归属后完成清理，原 work 事务保护中途崩溃；sealing 事务禁止经此路径删除。
 	if err = removeTree(context.WithoutCancel(ctx), s.root, filepath.Join("work", id)); err != nil {
 		return s.uncertainError(err)
 	}
-	if err = s.root.Remove(filepath.Join("descriptors", id+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return s.uncertainError(err)
-	}
-	if err = s.syncDirs("work", "descriptors"); err != nil {
+	if err = s.syncDirs("work"); err != nil {
 		return s.uncertainError(err)
 	}
 	if err = s.root.Remove(filepath.Join("transactions", id+".json")); err != nil {

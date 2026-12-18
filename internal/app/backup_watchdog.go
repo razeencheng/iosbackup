@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -412,12 +413,23 @@ func (app *application) backupCommandEnv(device *device) []string {
 	return env
 }
 
+type backupCommandOutcome struct {
+	Err              error
+	ExitedZero       bool
+	ConfirmedSuccess bool
+	OutputDamaged    bool
+}
+
 func (app *application) runBackupCommand(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) error {
+	return app.runBackupCommandOutcome(ctx, cancel, device, sessionID, directory, requests...).Err
+}
+
+func (app *application) runBackupCommandOutcome(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) backupCommandOutcome {
 	udid := device.UDID
 	network := isNetworkConnection(device.Connection) && !device.remoteConnection
 	ctx, releaseWriter, err := app.historyWorkWriterContext(ctx, udid, directory)
 	if err != nil {
-		return err
+		return backupCommandOutcome{Err: err}
 	}
 	defer releaseWriter()
 	request := backupRequest{Mode: "auto"}
@@ -425,7 +437,7 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 		var err error
 		request, err = requests[0].normalized()
 		if err != nil {
-			return err
+			return backupCommandOutcome{Err: err}
 		}
 	}
 	args := []string{"-u", udid}
@@ -454,6 +466,7 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 
 	activity := &backupActivity{last: time.Now(), phase: "preparing"}
 	handshake := newBackupHandshakeDiagnostics()
+	var stdoutDamaged atomic.Bool
 	var readers sync.WaitGroup
 	var writers []*io.PipeWriter
 	for _, stream := range []string{"STDOUT", "STDERR"} {
@@ -467,7 +480,7 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 		readers.Add(1)
 		go func(stream string) {
 			defer readers.Done()
-			app.readBackupOutput(udid, sessionID, r, stream, func(line, kind string) bool {
+			damaged := app.readBackupOutput(udid, sessionID, r, stream, func(line, kind string) bool {
 				if handshake.observe(line, kind) {
 					return true
 				}
@@ -480,6 +493,9 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 				}
 				return internal
 			})
+			if damaged && stream == "STDOUT" {
+				stdoutDamaged.Store(true)
+			}
 		}(stream)
 	}
 	interval := time.Second
@@ -511,15 +527,15 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 			}
 		}
 	}()
-	var commandErr error
+	var runErr, cancelCause error
+	var exitedZero bool
 	_ = cmd.runWithCompletion(func(err error) {
 		// 与停止准入共用锁。命令退出后只暂缓计划，不让迟到的取消覆盖退出结果。
 		app.mu.Lock()
 		defer app.mu.Unlock()
-		commandErr = err
-		if cause := context.Cause(ctx); cause != nil {
-			commandErr = cause
-		}
+		runErr = err
+		cancelCause = context.Cause(ctx)
+		exitedZero = cmd.cmd != nil && cmd.cmd.ProcessState != nil && cmd.cmd.ProcessState.Success()
 		if job := app.backupJobs[udid]; job != nil && job.id == sessionID {
 			job.commandFinished = true
 		}
@@ -530,6 +546,22 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 		_ = w.Close()
 	}
 	readers.Wait() // 旧输出必须在终态与下一任务前全部收束。
+	// 主进程以 0 退出但 Cmd.Wait 返回非空错误（如 exec.ErrWaitDelay，或取消信号掩盖了 WaitDelay 管道截断）时，
+	// stdout 可能已被提前关闭导致完成行丢失，视作输出不完整以避免误删已完成副本。
+	damaged := stdoutDamaged.Load() || (exitedZero && runErr != nil)
+	if exitedZero && activity.success {
+		// 进程已以退出码 0 结束且确认输出完成行：即使取消信号同窗到达也不覆写为失败，避免误删已完成副本。
+		return backupCommandOutcome{
+			Err:              nil,
+			ExitedZero:       true,
+			ConfirmedSuccess: true,
+			OutputDamaged:    damaged,
+		}
+	}
+	commandErr := runErr
+	if cancelCause != nil {
+		commandErr = cancelCause
+	}
 	handshakeFailed := (commandErr != nil &&
 		!errors.Is(commandErr, errBackupStoppedByUser) &&
 		!errors.Is(commandErr, context.Canceled) &&
@@ -554,7 +586,12 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 	if finalErr != nil && !errors.Is(finalErr, errBackupStoppedByUser) {
 		app.recordBackupFailureDiagnostic(udid, sessionID, activity.failureDiagnostic(request.Mode, commandErr, finalErr))
 	}
-	return finalErr
+	return backupCommandOutcome{
+		Err:              finalErr,
+		ExitedZero:       exitedZero,
+		ConfirmedSuccess: false,
+		OutputDamaged:    damaged,
+	}
 }
 
 func (app *application) recordBackupFailureDiagnostic(udid, sessionID string, diag *backupFailureDiagnostic) {

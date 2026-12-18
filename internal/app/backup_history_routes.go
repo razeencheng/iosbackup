@@ -149,6 +149,12 @@ func (app *application) findHistoryPoint(id, udid string) (*backupstore.Store, b
 	return nil, backupstore.Catalog{}, backupstore.Point{}, os.ErrNotExist
 }
 func historyError(w http.ResponseWriter, err error) {
+	if status, code, ok := historyAdmissionHTTPStatus(err); ok {
+		payload := operationErrorPayload(w, err, i18n.HistoryUnavailable)
+		payload["error_code"] = code
+		writeJSON(w, status, payload)
+		return
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, errDeviceNotFound):
 		writeError(w, 404, i18n.NotFound)
