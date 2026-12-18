@@ -498,7 +498,7 @@
             </div>
             </div>
             <section id="historyPanel-{{$d.UDID}}" class="history-panel" data-i18n-aria="history.title" aria-label="{{t $.Locale "history.title"}}">
-              <p id="historyError-{{$d.UDID}}" class="history-warning hidden" role="alert"></p><p id="historyWarning-{{$d.UDID}}" class="history-warning hidden" role="status"></p>
+              <p id="historyError-{{$d.UDID}}" class="history-warning hidden" role="alert"></p><p id="historyWarning-{{$d.UDID}}" class="history-warning hidden" role="status"></p><div id="historySealing-{{$d.UDID}}" class="history-sealing hidden" role="status"></div>
               <div id="historyLayout-{{$d.UDID}}" class="history-layout"><div class="history-list-column"><div id="historyList-{{$d.UDID}}" class="history-list"></div><button id="historyMore-{{$d.UDID}}" type="button" class="history-button hidden" data-history-action="more" data-i18n="history.more">{{t $.Locale "history.more"}}</button></div><section id="historyDetail-{{$d.UDID}}" class="history-detail hidden"></section></div>
             </section>
 
@@ -1990,6 +1990,7 @@ function patchDevice(d){
   var lb=document.getElementById('lastbackup-'+u); if(lb){ var lbValue=d.last_backup_at||d.last_backup; if(lbValue){ renderLastBackup(lb,lbValue); } else { setLiveText(lb,tr('device.never'));setLiveAttribute(lb,'data-i18n','device.never'); } }
   renderBackupProgress(d);
   renderBackupControl(d);
+  if(window.IOSBKHistory&&window.IOSBKHistory.syncSealing)window.IOSBKHistory.syncSealing(u,d.sealing_operation);
   if(backupStopTarget&&backupStopTarget.udid===u)renderStopBackupDialog();
 }
 
