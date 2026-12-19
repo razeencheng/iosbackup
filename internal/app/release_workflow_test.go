@@ -24,28 +24,45 @@ type workflowJob struct {
 type workflowJobSpec struct {
 	name        string
 	needs       string
+	runsOn      string
 	timeout     string
 	permissions map[string]string
 	outputs     map[string]string
 	steps       []string
 }
 
-var pushTrueWorkflowLineRE = regexp.MustCompile(`^push[[:space:]]*:[[:space:]]*true(?:[[:space:]]+#.*)?$`)
+var (
+	pushTrueWorkflowLineRE = regexp.MustCompile(`^push[[:space:]]*:[[:space:]]*true(?:[[:space:]]+#.*)?$`)
+	pushEqTrueWorkflowRE   = regexp.MustCompile(`(?:^|,)push=true(?:$|,)`)
+)
 
 var releaseWorkflowStepNames = []string{
 	"Checkout release tag",
 	"Set up Go",
 	"Verify source and release gates",
 	"Freeze and validate release metadata",
-	"Checkout validated release source",
-	"Confirm validated release source",
 	"Check GHCR visibility before push",
 	"Check Docker Hub publication settings",
+	"Checkout validated release source for linux/amd64",
+	"Confirm validated release source for linux/amd64",
+	"Log in to GHCR for linux/amd64",
+	"Log in to Docker Hub for linux/amd64",
+	"Set up Docker Buildx for linux/amd64",
+	"Build and push linux/amd64 image by digest",
+	"Record linux/amd64 image digest",
+	"Checkout validated release source for linux/arm64",
+	"Confirm validated release source for linux/arm64",
+	"Log in to GHCR for linux/arm64",
+	"Log in to Docker Hub for linux/arm64",
+	"Set up Docker Buildx for linux/arm64",
+	"Build and push linux/arm64 image by digest",
+	"Record linux/arm64 image digest",
+	"Checkout validated release source",
+	"Confirm validated release source",
 	"Log in to GHCR",
 	"Log in to Docker Hub",
-	"Set up QEMU",
 	"Set up Docker Buildx",
-	"Build and push multi-architecture image",
+	"Assemble and push multi-architecture image index",
 	"Confirm GHCR visibility after push",
 	"Record image index digest",
 	"Confirm Docker Hub image digest",
@@ -76,6 +93,7 @@ var releaseWorkflowStepNames = []string{
 var releaseWorkflowJobSpecs = []workflowJobSpec{
 	{
 		name:    "validate",
+		runsOn:  "ubuntu-24.04",
 		timeout: "30",
 		permissions: map[string]string{
 			"contents": "read",
@@ -89,9 +107,48 @@ var releaseWorkflowJobSpecs = []workflowJobSpec{
 		steps: releaseWorkflowStepNames[:4],
 	},
 	{
-		name:    "publish",
+		name:    "preflight",
 		needs:   "validate",
-		timeout: "180",
+		runsOn:  "ubuntu-24.04",
+		timeout: "10",
+		permissions: map[string]string{
+			"packages": "read",
+		},
+		steps: releaseWorkflowStepNames[4:6],
+	},
+	{
+		name:    "build_amd64",
+		needs:   "[validate, preflight]",
+		runsOn:  "ubuntu-24.04",
+		timeout: "90",
+		permissions: map[string]string{
+			"contents": "read",
+			"packages": "write",
+		},
+		outputs: map[string]string{
+			"digest": "${{ steps.image.outputs.digest }}",
+		},
+		steps: releaseWorkflowStepNames[6:13],
+	},
+	{
+		name:    "build_arm64",
+		needs:   "[validate, preflight]",
+		runsOn:  "ubuntu-24.04-arm",
+		timeout: "90",
+		permissions: map[string]string{
+			"contents": "read",
+			"packages": "write",
+		},
+		outputs: map[string]string{
+			"digest": "${{ steps.image.outputs.digest }}",
+		},
+		steps: releaseWorkflowStepNames[13:20],
+	},
+	{
+		name:    "publish",
+		needs:   "[validate, preflight, build_amd64, build_arm64]",
+		runsOn:  "ubuntu-24.04",
+		timeout: "30",
 		permissions: map[string]string{
 			"contents": "read",
 			"id-token": "write",
@@ -103,17 +160,18 @@ var releaseWorkflowJobSpecs = []workflowJobSpec{
 			"arm64_digest": "${{ steps.platforms.outputs.arm64_digest }}",
 			"artifact_id":  "${{ steps.assets.outputs.artifact-id }}",
 		},
-		steps: releaseWorkflowStepNames[4:31],
+		steps: releaseWorkflowStepNames[20:44],
 	},
 	{
 		name:    "release",
 		needs:   "[validate, publish]",
+		runsOn:  "ubuntu-24.04",
 		timeout: "15",
 		permissions: map[string]string{
 			"contents": "write",
 			"packages": "write",
 		},
-		steps: releaseWorkflowStepNames[31:],
+		steps: releaseWorkflowStepNames[44:],
 	},
 }
 
@@ -180,6 +238,9 @@ func TestReleaseWorkflowJobGraphAndLeastPrivilege(t *testing.T) {
 		if got := jobScalar(t, job, "needs"); got != spec.needs {
 			t.Errorf("job %q needs: got %q, want %q", job.name, got, spec.needs)
 		}
+		if got := jobScalar(t, job, "runs-on"); got != spec.runsOn {
+			t.Errorf("job %q runs-on: got %q, want %q", job.name, got, spec.runsOn)
+		}
 		if got := jobScalar(t, job, "timeout-minutes"); got != spec.timeout {
 			t.Errorf("job %q timeout: got %q, want %q", job.name, got, spec.timeout)
 		}
@@ -210,13 +271,14 @@ func TestReleaseWorkflowPinsActionsAndRegistryDependencies(t *testing.T) {
 		"docker/build-push-action":    "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
 		"docker/login-action":         "8aa5831fb8d48d8f76594c7ddde61ae58019f550",
 		"docker/setup-buildx-action":  "f87e5991a6d7451dcb8d9637bfbc97413f497069",
-		"docker/setup-qemu-action":    "99012661954931238ded8c8b007157a8430204e1",
 		"sigstore/cosign-installer":   "881c63bd87e38389154debd8331404ce7ca8a3ab",
 		"softprops/action-gh-release": "76df9a0d4636bcedaa4271df5a97749b18adabf5",
 	}
 	assertPinnedUses(t, workflow, wantUses)
-	if strings.Contains(workflow, "actions/attest@") {
-		t.Fatal("release uses the verified Cosign evidence chain instead of GitHub-native artifact attestations")
+	for _, forbidden := range []string{"actions/attest@", "docker/setup-qemu-action", "tonistiigi/binfmt"} {
+		if strings.Contains(workflow, forbidden) {
+			t.Fatalf("release workflow must not reference %q", forbidden)
+		}
 	}
 
 	ciPath := filepath.Join(findModuleRoot(t), ".github", "workflows", "ci.yml")
@@ -229,14 +291,9 @@ func TestReleaseWorkflowPinsActionsAndRegistryDependencies(t *testing.T) {
 		"actions/setup-go": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 	})
 
-	allowedDependencyImages := []string{
-		"docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0",
-		"docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
-	}
-	for _, image := range allowedDependencyImages {
-		if strings.Count(workflow, image) != 1 {
-			t.Errorf("release workflow must reference pinned dependency image exactly once: %s", image)
-		}
+	const pinnedBuildkit = "docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8"
+	if strings.Count(workflow, pinnedBuildkit) != 2 {
+		t.Errorf("release workflow must reference pinned BuildKit image exactly twice (amd64 + arm64): %s", pinnedBuildkit)
 	}
 	if strings.Count(workflow, "ghcr.io/razeencheng/iosbackup") == 0 {
 		t.Fatal("release workflow does not target the official GHCR image")
@@ -252,11 +309,22 @@ func TestReleaseWorkflowValidatesFrozenInputsBeforePush(t *testing.T) {
 		"Set up Go",
 		"Verify source and release gates",
 		"Freeze and validate release metadata",
+		"Check GHCR visibility before push",
+		"Check Docker Hub publication settings",
+		"Checkout validated release source for linux/amd64",
+		"Confirm validated release source for linux/amd64",
+		"Log in to GHCR for linux/amd64",
+		"Build and push linux/amd64 image by digest",
+		"Record linux/amd64 image digest",
+		"Checkout validated release source for linux/arm64",
+		"Confirm validated release source for linux/arm64",
+		"Log in to GHCR for linux/arm64",
+		"Build and push linux/arm64 image by digest",
+		"Record linux/arm64 image digest",
 		"Checkout validated release source",
 		"Confirm validated release source",
-		"Check GHCR visibility before push",
 		"Log in to GHCR",
-		"Build and push multi-architecture image",
+		"Assemble and push multi-architecture image index",
 	}
 	assertStepOrder(t, steps, ordered)
 
@@ -321,31 +389,55 @@ func TestReleaseWorkflowValidatesFrozenInputsBeforePush(t *testing.T) {
 		}
 	}
 
-	build := namedStep(t, steps, "Build and push multi-architecture image")
-	for _, required := range []string{
-		"context: .",
-		"platforms: linux/amd64,linux/arm64",
-		"push: true",
-		"tags: |",
-		"ghcr.io/razeencheng/iosbackup:${{ needs.validate.outputs.version }}",
-		"docker.io/razeencheng/iosbackup:${{ needs.validate.outputs.version }}",
-		"IOSBK_VERSION=${{ needs.validate.outputs.version }}",
-		"IOSBK_BUILD_DATE=${{ needs.validate.outputs.build_date }}",
-		"IOSBK_COMMIT=${{ needs.validate.outputs.commit }}",
-		"IOSBK_SOURCE_URL=${{ needs.validate.outputs.source_url }}",
-		"provenance: mode=max,version=v1",
-		"sbom: false",
-	} {
-		if !hasActiveLine(build, required) {
-			t.Errorf("multi-architecture build is missing %q", required)
+	for _, platform := range []string{"linux/amd64", "linux/arm64"} {
+		build := namedStep(t, steps, "Build and push "+platform+" image by digest")
+		for _, required := range []string{
+			"context: .",
+			"platforms: " + platform,
+			"pull: true",
+			"tags: |",
+			"ghcr.io/razeencheng/iosbackup",
+			"docker.io/razeencheng/iosbackup",
+			"outputs: type=image,push-by-digest=true,name-canonical=true,push=true",
+			"IOSBK_VERSION=${{ needs.validate.outputs.version }}",
+			"IOSBK_BUILD_DATE=${{ needs.validate.outputs.build_date }}",
+			"IOSBK_COMMIT=${{ needs.validate.outputs.commit }}",
+			"IOSBK_SOURCE_URL=${{ needs.validate.outputs.source_url }}",
+			"provenance: mode=max,version=v1",
+			"sbom: false",
+		} {
+			if !hasActiveLine(build, required) {
+				t.Errorf("%s build is missing %q", platform, required)
+			}
+		}
+		if hasActiveLine(build, "push: true") {
+			t.Errorf("%s build must push by digest via outputs without top-level push: true", platform)
+		}
+		if strings.Contains(build.body, "secrets:") || regexp.MustCompile(`(?i)(TOKEN|PASSWORD|SECRET)[A-Za-z0-9_]*=`).MatchString(build.body) {
+			t.Fatalf("max-mode provenance for %s must not capture secret build inputs", platform)
+		}
+		buildArgLines := regexp.MustCompile(`(?m)^\s+IOSBK_[A-Z_]+=.+$`).FindAllString(build.body, -1)
+		if len(buildArgLines) != 4 {
+			t.Fatalf("%s build must expose exactly four validated public metadata arguments, got %v", platform, buildArgLines)
 		}
 	}
-	if strings.Contains(build.body, "secrets:") || regexp.MustCompile(`(?i)(TOKEN|PASSWORD|SECRET)[A-Za-z0-9_]*=`).MatchString(build.body) {
-		t.Fatal("max-mode provenance must not capture secret build inputs")
-	}
-	buildArgLines := regexp.MustCompile(`(?m)^\s+IOSBK_[A-Z_]+=.+$`).FindAllString(build.body, -1)
-	if len(buildArgLines) != 4 {
-		t.Fatalf("build must expose exactly four validated public metadata arguments, got %v", buildArgLines)
+	assemble := namedStep(t, steps, "Assemble and push multi-architecture image index")
+	for _, required := range []string{
+		"id: build",
+		"VERSION: ${{ needs.validate.outputs.version }}",
+		"AMD64_INDEX_DIGEST: ${{ needs.build_amd64.outputs.digest }}",
+		"ARM64_INDEX_DIGEST: ${{ needs.build_arm64.outputs.digest }}",
+		`printf '%s' "$AMD64_INDEX_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'`,
+		`printf '%s' "$ARM64_INDEX_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'`,
+		`test "$AMD64_INDEX_DIGEST" != "$ARM64_INDEX_DIGEST"`,
+		`--tag "ghcr.io/razeencheng/iosbackup:$VERSION" \`,
+		`--tag "docker.io/razeencheng/iosbackup:$VERSION" \`,
+		`digest="$(docker buildx imagetools inspect "ghcr.io/razeencheng/iosbackup:$VERSION" --format '{{json .Manifest}}' | jq -er '.digest')"`,
+		`echo "digest=$digest" >> "$GITHUB_OUTPUT"`,
+	} {
+		if !hasActiveLine(assemble, required) {
+			t.Errorf("multi-architecture index assembly is missing %q", required)
+		}
 	}
 	if regexp.MustCompile(`(?m)^\s*IOSBK_BUILD_DATE=\d{4}-\d{2}-\d{2}\s*$`).MatchString(workflow) {
 		t.Fatal("release workflow duplicates the frozen build date")
@@ -365,7 +457,9 @@ func TestReleaseWorkflowPublishesPerPlatformEvidenceAfterPublicGate(t *testing.T
 	}
 	ordered := []string{
 		"Check GHCR visibility before push",
-		"Build and push multi-architecture image",
+		"Build and push linux/amd64 image by digest",
+		"Build and push linux/arm64 image by digest",
+		"Assemble and push multi-architecture image index",
 		"Confirm GHCR visibility after push",
 		"Export platform manifests and BuildKit SLSA provenance",
 		"Generate linux/amd64 SPDX JSON SBOM",
@@ -417,9 +511,9 @@ func TestReleaseWorkflowPublishesPerPlatformEvidenceAfterPublicGate(t *testing.T
 		t.Fatal("post-push gate must require an existing public package without mutating it")
 	}
 
-	build := namedStep(t, steps, "Build and push multi-architecture image")
-	if !hasActiveLine(build, "id: build") {
-		t.Fatal("build step must expose the pushed image digest")
+	assemble := namedStep(t, steps, "Assemble and push multi-architecture image index")
+	if !hasActiveLine(assemble, "id: build") {
+		t.Fatal("assembly step must expose the pushed image index digest")
 	}
 
 	for _, platform := range []struct {
@@ -813,14 +907,14 @@ func TestReleaseWorkflowRejectsBypassMutations(t *testing.T) {
 		},
 		{
 			name:     "changed release job timeout",
-			old:      "    timeout-minutes: 180\n",
-			replace:  "    timeout-minutes: 179\n",
+			old:      "    timeout-minutes: 90\n",
+			replace:  "    timeout-minutes: 89\n",
 			wantPart: "forbidden release job control",
 		},
 		{
 			name:     "quoted release job timeout",
-			old:      "    timeout-minutes: 180\n",
-			replace:  "    \"timeout-minutes\": 180\n",
+			old:      "    timeout-minutes: 90\n",
+			replace:  "    \"timeout-minutes\": 90\n",
 			wantPart: "forbidden release job control",
 		},
 		{
@@ -828,6 +922,30 @@ func TestReleaseWorkflowRejectsBypassMutations(t *testing.T) {
 			old:      "    needs: [validate, publish]\n",
 			replace:  "    needs: publish\n",
 			wantPart: "job \"release\" needs",
+		},
+		{
+			name:     "build skips preflight dependency",
+			old:      "    needs: [validate, preflight]\n",
+			replace:  "    needs: validate\n",
+			wantPart: "job \"build_amd64\" needs",
+		},
+		{
+			name:     "arm64 build leaves native arm64 runner",
+			old:      "    runs-on: ubuntu-24.04-arm\n",
+			replace:  "    runs-on: ubuntu-24.04\n",
+			wantPart: "job \"build_arm64\" runs-on",
+		},
+		{
+			name:     "unauthorized push=true inside allowed step",
+			old:      "          ./scripts/check_public_repo.sh --directory .\n",
+			replace:  "          ./scripts/check_public_repo.sh --directory .\n          echo type=image,push=true\n",
+			wantPart: "unexpected publishing side effect",
+		},
+		{
+			name:     "unauthorized imagetools create inside allowed step",
+			old:      "          ./scripts/check_public_repo.sh --directory .\n",
+			replace:  "          ./scripts/check_public_repo.sh --directory .\n          docker buildx imagetools create --tag ghcr.io/razeencheng/iosbackup:unexpected\n",
+			wantPart: "unexpected publishing side effect",
 		},
 		{
 			name:     "validate job gains write permission",
@@ -858,12 +976,6 @@ func TestReleaseWorkflowRejectsBypassMutations(t *testing.T) {
 			old:      "          files: |\n            dist/iosbackup-linux-amd64.spdx.json\n",
 			replace:  "          files: |\n            dist/iosbackup-release-notes.md\n            dist/iosbackup-linux-amd64.spdx.json\n",
 			wantPart: "GitHub release attachment list",
-		},
-		{
-			name:     "qemu registers every platform",
-			old:      "          platforms: arm64\n",
-			replace:  "          platforms: all\n",
-			wantPart: "required active release contract line",
 		},
 		{
 			name:     "buildx uses floating version",
@@ -1476,6 +1588,13 @@ func validateReleaseWorkflowSafety(workflow string) error {
 		if needs != spec.needs {
 			return fmt.Errorf("job %q needs %q, want %q", job.name, needs, spec.needs)
 		}
+		runsOn, err := jobScalarText(job, "runs-on")
+		if err != nil {
+			return err
+		}
+		if runsOn != spec.runsOn {
+			return fmt.Errorf("job %q runs-on is %q, want %q", job.name, runsOn, spec.runsOn)
+		}
 		timeout, err := jobScalarText(job, "timeout-minutes")
 		if err != nil {
 			return err
@@ -1583,13 +1702,37 @@ func validateReleaseWorkflowSafety(workflow string) error {
 	}
 
 	requiredStepLines := map[string][]string{
-		"Set up QEMU": {
-			"image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0",
-			"platforms: arm64",
+		"Set up Docker Buildx for linux/amd64": {
+			"version: v0.36.1",
+			"image=docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
+		},
+		"Set up Docker Buildx for linux/arm64": {
+			"version: v0.36.1",
+			"image=docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
 		},
 		"Set up Docker Buildx": {
 			"version: v0.36.1",
-			"image=docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
+			"driver: docker",
+		},
+		"Build and push linux/amd64 image by digest": {
+			"platforms: linux/amd64",
+			"outputs: type=image,push-by-digest=true,name-canonical=true,push=true",
+			"provenance: mode=max,version=v1",
+			"sbom: false",
+		},
+		"Build and push linux/arm64 image by digest": {
+			"platforms: linux/arm64",
+			"outputs: type=image,push-by-digest=true,name-canonical=true,push=true",
+			"provenance: mode=max,version=v1",
+			"sbom: false",
+		},
+		"Assemble and push multi-architecture image index": {
+			"id: build",
+			"AMD64_INDEX_DIGEST: ${{ needs.build_amd64.outputs.digest }}",
+			"ARM64_INDEX_DIGEST: ${{ needs.build_arm64.outputs.digest }}",
+			`test "$AMD64_INDEX_DIGEST" != "$ARM64_INDEX_DIGEST"`,
+			`--tag "ghcr.io/razeencheng/iosbackup:$VERSION" \`,
+			`--tag "docker.io/razeencheng/iosbackup:$VERSION" \`,
 		},
 		"Generate linux/amd64 SPDX JSON SBOM": {
 			"image: ghcr.io/razeencheng/iosbackup@${{ steps.platforms.outputs.amd64_digest }}",
@@ -1704,13 +1847,16 @@ func validateReleaseWorkflowSafety(workflow string) error {
 		for _, line := range activeWorkflowLines(step) {
 			switch {
 			case activeUsesAction(line, "docker/login-action"):
-				initialLogin := (step.name == "Log in to GHCR" || step.name == "Log in to Docker Hub") && index > positions["Check Docker Hub publication settings"] && index < postflight
+				buildLogin := (step.name == "Log in to GHCR for linux/amd64" || step.name == "Log in to Docker Hub for linux/amd64" ||
+					step.name == "Log in to GHCR for linux/arm64" || step.name == "Log in to Docker Hub for linux/arm64" ||
+					step.name == "Log in to GHCR" || step.name == "Log in to Docker Hub") && index > positions["Check Docker Hub publication settings"] && index < postflight
 				promotionLogin := (step.name == "Log in to GHCR for promotion" || step.name == "Log in to Docker Hub for promotion") && index > positions["Create GitHub release"]
-				if !initialLogin && !promotionLogin {
+				if !buildLogin && !promotionLogin {
 					return fmt.Errorf("unexpected publishing side effect %q in step %q", line, step.name)
 				}
-			case activeUsesAction(line, "docker/build-push-action"), pushTrueWorkflowLineRE.MatchString(line):
-				if step.name != "Build and push multi-architecture image" || index <= preflight || index >= postflight {
+			case activeUsesAction(line, "docker/build-push-action"), pushTrueWorkflowLineRE.MatchString(line), pushEqTrueWorkflowRE.MatchString(line):
+				isNativeBuild := step.name == "Build and push linux/amd64 image by digest" || step.name == "Build and push linux/arm64 image by digest"
+				if !isNativeBuild || index <= preflight || index >= postflight {
 					return fmt.Errorf("unexpected publishing side effect %q in step %q", line, step.name)
 				}
 			case activeUsesAction(line, "sigstore/cosign-installer"):
@@ -1743,7 +1889,13 @@ func validateReleaseWorkflowSafety(workflow string) error {
 				if step.name != "Create GitHub release" || index <= positions["Validate downloaded release assets"] {
 					return fmt.Errorf("unexpected publishing side effect %q in step %q", line, step.name)
 				}
-			case strings.HasPrefix(line, "docker buildx imagetools create "), strings.HasPrefix(line, "gh release edit "):
+			case strings.HasPrefix(line, "docker buildx imagetools create "):
+				isAssembly := step.name == "Assemble and push multi-architecture image index" && index > positions["Check Docker Hub publication settings"] && index < postflight
+				isPromotion := step.name == "Promote newest stable image to latest" && index > positions["Create GitHub release"]
+				if !isAssembly && !isPromotion {
+					return fmt.Errorf("unexpected publishing side effect %q in step %q", line, step.name)
+				}
+			case strings.HasPrefix(line, "gh release edit "):
 				if step.name != "Promote newest stable image to latest" || index <= positions["Create GitHub release"] {
 					return fmt.Errorf("unexpected publishing side effect %q in step %q", line, step.name)
 				}

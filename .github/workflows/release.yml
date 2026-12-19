@@ -100,37 +100,14 @@ jobs:
             echo "source_url=$source_url"
           } >> "$GITHUB_OUTPUT"
 
-  publish:
-    name: Publish signed multi-architecture image
+  preflight:
+    name: Check registry publication settings
     needs: validate
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 10
     permissions:
-      contents: read
-      id-token: write
-      packages: write
-    outputs:
-      image_digest: ${{ steps.image.outputs.digest }}
-      amd64_digest: ${{ steps.platforms.outputs.amd64_digest }}
-      arm64_digest: ${{ steps.platforms.outputs.arm64_digest }}
-      artifact_id: ${{ steps.assets.outputs.artifact-id }}
+      packages: read
     steps:
-      - name: Checkout validated release source
-        # actions/checkout v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ needs.validate.outputs.commit }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Confirm validated release source
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ needs.validate.outputs.commit }}"
-          test "$GITHUB_SHA" = "${{ needs.validate.outputs.commit }}"
-          test "$GITHUB_REF_NAME" = "${{ needs.validate.outputs.version }}"
-
       - name: Check GHCR visibility before push
         shell: bash
         env:
@@ -178,6 +155,207 @@ jobs:
             https://hub.docker.com/v2/repositories/razeencheng/iosbackup/ \
             | jq -e '.namespace == "razeencheng" and .name == "iosbackup" and .is_private == false' >/dev/null
 
+  build_amd64:
+    name: Build and push linux/amd64 image
+    needs: [validate, preflight]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - name: Checkout validated release source for linux/amd64
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Confirm validated release source for linux/amd64
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ needs.validate.outputs.commit }}"
+          test "$GITHUB_SHA" = "${{ needs.validate.outputs.commit }}"
+          test "$GITHUB_REF_NAME" = "${{ needs.validate.outputs.version }}"
+
+      - name: Log in to GHCR for linux/amd64
+        # docker/login-action v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Log in to Docker Hub for linux/amd64
+        # docker/login-action v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: docker.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx for linux/amd64
+        # docker/setup-buildx-action v4.4.1; Buildx v0.36.1; BuildKit v0.32.2
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          version: v0.36.1
+          driver-opts: |
+            image=docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
+
+      - name: Build and push linux/amd64 image by digest
+        id: build
+        # docker/build-push-action v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          provenance: mode=max,version=v1
+          sbom: false
+          tags: |
+            ghcr.io/razeencheng/iosbackup
+            docker.io/razeencheng/iosbackup
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.created=${{ needs.validate.outputs.build_date }}T00:00:00Z
+            org.opencontainers.image.revision=${{ needs.validate.outputs.commit }}
+            org.opencontainers.image.source=${{ needs.validate.outputs.source_url }}
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+          build-args: |
+            IOSBK_VERSION=${{ needs.validate.outputs.version }}
+            IOSBK_BUILD_DATE=${{ needs.validate.outputs.build_date }}
+            IOSBK_COMMIT=${{ needs.validate.outputs.commit }}
+            IOSBK_SOURCE_URL=${{ needs.validate.outputs.source_url }}
+
+      - name: Record linux/amd64 image digest
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest='${{ steps.build.outputs.digest }}'
+          printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  build_arm64:
+    name: Build and push linux/arm64 image
+    needs: [validate, preflight]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - name: Checkout validated release source for linux/arm64
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Confirm validated release source for linux/arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ needs.validate.outputs.commit }}"
+          test "$GITHUB_SHA" = "${{ needs.validate.outputs.commit }}"
+          test "$GITHUB_REF_NAME" = "${{ needs.validate.outputs.version }}"
+
+      - name: Log in to GHCR for linux/arm64
+        # docker/login-action v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Log in to Docker Hub for linux/arm64
+        # docker/login-action v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: docker.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx for linux/arm64
+        # docker/setup-buildx-action v4.4.1; Buildx v0.36.1; BuildKit v0.32.2
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          version: v0.36.1
+          driver-opts: |
+            image=docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
+
+      - name: Build and push linux/arm64 image by digest
+        id: build
+        # docker/build-push-action v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/arm64
+          pull: true
+          provenance: mode=max,version=v1
+          sbom: false
+          tags: |
+            ghcr.io/razeencheng/iosbackup
+            docker.io/razeencheng/iosbackup
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.created=${{ needs.validate.outputs.build_date }}T00:00:00Z
+            org.opencontainers.image.revision=${{ needs.validate.outputs.commit }}
+            org.opencontainers.image.source=${{ needs.validate.outputs.source_url }}
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+          build-args: |
+            IOSBK_VERSION=${{ needs.validate.outputs.version }}
+            IOSBK_BUILD_DATE=${{ needs.validate.outputs.build_date }}
+            IOSBK_COMMIT=${{ needs.validate.outputs.commit }}
+            IOSBK_SOURCE_URL=${{ needs.validate.outputs.source_url }}
+
+      - name: Record linux/arm64 image digest
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest='${{ steps.build.outputs.digest }}'
+          printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish signed multi-architecture image
+    needs: [validate, preflight, build_amd64, build_arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    outputs:
+      image_digest: ${{ steps.image.outputs.digest }}
+      amd64_digest: ${{ steps.platforms.outputs.amd64_digest }}
+      arm64_digest: ${{ steps.platforms.outputs.arm64_digest }}
+      artifact_id: ${{ steps.assets.outputs.artifact-id }}
+    steps:
+      - name: Checkout validated release source
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Confirm validated release source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ needs.validate.outputs.commit }}"
+          test "$GITHUB_SHA" = "${{ needs.validate.outputs.commit }}"
+          test "$GITHUB_REF_NAME" = "${{ needs.validate.outputs.version }}"
+
       - name: Log in to GHCR
         # docker/login-action v4.8.0
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
@@ -194,45 +372,36 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Set up QEMU
-        # docker/setup-qemu-action v4.4.0; binfmt qemu-v10.2.3-68
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
-        with:
-          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-          platforms: arm64
-
       - name: Set up Docker Buildx
-        # docker/setup-buildx-action v4.4.1; Buildx v0.36.1; BuildKit v0.32.2
+        # docker/setup-buildx-action v4.4.1; registry operations only, no second build
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
         with:
           version: v0.36.1
-          driver-opts: |
-            image=docker.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
+          driver: docker
 
-      - name: Build and push multi-architecture image
+      - name: Assemble and push multi-architecture image index
         id: build
-        # docker/build-push-action v7.4.0
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          pull: true
-          provenance: mode=max,version=v1
-          sbom: false
-          tags: |
-            ghcr.io/razeencheng/iosbackup:${{ needs.validate.outputs.version }}
-            docker.io/razeencheng/iosbackup:${{ needs.validate.outputs.version }}
-          labels: |
-            org.opencontainers.image.created=${{ needs.validate.outputs.build_date }}T00:00:00Z
-            org.opencontainers.image.revision=${{ needs.validate.outputs.commit }}
-            org.opencontainers.image.source=${{ needs.validate.outputs.source_url }}
-            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
-          build-args: |
-            IOSBK_VERSION=${{ needs.validate.outputs.version }}
-            IOSBK_BUILD_DATE=${{ needs.validate.outputs.build_date }}
-            IOSBK_COMMIT=${{ needs.validate.outputs.commit }}
-            IOSBK_SOURCE_URL=${{ needs.validate.outputs.source_url }}
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          AMD64_INDEX_DIGEST: ${{ needs.build_amd64.outputs.digest }}
+          ARM64_INDEX_DIGEST: ${{ needs.build_arm64.outputs.digest }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$AMD64_INDEX_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          printf '%s' "$ARM64_INDEX_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          test "$AMD64_INDEX_DIGEST" != "$ARM64_INDEX_DIGEST"
+          docker buildx imagetools create \
+            --tag "ghcr.io/razeencheng/iosbackup:$VERSION" \
+            "ghcr.io/razeencheng/iosbackup@$AMD64_INDEX_DIGEST" \
+            "ghcr.io/razeencheng/iosbackup@$ARM64_INDEX_DIGEST"
+          docker buildx imagetools create \
+            --tag "docker.io/razeencheng/iosbackup:$VERSION" \
+            "docker.io/razeencheng/iosbackup@$AMD64_INDEX_DIGEST" \
+            "docker.io/razeencheng/iosbackup@$ARM64_INDEX_DIGEST"
+          digest="$(docker buildx imagetools inspect "ghcr.io/razeencheng/iosbackup:$VERSION" --format '{{json .Manifest}}' | jq -er '.digest')"
+          printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Confirm GHCR visibility after push
         shell: bash
