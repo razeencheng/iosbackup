@@ -2,10 +2,10 @@
 
 [English](connector.md) · [返回操作手册](../OPERATIONS.zh-CN.md)
 
-当 NAS 或容器主机没有可用的 USB 口，或不便把 iPhone/iPad 直接插到 NAS 旁边时，可以使用实验性的远程 USB 连接器。把设备插到同一网络内任意一台 Windows、macOS 或 Linux 电脑上，运行 `iosbk-connector` 将本机 USB muxer 经 WebSocket 隧道桥接到 NAS。NAS 在容器内执行配对（`idevicepair`），也可直接走这条远端 USB 隧道完成首次整机备份，并自动开启设备侧的 Wi-Fi 同步，拔线后即可转为无线备份。
+当 NAS 或容器主机没有可用的 USB 口，或不便把 iPhone/iPad 直接插到 NAS 旁边时，可以使用远程 USB 连接器。把设备插到同一网络内任意一台 Windows、macOS 或 Linux 电脑上，运行 `iosbk-connector` 将本机 USB muxer 经 WebSocket 隧道桥接到 NAS。NAS 在容器内执行配对（`idevicepair`），也可直接走这条远端 USB 隧道完成首次整机备份，并自动开启设备侧的 Wi-Fi 同步，拔线后即可转为无线备份。
 
 > [!NOTE]
-> 远程 USB 连接器目前属于实验性功能，默认关闭（`IOSBK_CONNECTOR_ENABLED=false`）。Linux、macOS 与 Windows 端均已完成真机验证。
+> 远程 USB 连接器默认开启（`IOSBK_CONNECTOR_ENABLED=true`），Linux、macOS 与 Windows（x64）端均已完成真机验证。如需禁用，可显式设置 `IOSBK_CONNECTOR_ENABLED=false`。
 
 ## 工作原理
 
@@ -26,18 +26,17 @@
 3. 已登录的 Web 页面生成一次性 8 位配对码（31 字符集，10 分钟有效，单次消费）。`iosbk-connector` 用配对码换取单次有效的 256-bit 随机不透明会话令牌，并通过 `Authorization: Bearer` 请求头建立隧道。
 4. 配对成功后，容器自动调用 `idevice_wifi_sync on` 开启设备侧的 `EnableWifiConnections`，并在 NAS 尚未保存该设备记录时向电脑请求 `<UDID>.plist` 配对记录，以便拔线后继续走 Wi-Fi 备份。
 
-## 启用方式
+## 配置与开关（可选）
 
-该功能默认关闭。在 Compose 环境变量中添加 `IOSBK_CONNECTOR_ENABLED: "true"` 并重建容器即可开启：
+该功能默认开启（Docker Compose 与群晖 `.spk` 套件均开箱可用），页面顶栏菜单和空状态引导卡片直接提供 **添加远程设备** 入口。仅在需要关闭该功能或指定自定义下载镜像时，才需要在 Compose 环境变量中配置并重建容器：
 
 ```yaml
 environment:
-  IOSBK_CONNECTOR_ENABLED: "true"
+  # 可选：设为 "false" 可隐藏界面入口，并使所有连接器端点返回 403
+  # IOSBK_CONNECTOR_ENABLED: "false"
   # 可选：内网或访问 GitHub 较慢时指定自定义下载目录
   # IOSBK_CONNECTOR_DOWNLOAD_BASE_URL: "https://mirror.example.com/iosbk-connector"
 ```
-
-开启后，页面顶栏菜单和空状态引导卡片会出现 **添加远程设备** 入口；关闭时界面入口全部隐藏，所有连接器端点均返回 `403`。
 
 ## 配对与备份步骤
 

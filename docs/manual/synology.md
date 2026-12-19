@@ -93,7 +93,7 @@ First startup stores the administrator password, authentication digest, and `sec
 ## 5. Complete the first USB backup on the NAS
 
 1. Connect the phone with a data cable to a **physical USB port on the NAS** . Enter the device passcode if prompted, or unlock it and tap **Trust** for a trust prompt. Keeping the phone unlocked or its screen on is not required.
-2. Complete pairing in the iOS Backup wizard and confirm that the target device shows **USB connected** . Connecting the phone to the computer displaying your browser does not connect it to the NAS.
+2. Complete pairing in the iOS Backup wizard and confirm that the target device shows **USB connected** . Simply plugging the phone into the computer displaying your browser does not connect it to the NAS; if the NAS has no usable USB port, open **Add remote device** and use the [remote USB connector](connector.md) to bridge that computer's USB port instead.
 3. Check battery level, charging state, backup location, and free space, then select **Back up now** . Answer any passcode or trust prompt when backup wakes the phone, and keep the cable connected.
 4. Wait for an explicit **Backup completed** result and verify its completion time and latest backup record. See [USB pairing and your first backup](usb-backup.md) for detailed steps and progress explanations.
 5. After success, continue with [Wi-Fi backup](wifi.md), then configure [scheduling](scheduling.md) and [notifications](notifications.md). Protect the three data directories using [Instance backup and recovery](instance-recovery.md).
