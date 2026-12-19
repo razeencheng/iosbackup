@@ -20,12 +20,12 @@ func TestDockerPackageTestWorkflowIsManualAndNonPublishing(t *testing.T) {
 		"actions/checkout":           "3d3c42e5aac5ba805825da76410c181273ba90b1",
 		"docker/build-push-action":   "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
 		"docker/setup-buildx-action": "f87e5991a6d7451dcb8d9637bfbc97413f497069",
-		"docker/setup-qemu-action":   "99012661954931238ded8c8b007157a8430204e1",
 	})
 
 	for _, forbidden := range []string{
-		"docker/login-action", "actions/upload-artifact", "softprops/action-gh-release",
-		"packages: write", "contents: write", "id-token: write", "ghcr.io/",
+		"docker/login-action", "docker/setup-qemu-action", "tonistiigi/binfmt",
+		"actions/upload-artifact", "softprops/action-gh-release",
+		"packages: write", "contents: write", "id-token: write", "ghcr.io/", "push=true",
 	} {
 		if strings.Contains(workflow, forbidden) {
 			t.Fatalf("non-publishing Docker package test contains %q", forbidden)
@@ -36,45 +36,60 @@ func TestDockerPackageTestWorkflowIsManualAndNonPublishing(t *testing.T) {
 	}
 
 	jobs := parseWorkflowJobs(t, workflow)
-	if len(jobs) != 1 || jobs[0].name != "package" {
-		t.Fatalf("Docker package test must contain only the package job, got %#v", jobs)
+	wantJobs := []struct {
+		name     string
+		runsOn   string
+		platform string
+		slug     string
+	}{
+		{name: "package_amd64", runsOn: "ubuntu-24.04", platform: "linux/amd64", slug: "linux-amd64"},
+		{name: "package_arm64", runsOn: "ubuntu-24.04-arm", platform: "linux/arm64", slug: "linux-arm64"},
 	}
-	if got := jobScalar(t, jobs[0], "timeout-minutes"); got != "180" {
-		t.Fatalf("Docker package timeout: got %q, want 180", got)
+	if len(jobs) != len(wantJobs) {
+		t.Fatalf("Docker package test job count: got %d, want %d", len(jobs), len(wantJobs))
 	}
-
 	steps := parseNamedWorkflowSteps(t, workflow)
-	assertStepOrder(t, steps, []string{
-		"Checkout source",
-		"Load validated release metadata",
-		"Set up QEMU",
-		"Set up Docker Buildx",
-		"Build multi-architecture OCI package",
-		"Verify ephemeral OCI package",
-	})
-
-	build := namedStep(t, steps, "Build multi-architecture OCI package")
-	for _, required := range []string{
-		"platforms: linux/amd64,linux/arm64",
-		"push: false",
-		"pull: true",
-		"provenance: false",
-		"sbom: false",
-		"outputs: type=oci,dest=${{ runner.temp }}/iosbackup-multiarch.oci.tar",
-	} {
-		if !hasActiveLine(build, required) {
-			t.Errorf("Docker package build is missing %q", required)
+	for i, want := range wantJobs {
+		job := jobs[i]
+		if job.name != want.name {
+			t.Fatalf("job %d: got %q, want %q", i+1, job.name, want.name)
 		}
-	}
-
-	verify := namedStep(t, steps, "Verify ephemeral OCI package")
-	for _, required := range []string{
-		`archive="$RUNNER_TEMP/iosbackup-multiarch.oci.tar"`,
-		`test -s "$archive"`,
-		`tar -xOf "$archive" index.json | jq -e '.schemaVersion == 2 and (.manifests | length > 0)' >/dev/null`,
-	} {
-		if !hasActiveLine(verify, required) {
-			t.Errorf("OCI package verification is missing %q", required)
+		if got := jobScalar(t, job, "runs-on"); got != want.runsOn {
+			t.Fatalf("job %q runs-on: got %q, want %q", job.name, got, want.runsOn)
+		}
+		if got := jobScalar(t, job, "timeout-minutes"); got != "90" {
+			t.Fatalf("job %q timeout: got %q, want 90", job.name, got)
+		}
+		assertStepOrder(t, job.steps, []string{
+			"Checkout source for " + want.platform,
+			"Load validated release metadata for " + want.platform,
+			"Set up Docker Buildx for " + want.platform,
+			"Validate local-reader tools in " + want.platform + " runtime",
+			"Build " + want.platform + " OCI package",
+			"Verify ephemeral " + want.platform + " OCI package",
+		})
+		build := namedStep(t, steps, "Build "+want.platform+" OCI package")
+		for _, required := range []string{
+			"platforms: " + want.platform,
+			"push: false",
+			"pull: true",
+			"provenance: false",
+			"sbom: false",
+			"outputs: type=oci,dest=${{ runner.temp }}/iosbackup-" + want.slug + ".oci.tar",
+		} {
+			if !hasActiveLine(build, required) {
+				t.Errorf("%s Docker package build is missing %q", want.platform, required)
+			}
+		}
+		verify := namedStep(t, steps, "Verify ephemeral "+want.platform+" OCI package")
+		for _, required := range []string{
+			`archive="$RUNNER_TEMP/iosbackup-` + want.slug + `.oci.tar"`,
+			`test -s "$archive"`,
+			`tar -xOf "$archive" index.json | jq -e '.schemaVersion == 2 and (.manifests | length > 0)' >/dev/null`,
+		} {
+			if !hasActiveLine(verify, required) {
+				t.Errorf("%s OCI package verification is missing %q", want.platform, required)
+			}
 		}
 	}
 }
