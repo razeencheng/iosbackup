@@ -107,6 +107,8 @@ See [Operations](docs/OPERATIONS.md) for detailed troubleshooting.
 
 ## Version history
 
+v1.6.1 makes saving backups into history crash-safe and resumable across restarts, adds system-aware dark mode, speeds up Linux Wi-Fi backups with TCP auto-tuning, brings live backup progress into Onboarding Step 4, enables the Core Remote USB Connector by default, improves failure and host-usbmuxd diagnostics, and fixes unencrypted backup history saves and slow shutdowns when Web UI tabs are open. See the [release notes](CHANGELOG.md#v161).
+
 v1.6.0 introduces the cross-platform Remote USB Connector (`iosbk-connector`), iOS Shortcuts webhook triggers with QR codes, opt-in trusted-device sign-in, a unified UI design system with relative last-backup timestamps, default backup history for new devices, and backup/index/security hardening on Go 1.27.5. See the [release notes](CHANGELOG.md#v160).
 
 v1.5.7 adds self-contained offline Synology DSM 7.2+ `.spk` release packages (`x86_64` and `armv8`) with an interactive install/upgrade wizard, and upgrades the Go toolchain to 1.27.4. See the [release notes](CHANGELOG.md#v157).

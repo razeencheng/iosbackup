@@ -2,6 +2,83 @@
 
 This project follows Semantic Versioning. Release dates and source metadata are frozen in [`release/manifest.env`](release/manifest.env); this file does not duplicate the current release date.
 
+## v1.6.1
+
+### English
+
+**v1.6.1 — Crash-safe & resumable history saving, dark mode, faster Wi-Fi backups, default-on Remote USB Connector, and reliability fixes**
+
+- **Crash-safe, resumable history saving (no more lost transfers on restart)**:
+  - After your iPhone or iPad finishes transferring files, saving that transfer into backup history now **survives container restarts, reboots, and power loss** instead of discarding the finished transfer on startup. Once the server comes back up, saving resumes automatically in the background without needing your device again.
+  - You can pause or retry history saving at any time while following live progress directly in the Web UI, and conflicting backups, deletions, or retention edits are safely blocked until saving finishes.
+  - If a disk fills up, hits an I/O error, or encounters an unsupported cross-filesystem mount during save, existing history points stay protected and the UI offers a safe confirmation flow to discard only the damaged unfinished copy.
+  - Also fixes startup auto-resume stalls, restores auto-resume after re-adding a removed device, and ensures `docker stop` exits immediately even while Web UI tabs are open (no more 10-second shutdown timeout).
+- **Web UI dark mode and live progress in Onboarding Step 4**:
+  - Adds system-aware dark mode with a manual switcher (light / dark / follow system), flash-free page loading, cross-tab sync, and high-contrast styling for QR codes and dialogs.
+  - Onboarding Step 4 now shows live backup progress directly inside the setup wizard, avoids repeated unlock/trust prompts, and supports switching languages on the fly.
+- **Remote USB Connector graduated to Core and enabled by default**:
+  - The Remote USB Connector (`iosbk-connector`) is now a core feature and **works out of the box** (`IOSBK_CONNECTOR_ENABLED=true` by default), so users on VMs, rack NAS boxes, or headless servers can pair iPhones and iPads from a desktop computer without adding extra environment variables first.
+  - Set `IOSBK_CONNECTOR_ENABLED=false` explicitly if you prefer to keep connector endpoints turned off; bilingual manuals for Linux, macOS, and Windows (x64) have been updated accordingly.
+- **Fix unencrypted backups failing at the final history-save step**:
+  - Fixes an issue introduced in `v1.6.0` where unencrypted iOS devices finished transferring files but failed when saving into history (`invalid backup store metadata`).
+  - Startup now automatically cleans up affected unencrypted device metadata left behind by `v1.6.0`; if you recently hit this error on `v1.6.0` and have not restarted yet, check the upgrade notes below first to keep the completed transfer.
+- **Faster Wi-Fi backups, updated device libraries, and clearer failure diagnostics**:
+  - Removes the fixed 128 KiB TCP buffer cap in the underlying Linux device networking layer so the kernel can auto-tune receive windows, improving Wi-Fi backup throughput and stability.
+  - Upgrades `libimobiledevice` with tighter backup client error checks and cleanup, plus an opt-in `IOSBK_BACKUP_DIAG=1` mode for privacy-safe staged handshake diagnostics when troubleshooting tricky connections.
+  - Even under the default `LOG_LEVEL=WARN`, failed backups now log a sanitized summary with exit code, phase, and recognized device errors (such as low device storage `ErrorCode 208` or password mismatch `ErrorCode 207`) without leaking device file paths.
+  - Detects when `/var/run/usbmuxd` is already mounted or held by the host so the bundled `usbmuxd2` stops crashing in a 60-second retry loop, surfaces a clear USB-occupied status, and keeps Wi-Fi backups working normally.
+- **Release automation**: Bumps `softprops/action-gh-release` to `3.0.6` and includes `theme.test.js` in `release.yml`.
+
+### Upgrade notes
+
+- Existing healthy backup stores, pairing records, and configuration files remain compatible with `v1.6.0`; affected `v1.6.0` unencrypted device metadata is repaired automatically on startup.
+- **Keeping failed `v1.6.0` transfers**: If an unencrypted backup already finished transferring files on `v1.6.0` and failed only during history save (`invalid backup store metadata`), follow [Operations — Before restarting or upgrading after a v1.6.0 history failure](docs/OPERATIONS.md#before-restarting-or-upgrading-after-a-v160-history-failure) to copy `work/<tx-id>/<UDID>/` outside the backup root **before** restarting or upgrading.
+- **Do not downgrade while a history save is in progress or paused**: After upgrading to `v1.6.1`, wait for any in-progress or paused background history save to finish before downgrading—versions `<= v1.6.0` delete unfinished history-save directories on startup.
+- **Remote USB Connector is now on by default**: `IOSBK_CONNECTOR_ENABLED` now defaults to `true`. Set `IOSBK_CONNECTOR_ENABLED=false` explicitly if you want to disable it.
+- Existing Docker Compose deployments upgrade with `docker compose pull` and `docker compose up -d`; Synology DSM 7.2+ users can upgrade in place with the `v1.6.1` offline `.spk` package.
+
+### Validation / 验证
+
+- Full CI and release pre-checks passed on Go `1.27.5` (`go vet`, `gofmt`, `gencodes -check`, zero external Go module dependencies, full `go test -count=1 ./...` across all 13 packages, `-race` regression suite, all 19 frontend Node test suites, licensing, public repository, sensitive-content, and release manifest checks).
+- Verified end-to-end on `linux/amd64` Docker with real paired devices across three OS versions (`iOS 18.7.9` unencrypted backup & history save, `iOS 26.7.1` encrypted backup & live password rotation, `iPadOS 27.3` USB & Wi-Fi backups), plus restart/crash/disk-full history-save recovery, dark mode & Onboarding Step 4 UI verification, and immediate `docker stop` shutdown with active Web UI connections.
+
+### 中文
+
+**v1.6.1 — 历史备份保存不怕中断或重启、暗黑模式、Wi-Fi 备份提速、默认开启远程 USB 连接器与多项稳定性修复**
+
+- **历史备份保存不怕中断、重启或断电（告别重启后白传重来）**：
+  - 手机把备份文件传完后，系统在后台整理保存为历史版本的过程中，**不再因容器重启、系统更新或意外断电而丢弃刚传完的备份**；服务重新启动后会自动接着把整理做完，不需要再连手机重传一遍。
+  - 整理期间可以随时暂停或重试，网页顶部会简洁展示实时进度；在整理完成前会自动拦截冲突的备份、删除和保留策略修改，避免破坏数据。
+  - 如果整理时遇到磁盘写满、读写报错或不支持的跨文件系统挂载，已有历史备份会受到保护，界面会清晰提示异常，并提供安全的确认步骤只丢弃受损的未完成副本。
+  - 同时修复了重启自动续接偶发卡死、重新恢复已移除设备后未自动续接整理，以及开着网页时执行 `docker stop` 需要卡满 10 秒超时才退出的问题。
+- **Web 界面暗黑模式与首次向导实时进度**：
+  - 新增暗黑模式，默认跟随系统深浅色自动切换，也可随时手动选择浅色 / 深色 / 跟随系统；加载无白屏闪烁、支持多标签页同步，并优化了二维码与弹窗对比度。
+  - 首次配置向导第 4 步现直接显示实时备份进度，合并去重锁屏与信任授权提示，并支持随时切换中英文。
+- **远程 USB 连接器转为正式核心功能并默认开启**：
+  - 远程 USB 连接器（`iosbk-connector`）已毕业为正式核心功能并**默认开箱即用**（`IOSBK_CONNECTOR_ENABLED` 默认改为 `true`），虚拟机、机柜 NAS 或无 USB 接口的服务器无需再先改环境变量，即可直接用电脑远程帮手机完成配对。
+  - 如不需要该功能，可在环境变量中显式配置 `IOSBK_CONNECTOR_ENABLED=false` 关闭；同步更新了 Linux、macOS 与 Windows（x64）中英文手册。
+- **修复未加密设备传完备份却保存历史失败的问题**：
+  - 修复部分未开启加密的 iOS 设备在 `v1.6.0` 上文件已传完，但最后一步保存历史版本报 `invalid backup store metadata` 失败的问题。
+  - 升级后启动会自动清理 `v1.6.0` 遗留的异常加密标记，无需手动重新配对；如果在 `v1.6.0` 上刚刚遇到该报错且尚未重启，请先按下方「升级须知」保留已传完的副本。
+- **Wi-Fi 备份提速、底层设备库升级与更直观的报错排查**：
+  - 解除底层网络库对 Linux TCP 缓冲区的固定 128 KiB 上限，交由内核自动调优，改善局域网 Wi-Fi 备份传输速率与稳定性。
+  - 升级底层 `libimobiledevice` 并完善备份客户端错误检查与连接清理；排查复杂连机问题时，可按需开启 `IOSBK_BACKUP_DIAG=1` 输出不含个人文件信息的分阶段握手诊断。
+  - 在默认 `LOG_LEVEL=WARN` 日志级别下，备份失败也会直接记录脱敏后的原因摘要（含退出码、阶段与设备报错，如手机空间不足 `ErrorCode 208` 或密码错误 `ErrorCode 207`），无需专门开 `DEBUG` 即可快速排查，且不泄露文件路径。
+  - 自动检测宿主机是否已挂载或占用 `/var/run/usbmuxd`，避免内置 `usbmuxd2` 每 60 秒反复崩溃重启，在界面与日志中给出明确提示，同时保证 Wi-Fi 备份不受影响继续可用。
+- **发布流水线更新**：将 `softprops/action-gh-release` 升级至 `3.0.6`，并在 `release.yml` 中同步纳入 `theme.test.js`。
+
+### 升级须知
+
+- 正常状态下的历史备份库、配对记录与配置文件与 `v1.6.0` 保持兼容；升级启动后会自动清理 `v1.6.0` 遗留的未加密设备异常元数据。
+- **如何保留 `v1.6.0` 传完但保存失败的备份**：如果未加密设备在 `v1.6.0` 上已传完文件、仅在保存历史时报 `invalid backup store metadata`，请务必在**重启或升级前**先按[操作手册：v1.6.0 历史保存失败后，重启或升级前的操作](docs/OPERATIONS.zh-CN.md#v160-历史保存失败后重启或升级前的操作)将 `work/<事务 ID>/<设备 ID>/` 复制到备份目录之外保存。
+- **历史备份仍在整理中时不要降级**：升级到 `v1.6.1` 后，如果界面提示有历史备份正在后台整理或处于暂停待继续状态，请先等它整理完成再降级；`<= v1.6.0` 版本启动时会直接清理未整理完成的临时目录。
+- **远程 USB 连接器现已默认开启**：`IOSBK_CONNECTOR_ENABLED` 默认值已改为 `true`；如需关闭，请显式配置 `IOSBK_CONNECTOR_ENABLED=false`。
+- 已有 Docker Compose 部署继续执行 `docker compose pull` 与 `docker compose up -d` 升级；群晖 DSM 7.2+ 用户可直接使用 `v1.6.1` 离线 `.spk` 套件覆盖升级。
+
+**Related / 关联**: [#56](https://github.com/razeencheng/iosbackup/pull/56), [#59](https://github.com/razeencheng/iosbackup/pull/59), [#61](https://github.com/razeencheng/iosbackup/pull/61), [#64](https://github.com/razeencheng/iosbackup/pull/64), [#65](https://github.com/razeencheng/iosbackup/pull/65), [#68](https://github.com/razeencheng/iosbackup/pull/68), [#69](https://github.com/razeencheng/iosbackup/pull/69), [#70](https://github.com/razeencheng/iosbackup/pull/70), [#72](https://github.com/razeencheng/iosbackup/pull/72), [#76](https://github.com/razeencheng/iosbackup/pull/76), [#78](https://github.com/razeencheng/iosbackup/pull/78).
+
+**Full changelog / 完整变更**: https://github.com/razeencheng/iosbackup/compare/v1.6.0...v1.6.1
+
 ## v1.6.0
 
 ### English
