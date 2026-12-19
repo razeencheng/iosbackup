@@ -386,7 +386,14 @@ func (app *application) statusPoller(ctx context.Context) {
 		default:
 		}
 	}
-	app.refreshPresence()
+	if _, localUSBCandidates, localUSBRetries := app.refreshPresenceForPoller(); len(localUSBCandidates) > 0 || len(localUSBRetries) > 0 {
+		if len(localUSBCandidates) > 0 {
+			app.scheduleLocalUSBPairing(localUSBCandidates)
+		}
+		if len(localUSBRetries) > 0 {
+			app.scheduleLocalUSBValidation(localUSBRetries)
+		}
+	}
 	scheduleDetails()
 	app.broadcastStatus()
 	interval := app.runtimeConfig.PresenceInterval
@@ -401,7 +408,13 @@ func (app *application) statusPoller(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			newOnline := app.refreshPresence()
+			newOnline, localUSBCandidates, localUSBRetries := app.refreshPresenceForPoller()
+			if len(localUSBCandidates) > 0 {
+				app.scheduleLocalUSBPairing(localUSBCandidates)
+			}
+			if len(localUSBRetries) > 0 {
+				app.scheduleLocalUSBValidation(localUSBRetries)
+			}
 			app.mu.RLock()
 			pending := app.connectionRefreshPending
 			app.mu.RUnlock()
@@ -421,21 +434,45 @@ func (app *application) statusPoller(ctx context.Context) {
 // refreshPresence 轻量刷新在线状态与连接类型（不跑 getDeviceInfo）。
 // 返回是否有设备「新上线」（用于触发一次明细刷新）。
 func (app *application) refreshPresence() bool {
+	newOnline, _, _ := app.refreshPresenceForPoller()
+	return newOnline
+}
+
+// refreshPresenceForPoller 刷新在线状态，并返回：
+//   - localUSBCandidates：新上线（含从离线或 Wi-Fi 切换至本地 USB）或尚未完成首次校验（空/unknown）的本地 USB 设备，允许单飞 pair；
+//   - localUSBRetries：处于瞬时失败且退避到期的本地 USB 设备，仅允许单飞 validate（不调用 pair）。
+func (app *application) refreshPresenceForPoller() (bool, []string, []string) {
 	app.mu.RLock()
-	before := make(map[string]bool, len(app.devices))
+	beforeOnline := make(map[string]bool, len(app.devices))
+	beforeLocalUSB := make(map[string]bool, len(app.devices))
 	for udid, d := range app.devices {
-		before[udid] = d.IsOnline
+		beforeOnline[udid] = d.IsOnline
+		beforeLocalUSB[udid] = d.IsOnline && !d.PresenceUnknown && isLocalUSBDevice(d)
 	}
 	app.mu.RUnlock()
 	app.scanConnections(app.rootCtx)
+	now := app.nowTime()
 	app.mu.RLock()
 	defer app.mu.RUnlock()
+	newOnline := false
+	var localUSBCandidates []string
+	var localUSBRetries []string
 	for udid, d := range app.devices {
-		if d.IsOnline && !before[udid] {
-			return true
+		if d.IsOnline && !beforeOnline[udid] {
+			newOnline = true
+		}
+		if d.IsOnline && !d.PresenceUnknown && isLocalUSBDevice(d) {
+			st := app.deviceOperationStates[udid]
+			if !beforeLocalUSB[udid] || st.PairingState == "" || st.PairingState == pairingStateUnknown {
+				localUSBCandidates = append(localUSBCandidates, udid)
+			} else if st.PairingState == pairingStateFailed && isTransientLocalUSBPairingError(st.PairingErrorCode) {
+				if retry, ok := app.usbPairingRetry[udid]; ok && !retry.nextAttempt.IsZero() && !now.Before(retry.nextAttempt) {
+					localUSBRetries = append(localUSBRetries, udid)
+				}
+			}
 		}
 	}
-	return false
+	return newOnline, localUSBCandidates, localUSBRetries
 }
 
 // registerActiveDeviceCommand 登记可由在线状态监控取消的长设备命令。
@@ -501,12 +538,15 @@ func (app *application) applyPresenceSnapshotValid(online, networkOnline map[str
 		if app.isDeviceRemovedUnsafe(udid) {
 			delete(app.devices, udid)
 			delete(app.devicePresenceMissingSince, udid)
+			delete(app.usbPairingCheckedGen, udid)
+			delete(app.usbPairingRetry, udid)
 			continue
 		}
 		if app.deviceRemovalPending[udid] {
 			continue
 		}
 		if d, ok := app.devices[udid]; ok {
+			wasLocalUSB := d.IsOnline && isLocalUSBDevice(d)
 			if !d.IsOnline {
 				newOnline = true
 				presenceNotifications = append(presenceNotifications, pendingPresenceNotification{udid: udid, name: d.Name, online: true})
@@ -516,6 +556,10 @@ func (app *application) applyPresenceSnapshotValid(online, networkOnline map[str
 			d.LastSeen = now
 			d.Connection = od.Connection
 			d.remoteConnection = od.remoteConnection
+			if wasLocalUSB && !isLocalUSBDevice(d) {
+				delete(app.usbPairingCheckedGen, udid)
+				delete(app.usbPairingRetry, udid)
+			}
 		} else {
 			d := &device{UDID: udid, IsOnline: true, Connection: od.Connection, LastSeen: now, remoteConnection: od.remoteConnection}
 			var savedName string
@@ -555,6 +599,8 @@ func (app *application) applyPresenceSnapshotValid(online, networkOnline map[str
 		if known && !listed && d.IsOnline {
 			if connTypeFromDesc(d.Connection) != connectTypeNetwork {
 				d.IsOnline = false
+				delete(app.usbPairingCheckedGen, udid)
+				delete(app.usbPairingRetry, udid)
 				presenceNotifications = append(presenceNotifications, pendingPresenceNotification{udid: udid, name: d.Name, online: false})
 				delete(app.devicePresenceMissingSince, udid)
 			} else if since, tracked := app.devicePresenceMissingSince[udid]; !tracked {
@@ -632,10 +678,17 @@ func (app *application) refreshDetails() {
 	copies := make([]device, 0, len(app.devices))
 	epochs := make(map[string]uint64)
 	for _, d := range app.devices {
-		if d.IsOnline && !d.PresenceUnknown {
-			copies = append(copies, *d)
-			epochs[d.UDID] = app.connectionEpochUnsafe(d)
+		if !d.IsOnline || d.PresenceUnknown {
+			continue
 		}
+		state := app.deviceOperationStates[d.UDID].PairingState
+		if isLocalUSBDevice(d) && state != pairingStatePaired {
+			// 本地 USB 设备未确认 paired 前跳过需要 lockdownd 握手的 ideviceinfo，
+			// 杜绝未配对或锁屏设备每 30 秒触发隐式配对/信任弹窗风暴；Wi-Fi/远端设备不设此门禁。
+			continue
+		}
+		copies = append(copies, *d)
+		epochs[d.UDID] = app.connectionEpochUnsafe(d)
 	}
 	app.mu.RUnlock()
 	for i := range copies {

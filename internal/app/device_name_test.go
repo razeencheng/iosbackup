@@ -129,6 +129,7 @@ func TestDeviceNameBackupCompletionPersistsOnlyKnownNames(t *testing.T) {
 				switch update {
 				case "details":
 					want = udid
+					app.deviceOperationStates[udid] = deviceOperationState{PairingState: pairingStatePaired}
 					app.cmdRunner = deviceNameRunner(want, nil)
 					app.refreshDetails()
 				case "scheduler":

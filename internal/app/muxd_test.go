@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -250,59 +251,127 @@ func TestRunIdeviceCmdSocketInjection(t *testing.T) {
 	})
 }
 
-func TestUsbmuxd2WiFiBackendNetworkListUsesDefaultSocket(t *testing.T) {
-	cfg, err := loadRuntimeConfig(mapEnv(map[string]string{
-		"IOSBK_WIFI_BACKEND": "usbmuxd2",
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := newApplicationWithRuntime(context.Background(), cfg)
-	runner := &mockRunner{outputFn: func(name string, args []string, env []string) ([]byte, error) {
-		return nil, nil
-	}}
-	app.cmdRunner = runner.run
+// ---- TestSubprocessEnvIsolationStripsInheritedUSBMuxdSocketAndDiag (M2) ----
 
-	app.listDevicesFromBothSockets()
+func TestSubprocessEnvIsolationStripsInheritedUSBMuxdSocketAndDiag(t *testing.T) {
+	t.Setenv("USBMUXD_SOCKET_ADDRESS", "192.0.2.99:27015")
+	t.Setenv("OPENSSL_CONF", "/tmp/inherited-openssl.cnf")
+	t.Setenv("IOSBK_BACKUP_DIAG", "1")
+	t.Setenv("IOSBK_BACKUP_ACTIVITY", "1")
+	t.Setenv("RUST_LOG", "debug")
 
-	foundNetworkQuery := false
-	for _, call := range runner.allCalls() {
-		if !strings.HasSuffix(call.name, "idevice_id") || !argsHas(call.args, "-n") {
-			continue
+	app := newApplication()
+	app.remoteSocketPath = "/tmp/iosbk-remote-env-test"
+
+	t.Run("launchMux剥离继承socket和诊断变量", func(t *testing.T) {
+		var launched []*envCaptureMuxProc
+		app.muxProcFactory = func(ctx context.Context, name string, args ...string) muxProcess {
+			p := &envCaptureMuxProc{fakeMuxProc: fakeMuxProc{ctx: ctx, released: make(chan struct{})}}
+			launched = append(launched, p)
+			return p
 		}
-		foundNetworkQuery = true
-		if envHas(call.env, "USBMUXD_SOCKET_ADDRESS") {
-			t.Fatalf("usbmuxd2 Wi-Fi 网络列表必须走默认 socket，env=%v", call.env)
+		app.launchMux(context.Background(), cmdUSBMuxd)
+		app.launchMux(context.Background(), cmdNetmuxd)
+
+		for idx, label := range []string{"usbmuxd", "netmuxd"} {
+			env := launched[idx].env
+			for _, forbidden := range []string{"USBMUXD_SOCKET_ADDRESS", "IOSBK_BACKUP_DIAG", "IOSBK_BACKUP_ACTIVITY", "OPENSSL_CONF"} {
+				if envHas(env, forbidden) {
+					t.Errorf("%s 不应继承 %s: %v", label, forbidden, env)
+				}
+			}
 		}
-	}
-	if !foundNetworkQuery {
-		t.Fatal("缺少 idevice_id -l -n 网络列表查询")
-	}
-}
+		if envHas(launched[0].env, "RUST_LOG") {
+			t.Errorf("usbmuxd 不应继承 RUST_LOG: %v", launched[0].env)
+		}
+		if got := envGet(launched[1].env, "RUST_LOG"); got != "netmuxd=warn" {
+			t.Errorf("netmuxd RUST_LOG=%q, want netmuxd=warn", got)
+		}
+	})
 
-func TestUsbmuxd2WiFiBackendDoesNotLaunchNetmuxd(t *testing.T) {
-	cfg, err := loadRuntimeConfig(mapEnv(map[string]string{
-		"IOSBK_WIFI_BACKEND": "usbmuxd2",
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := newApplicationWithRuntime(context.Background(), cfg)
-	launched := make(chan string, 1)
-	app.muxProcFactory = func(ctx context.Context, name string, args ...string) muxProcess {
-		launched <- name
-		return &fakeMuxProc{ctx: ctx, released: make(chan struct{})}
-	}
-	defer app.StopNetmuxd()
+	t.Run("三通道ideviceCommand严格隔离socket与诊断变量", func(t *testing.T) {
+		usbDev := usbDevice("USB-ISO")
+		wifiDev := networkDevice("WIFI-ISO")
+		remoteDev := &device{UDID: "REMOTE-ISO", Connection: connectionTypeDesc(connectTypeUSB), remoteConnection: true}
 
-	if err := app.StartNetmuxd(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case name := <-launched:
-		t.Fatalf("usbmuxd2 Wi-Fi 模式不应启动 netmuxd，实际启动 %s", name)
-	case <-time.After(20 * time.Millisecond):
-	}
+		_, cancel1, usbArgs, usbEnv := app.ideviceCommand(context.Background(), cmdKindShort, usbDev, nil, cmdIdeviceInfo, []string{"-k", "DeviceName"})
+		defer cancel1()
+		if argsHas(usbArgs, "-n") || envHas(usbEnv, "USBMUXD_SOCKET_ADDRESS") || envHas(usbEnv, "OPENSSL_CONF") || envHas(usbEnv, "IOSBK_BACKUP_DIAG") || envHas(usbEnv, "IOSBK_BACKUP_ACTIVITY") {
+			t.Fatalf("本地 USB 命令环境或参数泄漏: args=%v env=%v", usbArgs, usbEnv)
+		}
+
+		_, cancel2, wifiArgs, wifiEnv := app.ideviceCommand(context.Background(), cmdKindShort, wifiDev, nil, cmdIdeviceInfo, []string{"-k", "DeviceName"})
+		defer cancel2()
+		if !argsHas(wifiArgs, "-n") || envGet(wifiEnv, "USBMUXD_SOCKET_ADDRESS") != netmuxdAddr || envGet(wifiEnv, "OPENSSL_CONF") != opensslConfPath || envHas(wifiEnv, "IOSBK_BACKUP_DIAG") || envHas(wifiEnv, "IOSBK_BACKUP_ACTIVITY") {
+			t.Fatalf("Wi-Fi 命令环境或参数异常: args=%v env=%v", wifiArgs, wifiEnv)
+		}
+
+		_, cancel3, remArgs, remEnv := app.ideviceCommand(context.Background(), cmdKindShort, remoteDev, nil, cmdIdeviceInfo, []string{"-k", "DeviceName"})
+		defer cancel3()
+		if argsHas(remArgs, "-n") || envGet(remEnv, "USBMUXD_SOCKET_ADDRESS") != "UNIX:/tmp/iosbk-remote-env-test" || envHas(remEnv, "OPENSSL_CONF") || envHas(remEnv, "IOSBK_BACKUP_DIAG") || envHas(remEnv, "IOSBK_BACKUP_ACTIVITY") {
+			t.Fatalf("远端 USB 命令环境或参数异常: args=%v env=%v", remArgs, remEnv)
+		}
+	})
+
+	t.Run("三通道backupCommandEnv正确隔离socket并仅在备份命令注入诊断变量", func(t *testing.T) {
+		usbEnv := app.backupCommandEnv(usbDevice("USB-BK"))
+		if envHas(usbEnv, "USBMUXD_SOCKET_ADDRESS") || envHas(usbEnv, "OPENSSL_CONF") {
+			t.Fatalf("本地 USB 备份不应继承外部 socket=%q 或 OPENSSL_CONF=%q", envGet(usbEnv, "USBMUXD_SOCKET_ADDRESS"), envGet(usbEnv, "OPENSSL_CONF"))
+		}
+		if envGet(usbEnv, "IOSBK_BACKUP_DIAG") != "1" || envGet(usbEnv, "IOSBK_BACKUP_ACTIVITY") != "1" {
+			t.Fatalf("本地 USB 备份应注入诊断开关: %v", usbEnv)
+		}
+
+		wifiEnv := app.backupCommandEnv(networkDevice("WIFI-BK"))
+		if envGet(wifiEnv, "USBMUXD_SOCKET_ADDRESS") != netmuxdAddr || envGet(wifiEnv, "OPENSSL_CONF") != opensslConfPath {
+			t.Fatalf("Wi-Fi 备份应指向 netmuxd 并带 OPENSSL_CONF: %v", wifiEnv)
+		}
+
+		remEnv := app.backupCommandEnv(&device{UDID: "REM-BK", Connection: connectionTypeDesc(connectTypeUSB), remoteConnection: true})
+		if envGet(remEnv, "USBMUXD_SOCKET_ADDRESS") != "UNIX:/tmp/iosbk-remote-env-test" || envHas(remEnv, "OPENSSL_CONF") {
+			t.Fatalf("远端 USB 备份应指向 remote bridge 且不带 OPENSSL_CONF: %v", remEnv)
+		}
+	})
+
+	t.Run("scanConnection剥离继承socket和诊断变量", func(t *testing.T) {
+		runner := &mockRunner{}
+		app.cmdRunner = runner.run
+		app.scanConnection(context.Background(), connectionUSB, false)
+		call, ok := runner.lastCall()
+		if !ok {
+			t.Fatal("未捕获 USB 列表查询")
+		}
+		if envHas(call.env, "USBMUXD_SOCKET_ADDRESS") || envHas(call.env, "OPENSSL_CONF") || envHas(call.env, "IOSBK_BACKUP_DIAG") || envHas(call.env, "IOSBK_BACKUP_ACTIVITY") {
+			t.Fatalf("USB 扫描不应继承外部 socket/OPENSSL_CONF 或备份诊断变量: %v", call.env)
+		}
+	})
+
+	t.Run("powerAssertion与add_device正确剥离继承变量并按需覆写", func(t *testing.T) {
+		paEnv := powerAssertionCommandEnv(netmuxdEnvVars())
+		if envGet(paEnv, "USBMUXD_SOCKET_ADDRESS") != netmuxdAddr || envGet(paEnv, "OPENSSL_CONF") != opensslConfPath {
+			t.Fatalf("powerAssertion 应指向 netmuxd 并带指定 OPENSSL_CONF: %v", paEnv)
+		}
+		if envHas(paEnv, "IOSBK_BACKUP_DIAG") || envHas(paEnv, "IOSBK_BACKUP_ACTIVITY") {
+			t.Fatalf("powerAssertion 不应继承备份诊断变量: %v", paEnv)
+		}
+
+		app.reachProbe = func(string) (bool, string) { return true, "" }
+		var addEnv []string
+		app.cmdRunner = func(_ context.Context, bin string, _ []string, env []string) ([]byte, error) {
+			if bin == cmdAddDevice {
+				addEnv = append([]string(nil), env...)
+				return []byte("Success"), nil
+			}
+			return nil, nil
+		}
+		if err := app.callAddDeviceContext(context.Background(), "ISO-ADD-001", "192.0.2.42"); err != nil {
+			t.Fatalf("callAddDeviceContext failed: %v", err)
+		}
+		if envGet(addEnv, "USBMUXD_SOCKET_ADDRESS") != netmuxdAddr || envGet(addEnv, "OPENSSL_CONF") != opensslConfPath ||
+			envHas(addEnv, "IOSBK_BACKUP_DIAG") || envHas(addEnv, "IOSBK_BACKUP_ACTIVITY") {
+			t.Fatalf("add_device 环境隔离异常: %v", addEnv)
+		}
+	})
 }
 
 // ---- TestRunIdeviceCmdOpenSSLConf ----
@@ -707,7 +776,7 @@ func TestDeviceMerge(t *testing.T) {
 			if !strings.HasSuffix(call.name, "idevice_id") {
 				continue
 			}
-			// usbmuxd2 的调用（无 USBMUXD_SOCKET_ADDRESS）
+			// usbmuxd 的调用（无 USBMUXD_SOCKET_ADDRESS）
 			if envHas(call.env, "USBMUXD_SOCKET_ADDRESS") {
 				continue
 			}
@@ -1064,7 +1133,7 @@ func TestNetmuxdLaunchIncludesDisableUSB(t *testing.T) {
 		}
 	}
 
-	// 验证 --disable-usb 参数存在，确保 USB 职责由 usbmuxd2 独占
+	// 验证 --disable-usb 参数存在，确保 USB 职责由 usbmuxd 独占
 	hasDisableUSB := false
 	for _, arg := range capturedArgs {
 		if arg == "--disable-usb" {
@@ -1257,7 +1326,7 @@ func TestHandleRestartRestartsBothDaemons(t *testing.T) {
 		t.Fatalf("应 200，得到 %d", rr.Code)
 	}
 
-	// 等 usbmuxd2 与 netmuxd 两个守护都被（重新）拉起
+	// 等 usbmuxd 与 netmuxd 两个守护都被（重新）拉起
 	waitFor(t, func() bool {
 		lmu.Lock()
 		defer lmu.Unlock()
@@ -1321,5 +1390,62 @@ func TestHandleSaveConfigDoesNotPublishOnDiskFailure(t *testing.T) {
 	app.mu.RUnlock()
 	if got != old.BackupInterval {
 		t.Fatalf("落盘失败不得发布内存状态，原值 %d，得到 %d", old.BackupInterval, got)
+	}
+}
+
+func TestUSBMuxDExactArgv(t *testing.T) {
+	tests := []struct {
+		name    string
+		verbose bool
+		want    []string
+	}{
+		{name: "default_quiet_no_preflight", verbose: false, want: []string{"-p"}},
+		{name: "debug_verbose_no_preflight", verbose: true, want: []string{"-p", "-v"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newApplication()
+			app.watchdogBaseDelay = time.Millisecond
+			app.runtimeConfig.USBMuxdVerbose = tc.verbose
+
+			var (
+				mu       sync.Mutex
+				gotName  string
+				gotArgs  []string
+				launched bool
+			)
+			app.muxProcFactory = func(ctx context.Context, name string, args ...string) muxProcess {
+				mu.Lock()
+				gotName = name
+				gotArgs = append([]string(nil), args...)
+				launched = true
+				mu.Unlock()
+				return &fakeMuxProc{ctx: ctx}
+			}
+
+			if err := app.StartUSBMuxD(); err != nil {
+				t.Fatalf("StartUSBMuxD() failed: %v", err)
+			}
+			defer app.StopUSBMuxD()
+
+			waitFor(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return launched
+			}, time.Second)
+
+			mu.Lock()
+			name := gotName
+			args := append([]string(nil), gotArgs...)
+			mu.Unlock()
+
+			if name != cmdUSBMuxd {
+				t.Fatalf("launched binary = %q, want %q", name, cmdUSBMuxd)
+			}
+			if !slices.Equal(args, tc.want) {
+				t.Fatalf("usbmuxd argv = %#v, want exact %#v", args, tc.want)
+			}
+		})
 	}
 }

@@ -15,7 +15,7 @@ type deviceStatus struct {
 }
 
 // getOnlineDevicesWithStatus 通过双 socket 查询获取在线设备状态（USB 优先）。
-// USB 列表来自 usbmuxd2 默认 socket（不加 -n）；网络列表来自 netmuxd socket（-l -n）。
+// USB 列表来自 usbmuxd 默认 socket（不加 -n）；网络列表来自 netmuxd socket（-l -n）。
 func (app *application) getOnlineDevicesWithStatus() map[string]*deviceStatus {
 	usbList, netList := app.listDevicesFromBothSockets()
 	merged := mergeDeviceLists(usbList, netList)

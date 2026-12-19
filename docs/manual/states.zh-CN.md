@@ -6,7 +6,7 @@
 
 ## 连接服务状态
 
-连接服务状态按 USB 和 Wi-Fi 分别显示；共用 usbmuxd2 时两者反映同一服务。下表说明服务状态及相应处理方式。
+连接服务状态按 USB（内置 `usbmuxd`）和 Wi-Fi（内置 `netmuxd`）分别显示且互相独立。下表说明服务状态及相应处理方式。
 
 | 提示 | 含义 | 下一步 |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 正在恢复 | 已取得重启独占权，正在重启和验证服务 | 等待实际枚举、注册和配对验证 |
 | 恢复失败，稍后重试 | 重启后的协议查询未成功 | 按提示等待退避，记录错误附近的日志 |
 | 自动恢复失败 / 需要人工处理 | 已达到恢复额度或设备工具无法执行 | 检查服务日志和安装，任务空闲后可手动重启 |
-| USB 连接服务已停用（`/var/run/usbmuxd` 被占用） | `/var/run/usbmuxd` 已被外部挂载或宿主机进程占用；本地 USB 进入降级，默认 `netmuxd` 后端下的 Wi-Fi 与远程连接器不受影响（若使用 `IOSBK_WIFI_BACKEND=usbmuxd2`，Wi-Fi 会一并降级） | 移除外部 `/var/run/usbmuxd` 挂载或停止宿主机 `usbmuxd` 后重启连接服务或重建容器 |
+| USB 连接服务已停用（`/var/run/usbmuxd` 被占用） | `/var/run/usbmuxd` 已被外部挂载或宿主机进程占用；本地 USB 进入降级，Wi-Fi（`netmuxd`）与远程连接器不受影响 | 移除外部 `/var/run/usbmuxd` 挂载或停止宿主机 `usbmuxd` 后重启连接服务或重建容器 |
 
 查询失败时保留设备名称和备份信息，在线标记变为未知，并暂停接纳受影响的新设备操作；服务故障本身不证明手机已拔出。服务查询、设备信任和备份结果分别验证，成功重启不会自动重跑失败备份。API/SSE 的 `connection_services` 描述服务状态，`presence_known=false` 表示设备在线状态未经确认；不要单独使用缓存的 `online` 布尔值判断。
 
@@ -80,7 +80,7 @@
 | `backup_stopped_by_user` | 用户停止了本次任务 | 准备好后再次备份，或点击恢复自动计划链接 |
 | `storage_unavailable` | 工具报空间不足、只读或权限不足 | 检查备份挂载的容量、inode、写权限 |
 | `device_locked` | 工具报告锁屏/密码提示 | 在手机上按提示输入锁屏密码，或解锁后确认信任 |
-| `socket_occupied` | `/var/run/usbmuxd` 被外部挂载或宿主机进程占用，内置 `usbmuxd2` 未启动 | 移除外部 socket 挂载或停止宿主机 `usbmuxd` 后重启连接服务或重建容器 |
+| `socket_occupied` | `/var/run/usbmuxd` 被外部挂载或宿主机进程占用，内置 `usbmuxd` 未启动 | 移除外部 socket 挂载或停止宿主机 `usbmuxd` 后重启连接服务或重建容器 |
 | `backup_failed` | 其他备份失败 | 查看同一任务的 `WARN` 级 `event=backup.failed` 摘要及附近日志，保留首个错误 |
 | `mobilebackup2 (-4)` | 设备备份通道接收失败；错误本身不能证明根因 | 检查连接和手机状态，做 USB 对照 |
 | `mobilebackup2 (-256)` | 未映射的备份通道错误（如连接异常关闭/EOF）；仅在会话仍停在授权等待时中止，才归为 `device_locked` | 先看手机是否停在密码/信任提示，按提示解锁后重试；若已进入传输阶段，查看日志并做 USB 对照 |

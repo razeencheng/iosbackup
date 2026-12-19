@@ -99,9 +99,9 @@ third_party/licenses/BSD-1-Clause.txt
 third_party/licenses/BSD-2-Clause.txt
 third_party/licenses/BSD-3-Clause.txt
 third_party/licenses/CC0-1.0.txt
+third_party/licenses/GPL-3.0.txt
 third_party/licenses/ISC.txt
 third_party/licenses/LGPL-2.1.txt
-third_party/licenses/LGPL-3.0.txt
 third_party/licenses/LLVM-exception.txt
 third_party/licenses/MIT.txt
 third_party/licenses/MIT-0.txt
@@ -117,7 +117,7 @@ third_party/patches/libimobiledevice/backup-handshake-diagnostics.patch
 third_party/patches/netmuxd/heartbeat-reconnect-after-sleep.patch
 third_party/patches/netmuxd/observability.patch
 third_party/patches/netmuxd/restore-helper-binaries.patch
-third_party/patches/usbmuxd2/client-disconnect-exception.patch
+third_party/patches/usbmuxd/lockdown-private-permissions-and-atomic-write.patch
 EOF
 }
 

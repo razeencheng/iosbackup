@@ -34,7 +34,7 @@ func (d *device) applyNameFallback(savedName string) {
 // loadPairedDevices 从lockdown目录加载已配对的设备（不获取锁，假设调用者已持有锁）
 func (app *application) loadPairedDevices() map[string]*device {
 	pairedDevices := make(map[string]*device)
-	lockdownDir := dirLockdown
+	lockdownDir := app.lockdownPath()
 
 	// 读取lockdown目录
 	files, err := os.ReadDir(lockdownDir)
@@ -44,34 +44,41 @@ func (app *application) loadPairedDevices() map[string]*device {
 	}
 
 	for _, file := range files {
-		if !file.IsDir() && strings.HasSuffix(file.Name(), ".plist") {
-			// 从文件名提取UDID（去掉.plist后缀）
-			udid := strings.TrimSuffix(file.Name(), ".plist")
-
-			if udid == "SystemConfiguration" {
-				continue
-			}
-
-			// 创建离线设备
-			device := &device{
-				UDID:         udid,
-				DeviceType:   "iPhone",
-				Connection:   "offline",
-				IsOnline:     false,
-				BatteryLevel: 0,
-				IsCharging:   false,
-				LastBackup:   time.Time{}, // 零值时间
-			}
-
-			// 尝试从已有配置中获取设备名称
-			if config, exists := app.configs[udid]; exists {
-				device.Name = config.Name
-				device.LastBackup = config.LastBackup
-			}
-			device.applyNameFallback("")
-
-			pairedDevices[udid] = device
+		name := file.Name()
+		// 忽略点前缀临时文件、目录、非 .plist 文件与空文件，避免把残留临时文件扫成幽灵设备。
+		if file.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".plist") {
+			continue
 		}
+		info, infoErr := file.Info()
+		if infoErr != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			continue
+		}
+		// 从文件名提取UDID（去掉.plist后缀）
+		udid := strings.TrimSuffix(name, ".plist")
+
+		if udid == "" || udid == "SystemConfiguration" {
+			continue
+		}
+
+		// 创建离线设备
+		device := &device{
+			UDID:         udid,
+			DeviceType:   "iPhone",
+			Connection:   "offline",
+			IsOnline:     false,
+			BatteryLevel: 0,
+			IsCharging:   false,
+			LastBackup:   time.Time{}, // 零值时间
+		}
+
+		// 尝试从已有配置中获取设备名称
+		if config, exists := app.configs[udid]; exists {
+			device.Name = config.Name
+			device.LastBackup = config.LastBackup
+		}
+		device.applyNameFallback("")
+
+		pairedDevices[udid] = device
 	}
 
 	return pairedDevices
@@ -102,6 +109,12 @@ func isNetworkConnection(connectionDesc string) bool {
 
 // RefreshDevices 刷新设备列表
 func (app *application) RefreshDevices() error {
+	return app.refreshDevices(false)
+}
+
+// refreshDevices 刷新设备列表；recovery=true（连接恢复自动刷新）跳过同代次已校验过的本地 USB 设备，
+// 防止启动/多后端异常时重复触发本地 USB 配对风暴。
+func (app *application) refreshDevices(recovery bool) error {
 	release, err := app.beginConnectionTask(nil)
 	if err != nil {
 		return err
@@ -118,13 +131,19 @@ func (app *application) RefreshDevices() error {
 		if app.isDeviceRemovedUnsafe(udid) || app.deviceRemovalPending[udid] {
 			continue
 		}
-		if app.devices[udid] == nil {
+		wasOnline := false
+		if existing := app.devices[udid]; existing == nil {
 			app.devices[udid] = d
+		} else {
+			wasOnline = existing.IsOnline
 		}
-		state := app.deviceOperationStates[udid]
-		if state.PairingState == "" || state.PairingState == pairingStateUnknown {
-			state.PairingState = pairingStatePaired
-			app.deviceOperationStates[udid] = state
+		// 仅对离线且已有本地配对记录的设备展示已配对；在线设备将在下方经 idevicepair validate 实测确认。
+		if !wasOnline {
+			state := app.deviceOperationStates[udid]
+			if state.PairingState == "" || state.PairingState == pairingStateUnknown {
+				state.PairingState = pairingStatePaired
+				app.deviceOperationStates[udid] = state
+			}
 		}
 	}
 	app.mu.Unlock()
@@ -138,11 +157,15 @@ func (app *application) RefreshDevices() error {
 	}
 	app.mu.RUnlock()
 	for _, d := range queue {
+		if isLocalUSBDevice(&d) {
+			app.runLocalUSBPairingInTask(d, generation, true, recovery)
+			continue
+		}
 		app.pairDeviceAndUpdateInfoInTask(d, generation)
 	}
 	app.mu.RLock()
 	_, _, valid := app.connectionListsUnsafe()
-	usbDegraded := app.usbMuxConflict && !app.usesUSBMuxd2WiFi()
+	usbDegraded := app.usbMuxConflict
 	app.mu.RUnlock()
 	if (!valid[0] && !usbDegraded) || !valid[1] {
 		return errConnectionUnavailable
@@ -168,16 +191,22 @@ func (app *application) pairDeviceAndUpdateInfoInTask(device device, generation 
 	if blocked {
 		return
 	}
-	// 先尝试配对
-	app.pairDeviceInTask(&device)
+	// 先尝试配对；对本地 USB 设备，仅当确认 paired 后才执行需要加密会话的 ideviceinfo，
+	// 避免锁屏/待信任期重复握手；Wi-Fi 与远端设备不发起配对，保留原有明细读取路径。
+	if state := app.pairDeviceInTask(&device); isLocalUSBDevice(&device) && state != pairingStatePaired {
+		return
+	}
 
 	// 配对完成后重新获取设备信息
 	nameRead := app.getDeviceInfoInTask(&device)
+	app.applyDeviceDetailsUpdate(device, nameRead, generation, true, epoch)
+}
 
-	// 更新配置中的设备名称
+func (app *application) applyDeviceDetailsUpdate(device device, nameRead bool, generation uint64, checkGeneration bool, epoch uint64) {
 	var needSaveConfig bool
 	app.mu.Lock()
-	if app.deviceRefreshGeneration == generation && app.connectionEpochUnsafe(&device) == epoch {
+	genOK := !checkGeneration || app.deviceRefreshGeneration == generation
+	if genOK && app.connectionEpochUnsafe(&device) == epoch {
 		if current, exists := app.devices[device.UDID]; exists && current.Connection == device.Connection && current.remoteConnection == device.remoteConnection {
 			current.Name = device.Name
 			current.nameIsFallback = device.nameIsFallback
@@ -187,7 +216,7 @@ func (app *application) pairDeviceAndUpdateInfoInTask(device device, generation 
 		}
 	}
 	if config, exists := app.configs[device.UDID]; exists &&
-		app.deviceRefreshGeneration == generation && app.connectionEpochUnsafe(&device) == epoch &&
+		genOK && app.connectionEpochUnsafe(&device) == epoch &&
 		config.RemovedAt == nil &&
 		!app.deviceRemovalPending[device.UDID] {
 		if name := device.knownName(); nameRead && name != "" && config.Name != name {

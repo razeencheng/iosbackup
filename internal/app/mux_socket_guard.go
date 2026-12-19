@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -14,11 +16,13 @@ import (
 
 const (
 	defaultUSBMuxdSocketPath    = "/var/run/usbmuxd"
+	defaultUSBMuxdPIDFilePath   = "/var/run/usbmuxd.pid"
 	connectionErrSocketOccupied = "socket_occupied"
 	usbSocketProbeDialTimeout   = 500 * time.Millisecond
 )
 
 var errUSBMuxSocketOccupied = errors.New("usb connection socket is occupied by an external mount or daemon")
+var errUSBMuxdStopping = errors.New("previous bundled usbmuxd instance is still stopping")
 
 type usbSocketConflictKind string
 
@@ -26,16 +30,18 @@ const (
 	usbSocketConflictNone           usbSocketConflictKind = ""
 	usbSocketConflictMountPoint     usbSocketConflictKind = "mount_point"
 	usbSocketConflictActiveListener usbSocketConflictKind = "active_listener"
+	usbSocketConflictPIDLock        usbSocketConflictKind = "pid_lock"
 	usbSocketConflictUnexpectedType usbSocketConflictKind = "unexpected_file_type"
 	usbSocketConflictInspectFailed  usbSocketConflictKind = "inspect_failed"
 )
 
-// usbSocketProbeResult 描述启动内置 usbmuxd2 前对目标 socket 路径的归属检查结果。
+// usbSocketProbeResult 描述启动内置 usbmuxd 前对目标 socket 与 pidfile 锁的归属检查结果。
 type usbSocketProbeResult struct {
-	Conflict    usbSocketConflictKind
-	Detail      string
-	RemoveStale bool
-	staleInfo   os.FileInfo
+	Conflict           usbSocketConflictKind
+	Detail             string
+	RemoveStale        bool
+	OwnProcessStopping bool
+	staleInfo          os.FileInfo
 }
 
 func (app *application) usbMuxSocketPath() string {
@@ -45,8 +51,28 @@ func (app *application) usbMuxSocketPath() string {
 	return defaultUSBMuxdSocketPath
 }
 
+func (app *application) usbMuxPIDFile(socketPath string) string {
+	if app.usbPIDFilePath != "" {
+		return app.usbPIDFilePath
+	}
+	if socketPath == defaultUSBMuxdSocketPath {
+		return defaultUSBMuxdPIDFilePath
+	}
+	return filepath.Join(filepath.Dir(socketPath), "usbmuxd.pid")
+}
+
+func (app *application) readUSBMountInfo() ([]byte, error) {
+	if app.readMountInfo != nil {
+		return app.readMountInfo()
+	}
+	if runtime.GOOS != "linux" {
+		return nil, nil
+	}
+	return os.ReadFile("/proc/self/mountinfo")
+}
+
 func (app *application) shouldGuardUSBMuxSocket() bool {
-	return app.usbSocketGuard != nil || app.muxProcFactory == nil || app.usbSocketPath != ""
+	return app.usbSocketGuard != nil || app.muxProcFactory == nil || app.usbSocketPath != "" || app.usbPIDFilePath != "" || app.readMountInfo != nil
 }
 
 func (app *application) probeUSBMuxSocket(ctx context.Context) (string, usbSocketProbeResult, []byte) {
@@ -54,8 +80,18 @@ func (app *application) probeUSBMuxSocket(ctx context.Context) (string, usbSocke
 	if app.usbSocketGuard != nil {
 		return socketPath, app.usbSocketGuard(ctx, socketPath), nil
 	}
-	mountinfo, _ := os.ReadFile("/proc/self/mountinfo")
-	return socketPath, inspectUSBMuxdSocket(ctx, socketPath, mountinfo), mountinfo
+	mountinfo, err := app.readUSBMountInfo()
+	if err != nil {
+		return socketPath, usbSocketProbeResult{
+			Conflict: usbSocketConflictInspectFailed,
+			Detail:   fmt.Sprintf("read mountinfo failed: %v", err),
+		}, nil
+	}
+	app.mu.RLock()
+	ownChildPID := app.usbMuxChildPID
+	app.mu.RUnlock()
+	pidPath := app.usbMuxPIDFile(socketPath)
+	return socketPath, inspectUSBMuxdSocketAndPID(ctx, socketPath, pidPath, mountinfo, ownChildPID), mountinfo
 }
 
 // isExactMountPoint 检查 mountinfo 中是否存在与 target 精确匹配的挂载点，
@@ -85,7 +121,7 @@ func isExactMountPoint(mountinfo []byte, target string) bool {
 	return false
 }
 
-// inspectUSBMuxdSocket 在不破坏外部 socket 的前提下判断路径是否可由内置 usbmuxd2 接管：
+// inspectUSBMuxdSocket 在不破坏外部 socket 的前提下判断路径是否可由内置 usbmuxd 接管：
 // 1) 单文件精确挂载点 → 绝不 unlink，直接判定冲突；
 // 2) 不存在 → 允许创建；非 unix socket 类型（如目录/普通文件/符号链接）→ 判定冲突；
 // 3) 已有活跃监听者（Dial 成功）→ 判定冲突；
@@ -152,6 +188,96 @@ func inspectUSBMuxdSocket(ctx context.Context, path string, mountinfo []byte) us
 	}
 }
 
+// inspectUSBMuxdPIDFile 在不修改或删除 pidfile 的前提下，通过 O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC 打开后 fstat，
+// 再用标准库 POSIX F_GETLK 检查是否存在其他进程持有的实例写锁：
+// - ENOENT 视为无冲突；
+// - 精确挂载点或非普通文件（符号链接、目录、FIFO、socket 等）视为冲突；
+// - 若持锁 PID 与当前停止超时残留的自家子进程一致，标记为 OwnProcessStopping 而非误入 manual_required。
+func inspectUSBMuxdPIDFile(pidPath string, mountinfo []byte, ownChildPID int) usbSocketProbeResult {
+	if pidPath == "" {
+		return usbSocketProbeResult{}
+	}
+	if isExactMountPoint(mountinfo, pidPath) {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictMountPoint,
+			Detail:   "pidfile is an exact bind mount",
+		}
+	}
+	fd, err := syscall.Open(pidPath, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ENOENT) {
+			return usbSocketProbeResult{}
+		}
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EMLINK) || errors.Is(err, syscall.EISDIR) ||
+			errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EOPNOTSUPP) {
+			return usbSocketProbeResult{
+				Conflict: usbSocketConflictUnexpectedType,
+				Detail:   fmt.Sprintf("pidfile has unexpected file type: %v", err),
+			}
+		}
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictInspectFailed,
+			Detail:   fmt.Sprintf("open pidfile failed: %v", err),
+		}
+	}
+	defer syscall.Close(fd)
+
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictInspectFailed,
+			Detail:   fmt.Sprintf("fstat pidfile failed: %v", err),
+		}
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictUnexpectedType,
+			Detail:   fmt.Sprintf("pidfile is not a regular file (mode=%#o)", st.Mode&syscall.S_IFMT),
+		}
+	}
+
+	flock := syscall.Flock_t{
+		Type:   syscall.F_WRLCK,
+		Whence: io.SeekStart,
+		Start:  0,
+		Len:    0,
+	}
+	if err := syscall.FcntlFlock(uintptr(fd), syscall.F_GETLK, &flock); err != nil {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictInspectFailed,
+			Detail:   fmt.Sprintf("fcntl F_GETLK on pidfile failed: %v", err),
+		}
+	}
+	if flock.Type != syscall.F_UNLCK {
+		if ownChildPID > 0 && int(flock.Pid) == ownChildPID {
+			return usbSocketProbeResult{
+				OwnProcessStopping: true,
+				Detail:             fmt.Sprintf("previous bundled usbmuxd pid=%d is still stopping", ownChildPID),
+			}
+		}
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictPIDLock,
+			Detail:   fmt.Sprintf("pidfile locked by external process pid=%d", flock.Pid),
+		}
+	}
+	return usbSocketProbeResult{}
+}
+
+// inspectUSBMuxdSocketAndPID 联合检查 socket 路径与 pidfile 锁状态；
+// 即使 socket 返回 ECONNREFUSED，只要 pidfile 被外部进程持锁或异常，也绝不允许清理任何文件。
+func inspectUSBMuxdSocketAndPID(ctx context.Context, socketPath, pidPath string, mountinfo []byte, ownChildPID int) usbSocketProbeResult {
+	sockProbe := inspectUSBMuxdSocket(ctx, socketPath, mountinfo)
+	if sockProbe.Conflict != usbSocketConflictNone {
+		return sockProbe
+	}
+	pidProbe := inspectUSBMuxdPIDFile(pidPath, mountinfo, ownChildPID)
+	if pidProbe.OwnProcessStopping || pidProbe.Conflict != usbSocketConflictNone {
+		pidProbe.RemoveStale = false
+		return pidProbe
+	}
+	return sockProbe
+}
+
 func sanitizeSocketGuardDetail(detail string) string {
 	cleaned := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(detail))
 	if len(cleaned) > 160 {
@@ -163,7 +289,7 @@ func sanitizeSocketGuardDetail(detail string) string {
 	return cleaned
 }
 
-// markUSBMuxConflict 将本地 USB 服务切入降级状态：不清理外部 socket、不拉起内置 usbmuxd2、
+// markUSBMuxConflict 将本地 USB 服务切入降级状态：不清理外部 socket、不拉起内置 usbmuxd、
 // 不做无意义自动重启；Wi-Fi（netmuxd）与远程连接器继续独立工作。
 func (app *application) markUSBMuxConflict(socketPath string, probe usbSocketProbeResult) {
 	now := app.nowTime()
@@ -191,13 +317,7 @@ func (app *application) markUSBMuxConflict(socketPath string, probe usbSocketPro
 	}
 	app.connectionRevision++
 	for udid, d := range app.devices {
-		logical := connectionUSB
-		if d.remoteConnection {
-			logical = connectionRemote
-		} else if isNetworkConnection(d.Connection) {
-			logical = connectionWiFi
-		}
-		if app.connectionBackend(logical) == connectionUSB {
+		if !d.remoteConnection && !isNetworkConnection(d.Connection) {
 			d.PresenceUnknown = true
 			delete(app.devicePresenceMissingSince, udid)
 			delete(app.deviceOfflineSince, udid)
@@ -206,7 +326,7 @@ func (app *application) markUSBMuxConflict(socketPath string, probe usbSocketPro
 	app.mu.Unlock()
 
 	app.addErrorLog("SYSTEM", fmt.Sprintf(
-		"event=usb.socket_occupied path=%s kind=%s detail=%q action=\"usb degraded; remove external %s mount or stop host usbmuxd to use bundled usbmuxd2\"",
+		"event=usb.socket_occupied path=%s kind=%s detail=%q action=\"usb degraded; remove external %s mount or stop host usbmuxd to use bundled usbmuxd\"",
 		socketPath, probe.Conflict, sanitizeSocketGuardDetail(probe.Detail), defaultUSBMuxdSocketPath,
 	))
 	app.broadcastStatus()
@@ -290,26 +410,6 @@ func (app *application) prepareUSBMuxDWithProbe(ctx context.Context, socketPath 
 		}
 	}
 
-	if socketPath != defaultUSBMuxdSocketPath {
-		return usbSocketProbeResult{}, nil
-	}
-
-	// 仅在默认容器路径下谨慎清理历史遗留的 pid 与辅助 socket 文件。
-	const pidFile = "/var/run/usbmuxd.pid"
-	if !isExactMountPoint(mountinfo, pidFile) {
-		if info, err := os.Lstat(pidFile); err == nil && info.Mode().IsRegular() {
-			if err := os.Remove(pidFile); err == nil {
-				app.addDebugLog("SYSTEM", fmt.Sprintf("event=service.stale_file_removed path=%s", pidFile))
-			}
-		}
-	}
-	for _, legacySock := range []string{"/var/run/usbmuxd.sock", "/tmp/usbmuxd.sock"} {
-		legacyProbe := inspectUSBMuxdSocket(ctx, legacySock, mountinfo)
-		if legacyProbe.Conflict == usbSocketConflictNone && legacyProbe.RemoveStale {
-			if err := os.Remove(legacySock); err == nil {
-				app.addDebugLog("SYSTEM", fmt.Sprintf("event=service.stale_file_removed path=%s", legacySock))
-			}
-		}
-	}
+	// 不删除 /var/run/usbmuxd.pid（由 usbmuxd 自身经 POSIX fcntl 实例锁管理，避免破坏已有锁的 inode）。
 	return usbSocketProbeResult{}, nil
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -123,6 +124,7 @@ func TestRuntimeConfigRejectsInvalidValues(t *testing.T) {
 		{"IOSBK_DEVICE_DISCONNECT_GRACE": "4s"},
 		{"IOSBK_SCHEDULER_INTERVAL": "0s"},
 		{"IOSBK_NETMUXD_LOG_LEVEL": "verbose"},
+		{"IOSBK_WIFI_BACKEND": "usbmuxd2"},
 		{"IOSBK_WIFI_BACKEND": "other"},
 		{"IOSBK_WIFI_POWER_ASSERTION": "yes"},
 		{"IOSBK_MIN_FREE_BYTES": "-1"},
@@ -136,34 +138,22 @@ func TestRuntimeConfigRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-func TestUsbmuxd2WiFiBackendUsesDefaultMuxSocket(t *testing.T) {
-	cfg, err := loadRuntimeConfig(mapEnv(map[string]string{
-		"IOSBK_WIFI_BACKEND": "usbmuxd2",
-	}))
-	if err != nil {
-		t.Fatal(err)
+func TestUsbmuxd2WiFiBackendFailsFastWithStableEvent(t *testing.T) {
+	_, loadErr := loadRuntimeConfig(mapEnv(map[string]string{"IOSBK_WIFI_BACKEND": "usbmuxd2"}))
+	if loadErr == nil {
+		t.Fatal("IOSBK_WIFI_BACKEND=usbmuxd2 必须在配置加载阶段 fail-fast 报错")
 	}
-	app := newApplicationWithRuntime(context.Background(), cfg)
-
-	_, cancel, args, env := app.ideviceCommand(
-		context.Background(),
-		cmdKindShort,
-		networkDevice("NET-USBMUXD2-001"),
-		nil,
-		cmdIdevicePair,
-		[]string{"validate"},
-	)
-	if cancel != nil {
-		defer cancel()
+	err := newRuntimeConfigExitError(loadErr)
+	if !strings.HasPrefix(err.Error(), "event=config.invalid_wifi_backend ") {
+		t.Fatalf("启动错误应带稳定事件 event=config.invalid_wifi_backend，实际: %q", err.Error())
 	}
-	if !argsHas(args, "-n") {
-		t.Fatalf("usbmuxd2 Wi-Fi 网络命令仍必须带 -n，args=%v", args)
+	if !strings.Contains(err.Error(), "netmuxd") {
+		t.Fatalf("启动错误应包含迁移指引，实际: %q", err.Error())
 	}
-	if envHas(env, "USBMUXD_SOCKET_ADDRESS") {
-		t.Fatalf("usbmuxd2 Wi-Fi 网络命令必须走默认 socket，env=%v", env)
-	}
-	if !envHas(env, "OPENSSL_CONF") {
-		t.Fatalf("设备 TLS 配置仍应注入，env=%v", env)
+	if _, otherErr := loadRuntimeConfig(mapEnv(map[string]string{"IOSBK_WIFI_BACKEND": "other"})); otherErr == nil {
+		t.Fatal("非法 IOSBK_WIFI_BACKEND=other 也必须报错")
+	} else if otherExit := newRuntimeConfigExitError(otherErr); !strings.HasPrefix(otherExit.Error(), "event=config.invalid_wifi_backend ") {
+		t.Fatalf("非法 IOSBK_WIFI_BACKEND 应统一归入 event=config.invalid_wifi_backend，实际: %q", otherExit.Error())
 	}
 }
 

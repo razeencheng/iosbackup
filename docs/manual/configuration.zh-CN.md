@@ -37,7 +37,7 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_LISTEN_ADDR` | `127.0.0.1` | `0.0.0.0` | 监听 IP 字面量，不接受主机名。 |
 | `PORT` | `8080` | `9000` | 整数 1–65535；直接修改 environment 中的 PORT。 |
 | `TZ` | `Asia/Shanghai` | 未设置（采用程序默认值） | IANA 时区，如 `UTC`、`Asia/Kolkata`、`America/New_York`；显式值无效时阻止启动。 |
-| `LOG_LEVEL` | `INFO`（镜像 `WARN`） | `INFO` | DEBUG / INFO / WARN / ERROR；未知值回落 INFO。未通过 `compose.yaml` 覆盖时，容器镜像默认使用 `WARN`（备份失败摘要仍会在 `WARN` 级别输出）。直接修改 environment 中的 LOG_LEVEL。 |
+| `LOG_LEVEL` | `INFO`（镜像 `WARN`） | `INFO` | DEBUG / INFO / WARN / ERROR；未知值回落 INFO。未通过 `compose.yaml` 覆盖时，容器镜像默认使用 `WARN`（备份失败摘要仍会在 `WARN` 级别输出）。设为 `DEBUG` 还会同时开启内置 `usbmuxd` 的详细日志（`-v`），日志中可能出现设备 UDID。直接修改 environment 中的 LOG_LEVEL。 |
 | `IOSBK_CONFIGS_DIR` | `/configs` | `/configs` | 绝对目录且不能为 /；需可写、持久化。 |
 | `IOSBK_BACKUPS_DIR` | `/backups` | `/backups` | 绝对目录且不能为 /；设备保存位置必须在此目录内。 |
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | 检查和浏览时单个 plist 输入及转换输出的解析上限，单位 MiB，整数 1–256。超限文件仍可保存、导入、导出。 |
@@ -56,7 +56,7 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_BACKUP_INACTIVITY_TIMEOUT` | `10m` | `10m` | 1s–24h；发送或接收阶段连续无活动的期限。 |
 | `IOSBK_BACKUP_PREPARATION_TIMEOUT` | `30m` | `30m` | 1s–24h；建立会话/等待手机处理阶段连续无活动的期限。 |
 | `IOSBK_SCHEDULER_INTERVAL` | `30s` | `30s` | 1s–24h；检查自动备份条件的周期，不是设备备份间隔。 |
-| `IOSBK_WIFI_BACKEND` | `netmuxd` | `netmuxd` | netmuxd / usbmuxd2；Wi-Fi 后端。通常保留默认值。 |
+| `IOSBK_WIFI_BACKEND` | `netmuxd` | `netmuxd` | 仅支持 `netmuxd`（或留空）；Wi-Fi 后端。旧值 `usbmuxd2` 及其他非法值都会在启动阶段快速报错退出（`event=config.invalid_wifi_backend`），在 `restart: unless-stopped` 策略下会持续重启直到删除该变量或改为 `netmuxd`。 |
 | `IOSBK_NETMUXD_LOG_LEVEL` | `warn` | `warn` | error / warn / info / debug / trace；仅 netmuxd 日志。 |
 | `IOSBK_WIFI_POWER_ASSERTION` | `true` | `true` | true / false；程序自动请求 Wi-Fi 防休眠，不要求用户持续亮屏；仍需按手机提示完成授权，不保证所有设备与网络均可无人值守。 |
 | `IOSBK_MIN_FREE_BYTES` | `0` | `0` | 无符号 64 位整数；当前仅解析保存，未接入空间检查。设置它不会阻止磁盘写满。 |
@@ -177,7 +177,7 @@ services:
 | `data/configs/trusted_devices.json` | `/configs/trusted_devices.json` | 绑定管理员密码的设备信任摘要与最后使用时间，0600；删除该文件即可撤销全部受信设备。 |
 | `data/configs/secret_key` | `/configs/secret_key` | 默认自动生成并复用的主密钥，0600；与 secrets.enc 一起备份。显式外部来源另行备份。 |
 | `data/configs/csrf_secret.json` | `/configs/csrf_secret.json` | 状态修改请求的 CSRF 秘密。 |
-| `data/lockdown/` | `/var/lib/lockdown` | 设备信任/配对记录，含敏感材料；不要用清空来常规排错。 |
+| `data/lockdown/` | `/var/lib/lockdown` | 设备信任/配对记录，含敏感材料；内置 `usbmuxd` 保留宿主机既有目录权限与 ACL（不会放宽为 `02775`，也不会自动收紧历史已放宽的目录或尚未重写的旧 `.plist` 文件），新建/更新的 `.plist` 以 `0600` 原子写入（新文件的 `0600` 模式会通过 ACL mask 屏蔽具名 POSIX ACL 条目）。不要用清空来常规排错。 |
 | `compose.yaml` | `无 / none` | 镜像、进程参数和挂载配置；与数据目录一起备份；额外使用的 Compose 配置文件也需保存。 |
 
 临时目录 `/tmp` 和 `/var/run` 由 Compose 挂载为内存文件系统，不是备份位置。应用日志写到标准输出；当前无公开的日志下载 API。

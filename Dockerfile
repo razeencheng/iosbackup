@@ -1,12 +1,13 @@
 # =============================================================================
-# 生产镜像: usbmuxd2 (USB) + netmuxd (Wi-Fi/跨子网) + libimobiledevice + Go app
+# 生产镜像: usbmuxd (USB) + netmuxd (Wi-Fi/跨子网) + libimobiledevice + Go app
 #
 # 多阶段:
-#   builder         Debian C 栈 + usbmuxd2 (--without-wifi, 无 avahi)
+#   builder         Debian C 栈 + 官方 usbmuxd (--without-systemd --without-udev --without-preflight)
 #   netmuxd-builder rust:bookworm 源码编译 netmuxd (需 cmake)
 #   go-builder      Go 静态二进制 (CGO_ENABLED=0)
 #   deps-analyzer   ldd 收集所有二进制(含 netmuxd)的运行时 .so
 #   final-prep      组装最小文件系统 + OpenSSL 兼容 cnf
+#   runtime-verify  chroot 动态加载器 --list 闭包/禁用库/usbmuxd -V/许可证强制校验
 #   scratch         最终运行时
 #
 # 版本固定: 各组件用 ARG *_REF 引用(默认主分支)。**首次在 NAS 构建成功后, 用构建日志里
@@ -25,12 +26,11 @@ ARG LIBUSBMUXD_REF=93eb168bf6b07472d17781328c21df0c60300524
 ARG LIBTATSU_REF=60a39f36d719344360ec2e87563ed43f61f0530f
 ARG LIBIMD_REF=9d5151f2200f7cc52a2c243df30106b71dfca429
 ARG LIBIMD_ENABLE_DEBUG=0
-ARG LIBGENERAL_REF=81e4636784f1bc3fda6a90911fc15bf529975577
-ARG USBMUXD2_REF=744c46fc7faf61ed87b38bc97b1ac793d50e163d
+ARG USBMUXD_REF=78a75a31a6c016782a7aeb82cc14b331a7adbc83
 ARG NETMUXD_REF=ac8da97420c2ab1f05efcf62b3c7aa0f9c596336
 
 # -----------------------------------------------------------------------------
-# Stage 1: C 栈 + usbmuxd2(--without-wifi → 只管 USB, 不跑 mDNS, 无 avahi 依赖)
+# Stage 1: C 栈 + 官方 usbmuxd（只管 USB，不跑 mDNS，无 avahi 依赖）
 # -----------------------------------------------------------------------------
 # 钉到 bookworm（不用 debian:stable）：① 必须与 netmuxd-builder 的 rust:bookworm 同代，
 # 否则 netmuxd 的 glibc 与 scratch 运行时库不匹配；② 避免 stable 滚动到新版（trixie）破坏构建。
@@ -48,14 +48,8 @@ RUN apt-get update && apt-get install -y \
     patch \
     && rm -rf /var/lib/apt/lists/*
 
-# Install GCC/G++ with C++20 support
-RUN apt-get update && apt-get install -y \
-    gcc \
-    g++ \
-    && rm -rf /var/lib/apt/lists/*
-
 # Install required libraries
-# 注意: 不再安装 libavahi-client-dev —— usbmuxd2 用 --without-wifi 编译, 不链接 avahi;
+# 注意: 不安装 libavahi-client-dev —— 官方 usbmuxd 仅管 USB，不链接 avahi；
 #       netmuxd 用纯 Rust mdns-sd。全系统无 avahi。
 RUN apt-get update && apt-get install -y \
     libssl-dev \
@@ -66,7 +60,6 @@ RUN apt-get update && apt-get install -y \
 
 # Build libplist first
 WORKDIR /build
-COPY third_party/patches/usbmuxd2/client-disconnect-exception.patch /build/patches/usbmuxd2-client-disconnect-exception.patch
 ARG LIBPLIST_REF
 RUN git clone https://github.com/libimobiledevice/libplist.git && \
     cd libplist && { [ -z "$LIBPLIST_REF" ] || git checkout "$LIBPLIST_REF"; } && \
@@ -170,22 +163,31 @@ RUN cd /build/iosbk-tools && \
         -o /usr/local/bin/idevice_wifi_sync \
         $(pkg-config --cflags --libs libimobiledevice-1.0 libplist-2.0)
 
-# libgeneral + usbmuxd2(USB 守护进程, --without-wifi)
-# 版本化补丁: 规避继承可变参数构造函数(usbmuxd2 上游未修)。
-ARG LIBGENERAL_REF
-ARG USBMUXD2_REF
-RUN git clone https://github.com/tihmstar/libgeneral.git && \
-    cd libgeneral && { [ -z "$LIBGENERAL_REF" ] || git checkout "$LIBGENERAL_REF"; } && \
-    ./autogen.sh && \
+# 官方 libimobiledevice/usbmuxd（USB 守护进程，--without-preflight 交由 Go 统一配对闭环）
+# 版本化补丁：保留宿主 /var/lib/lockdown 目录权限、进程级 umask(0077) 与 0600 原子写入配对记录。
+COPY third_party/patches/usbmuxd/lockdown-private-permissions-and-atomic-write.patch /build/patches/usbmuxd-lockdown-private-permissions-and-atomic-write.patch
+COPY third_party/licenses/GPL-3.0.txt /build/licenses/GPL-3.0.txt
+COPY tools/usbmuxd_conf_test.c /build/iosbk-tools/usbmuxd_conf_test.c
+ARG USBMUXD_REF
+RUN set -eu; \
+    printf '%s\n' "$USBMUXD_REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "USBMUXD_REF must be a 40-char commit SHA: ${USBMUXD_REF}" >&2; exit 1; }; \
+    git clone https://github.com/libimobiledevice/usbmuxd.git && \
+    cd usbmuxd && \
+    git checkout --detach "$USBMUXD_REF" && \
+    test "$(git rev-parse HEAD)" = "$USBMUXD_REF" && \
+    cmp -s COPYING.GPLv3 /build/licenses/GPL-3.0.txt || { echo "GPL-3.0.txt does not match pinned upstream usbmuxd COPYING.GPLv3" >&2; exit 1; }; \
+    patch -p1 < /build/patches/usbmuxd-lockdown-private-permissions-and-atomic-write.patch && \
+    ./autogen.sh --enable-option-checking=fatal --without-systemd --without-udev --without-preflight && \
     make && \
     make install && \
-    cd .. && \
-    git clone https://github.com/tihmstar/usbmuxd2.git && \
-    cd usbmuxd2 && { [ -z "$USBMUXD2_REF" ] || git checkout "$USBMUXD2_REF"; } && \
-    patch -p1 < /build/patches/usbmuxd2-client-disconnect-exception.patch && \
-    ./autogen.sh --without-wifi && \
-    make && \
-    make install
+    cc -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Werror -DHAVE_CONFIG_H \
+        -I/build/usbmuxd -I/build/usbmuxd/src \
+        /build/iosbk-tools/usbmuxd_conf_test.c \
+        /build/usbmuxd/src/conf.c \
+        /build/usbmuxd/src/log.c \
+        -o /build/iosbk-tools/usbmuxd_conf_test \
+        $(pkg-config --cflags --libs libimobiledevice-glue-1.0 libplist-2.0) && \
+    LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/usbmuxd_conf_test
 
 # -----------------------------------------------------------------------------
 # Stage 2: netmuxd(Rust 源码编译, Wi-Fi/跨子网, 纯 Rust mdns-sd 无 avahi)
@@ -308,110 +310,60 @@ COPY --from=builder /usr/local/lib /usr/local/lib
 COPY --from=builder /lib /lib
 COPY --from=builder /usr/lib /usr/lib
 
+# 裁剪未使用的 C++ binding (libplist++)，消除对 libstdc++.so.6 的运行时引入
+RUN rm -f /usr/local/lib/libplist++-2.0.so*
+
 # netmuxd 三个二进制(同 bookworm glibc, 可与 C 栈共用一个 scratch)
 COPY --from=netmuxd-builder /build/netmuxd/target/release/netmuxd     /usr/local/bin/netmuxd
 COPY --from=netmuxd-builder /build/netmuxd/target/release/add_device  /usr/local/bin/add_device
 COPY --from=netmuxd-builder /build/netmuxd/target/release/passthrough /usr/local/bin/passthrough
 
-# Create a script to collect all dependencies
-RUN mkdir -p /collected/bin /collected/lib /collected/usr/lib
+# Collect all required binaries (strict: missing core binary fails the build)
+RUN mkdir -p /collected/bin /collected/lib /collected/usr/lib && \
+    cp \
+    /usr/local/bin/idevice_id \
+    /usr/local/bin/ideviceinfo \
+    /usr/local/bin/idevicepair \
+    /usr/local/bin/idevicebackup2 \
+    /usr/local/bin/ideviceassertion \
+    /usr/local/bin/idevice_wifi_sync \
+    /usr/local/bin/iproxy \
+    /usr/local/sbin/usbmuxd \
+    /usr/bin/sqlite3 \
+    /usr/local/bin/plistutil \
+    /usr/local/bin/netmuxd \
+    /usr/local/bin/add_device \
+    /usr/local/bin/passthrough \
+    /collected/bin/
 
-# Collect all required binaries
-RUN cp /usr/local/bin/idevice_id /collected/bin/ || true
-RUN cp /usr/local/bin/ideviceinfo /collected/bin/ || true
-RUN cp /usr/local/bin/idevicepair /collected/bin/ || true
-RUN cp /usr/local/bin/idevicebackup2 /collected/bin/ || true
-RUN cp /usr/local/bin/ideviceassertion /collected/bin/ || true
-RUN cp /usr/local/bin/idevice_wifi_sync /collected/bin/ || true
-RUN cp /usr/local/bin/iproxy /collected/bin/ || true
-RUN cp /usr/local/sbin/usbmuxd /collected/bin/ || true
-RUN cp /usr/bin/sqlite3 /collected/bin/
-RUN cp /usr/local/bin/plistutil /collected/bin/
-# netmuxd(Wi-Fi)及其 helper
-RUN cp /usr/local/bin/netmuxd /collected/bin/ || true
-RUN cp /usr/local/bin/add_device /collected/bin/ || true
-RUN cp /usr/local/bin/passthrough /collected/bin/ || true
-
-# Create dependency collection script
-RUN echo '#!/bin/bash\n\
-set -e\n\
-\n\
-# Create lists to track processed files\n\
-processed_libs=/tmp/processed_libs\n\
-touch $processed_libs\n\
-\n\
-# Function to copy library and its dependencies recursively\n\
-copy_lib_deps() {\n\
-    local lib="$1"\n\
-    local lib_basename=$(basename "$lib")\n\
-    \n\
-    # Skip if already processed\n\
-    if grep -q "^$lib$" $processed_libs 2>/dev/null; then\n\
-        return\n\
-    fi\n\
-    \n\
-    if [ -f "$lib" ] && [ ! -f "/collected/lib/$lib_basename" ]; then\n\
-        echo "Copying $lib"\n\
-        cp "$lib" /collected/lib/\n\
-        echo "$lib" >> $processed_libs\n\
-        \n\
-        # Get dependencies and process them\n\
-        ldd "$lib" 2>/dev/null | grep "=>" | awk "{print \$3}" | while read dep; do\n\
-            if [ -n "$dep" ] && [ -f "$dep" ]; then\n\
-                copy_lib_deps "$dep"\n\
-            fi\n\
-        done\n\
-    fi\n\
-}\n\
-\n\
-# Function to copy binary and its dependencies\n\
-copy_bin_deps() {\n\
-    local bin="$1"\n\
-    if [ -f "$bin" ]; then\n\
-        echo "Analyzing $bin"\n\
-        ldd "$bin" 2>/dev/null | grep "=>" | awk "{print \$3}" | while read dep; do\n\
-            if [ -n "$dep" ] && [ -f "$dep" ]; then\n\
-                copy_lib_deps "$dep"\n\
-            fi\n\
-        done\n\
-    fi\n\
-}\n\
-\n\
-# Copy dependencies for all binaries\n\
-for bin in /collected/bin/*; do\n\
-    if [ -f "$bin" ]; then\n\
-        copy_bin_deps "$bin"\n\
-    fi\n\
-done\n\
-\n\
-# Copy essential libraries and their dependencies\n\
-find /usr/local/lib -name "*.so*" | while read lib; do\n\
-    copy_lib_deps "$lib"\n\
-done\n\
-\n\
-# Copy system libraries(libgcc_s 为 Rust netmuxd 所需)\n\
-for lib in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libssl.so.3 libcrypto.so.3 libz.so.1 libgcc_s.so.1; do\n\
-    find /lib /usr/lib -name "$lib" 2>/dev/null | head -1 | while read found_lib; do\n\
-        if [ -n "$found_lib" ]; then\n\
-            copy_lib_deps "$found_lib"\n\
-        fi\n\
-    done\n\
-done\n\
-\n\
-# Copy dynamic linker\n\
-cp /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /collected/lib/ 2>/dev/null || \\\n\
-cp /lib64/ld-linux-x86-64.so.2 /collected/lib/ 2>/dev/null || true\n\
-\n\
-# List collected files\n\
-echo "Collected binaries:"\n\
-ls -la /collected/bin/\n\
-echo "Collected libraries:"\n\
-ls -la /collected/lib/\n\
-echo "Dependency collection complete"\n\
-' > /collect_deps.sh && chmod +x /collect_deps.sh
-
-# Run dependency collection
-RUN /collect_deps.sh
+# Collect runtime shared library dependencies recursively (final closure is verified in runtime-verify)
+RUN set -eu; \
+    processed=/tmp/processed_libs; : > "$processed"; \
+    copy_lib_deps() { \
+        local lib="$1" base; \
+        base=$(basename "$lib"); \
+        grep -Fxq "$lib" "$processed" && return 0; \
+        if [ -f "$lib" ] && [ ! -f "/collected/lib/$base" ]; then \
+            cp -L "$lib" "/collected/lib/$base"; \
+            printf '%s\n' "$lib" >> "$processed"; \
+            ldd "$lib" 2>/dev/null | awk '/=>/ && $3 ~ /^\// { print $3 }' | while read -r dep; do \
+                [ -f "$dep" ] && copy_lib_deps "$dep"; \
+            done; \
+        fi; \
+    }; \
+    for bin in /collected/bin/*; do \
+        [ -f "$bin" ] || continue; \
+        ldd "$bin" 2>/dev/null | awk '/=>/ && $3 ~ /^\// { print $3 }' | while read -r dep; do \
+            [ -f "$dep" ] && copy_lib_deps "$dep"; \
+        done; \
+    done; \
+    find /usr/local/lib -maxdepth 2 -name '*.so*' 2>/dev/null | while read -r lib; do \
+        copy_lib_deps "$lib"; \
+    done; \
+    for lib in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libssl.so.3 libcrypto.so.3 libz.so.1 libgcc_s.so.1; do \
+        found=$(find /lib /usr/lib -name "$lib" 2>/dev/null | head -n 1 || true); \
+        [ -n "$found" ] && copy_lib_deps "$found"; \
+    done
 
 # The collector historically handled x86_64 only. Require the target loader so
 # an image cannot build successfully with unusable dynamically linked tools.
@@ -435,7 +387,7 @@ RUN apt-get update && \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 # Create directory structure
-# /var/lib/lockdown: 配对记录持久化卷; /var/run: usbmuxd2 unix socket
+# /var/lib/lockdown: 配对记录持久化卷; /var/run: usbmuxd unix socket
 RUN mkdir -p /final/usr/local/bin \
     /final/usr/local/lib \
     /final/lib \
@@ -496,6 +448,43 @@ RUN case "${TARGETARCH}" in \
     && cp "${source}" "${target}"
 
 # -----------------------------------------------------------------------------
+# Stage 5b: Runtime verification (mandatory gate before final scratch image)
+# -----------------------------------------------------------------------------
+FROM final-prep AS runtime-verify
+
+ARG TARGETARCH
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) loader=/lib64/ld-linux-x86-64.so.2 ;; \
+        arm64) loader=/lib/ld-linux-aarch64.so.1 ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    for bin in idevice_id ideviceinfo idevicepair idevicebackup2 ideviceassertion idevice_wifi_sync iproxy usbmuxd sqlite3 plistutil netmuxd add_device passthrough; do \
+        test -x "/final/usr/local/bin/${bin}" || { echo "missing binary: ${bin}" >&2; exit 1; }; \
+        out=$(chroot /final "${loader}" --library-path /usr/local/lib:/usr/lib:/lib --list "/usr/local/bin/${bin}" 2>&1); \
+        if printf '%s\n' "${out}" | grep -q 'not found'; then \
+            echo "missing runtime library for ${bin}:" >&2; \
+            printf '%s\n' "${out}" >&2; \
+            exit 1; \
+        fi; \
+    done; \
+    for forbidden in libgeneral.so libplist++-2.0.so libstdc++.so.6; do \
+        if find /final/usr/local/lib /final/lib /final/lib64 -name "${forbidden}*" 2>/dev/null | grep -q .; then \
+            echo "forbidden library present in /final: ${forbidden}" >&2; \
+            exit 1; \
+        fi; \
+    done; \
+    usbmuxd_ver=$(LD_LIBRARY_PATH=/usr/local/lib:/usr/lib:/lib chroot /final /usr/local/bin/usbmuxd -V 2>&1); \
+    printf '%s\n' "${usbmuxd_ver}" | grep -Eq '^usbmuxd [0-9]' || { echo "unexpected usbmuxd -V output: ${usbmuxd_ver}" >&2; exit 1; }; \
+    usbmuxd_p_ver=$(LD_LIBRARY_PATH=/usr/local/lib:/usr/lib:/lib chroot /final /usr/local/bin/usbmuxd -p -V 2>&1); \
+    printf '%s\n' "${usbmuxd_p_ver}" | grep -Eq '^usbmuxd [0-9]' || { echo "usbmuxd failed to accept -p flag: ${usbmuxd_p_ver}" >&2; exit 1; }; \
+    test -s /final/usr/share/licenses/iosbackup/third_party/LGPL-2.1.txt; \
+    test ! -e /final/usr/share/licenses/iosbackup/third_party/LGPL-3.0.txt; \
+    printf '%s\n' \
+        '8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  /final/usr/share/licenses/iosbackup/third_party/GPL-3.0.txt' \
+        | sha256sum -c - >/dev/null
+
+# -----------------------------------------------------------------------------
 # Stage 6: Final runtime image
 # -----------------------------------------------------------------------------
 FROM scratch AS runtime
@@ -512,8 +501,8 @@ LABEL org.opencontainers.image.title="iOS Backup" \
     org.opencontainers.image.source="${IOSBK_SOURCE_URL}" \
     org.opencontainers.image.licenses="AGPL-3.0-only"
 
-# Copy the complete filesystem from preparation stage
-COPY --from=final-prep /final/ /
+# Copy the complete verified filesystem from runtime-verify stage
+COPY --from=runtime-verify /final/ /
 
 # Set environment variables
 ENV PATH="/usr/local/bin:/usr/bin:/bin"
@@ -530,7 +519,7 @@ WORKDIR /app
 EXPOSE ${PORT}
 
 # Set volumes
-# /var/lib/lockdown: usbmuxd2 与 netmuxd 都从此读配对记录, 必须持久化(否则重建容器丢配对)
+# /var/lib/lockdown: usbmuxd 与 netmuxd 都从此读配对记录, 必须持久化(否则重建容器丢配对)
 VOLUME ["/backups"]
 VOLUME ["/configs"]
 VOLUME ["/var/lib/lockdown"]

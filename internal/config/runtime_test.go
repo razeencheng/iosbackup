@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"math"
 	"net/netip"
 	"reflect"
@@ -50,6 +51,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.NetmuxdLogLevel != "warn" {
 		t.Fatalf("netmuxd log level=%q", cfg.NetmuxdLogLevel)
 	}
+	if cfg.USBMuxdVerbose {
+		t.Fatal("usbmuxd verbose logging must default to disabled")
+	}
 	if cfg.WiFiBackend != config.WiFiBackendNetmuxd {
 		t.Fatalf("Wi-Fi backend=%q", cfg.WiFiBackend)
 	}
@@ -78,7 +82,8 @@ func TestLoadCustomValues(t *testing.T) {
 		"IOSBK_DEVICE_DISCONNECT_GRACE": "45s",
 		"IOSBK_SCHEDULER_INTERVAL":      "1m",
 		"IOSBK_NETMUXD_LOG_LEVEL":       "DEBUG",
-		"IOSBK_WIFI_BACKEND":            "usbmuxd2",
+		"LOG_LEVEL":                     "debug",
+		"IOSBK_WIFI_BACKEND":            "netmuxd",
 		"IOSBK_WIFI_POWER_ASSERTION":    "false",
 		"IOSBK_MIN_FREE_BYTES":          "1048576",
 		"IOSBK_WEBHOOK_ALLOW_CIDRS":     "192.168.0.0/16,fd00::/8",
@@ -105,8 +110,8 @@ func TestLoadCustomValues(t *testing.T) {
 	if cfg.PresenceInterval != 15*time.Second || cfg.DeviceDisconnectGrace != 45*time.Second || cfg.SchedulerInterval != time.Minute {
 		t.Fatalf("intervals=%s,%s,%s", cfg.PresenceInterval, cfg.DeviceDisconnectGrace, cfg.SchedulerInterval)
 	}
-	if cfg.NetmuxdLogLevel != "debug" || cfg.WiFiBackend != config.WiFiBackendUSBMuxD2 {
-		t.Fatalf("netmuxd=%q backend=%q", cfg.NetmuxdLogLevel, cfg.WiFiBackend)
+	if cfg.NetmuxdLogLevel != "debug" || cfg.WiFiBackend != config.WiFiBackendNetmuxd || !cfg.USBMuxdVerbose {
+		t.Fatalf("netmuxd=%q backend=%q usbmuxdVerbose=%v", cfg.NetmuxdLogLevel, cfg.WiFiBackend, cfg.USBMuxdVerbose)
 	}
 	if cfg.WiFiPowerAssertion {
 		t.Fatal("Wi-Fi power assertion override should disable it")
@@ -130,7 +135,7 @@ func TestLoadNormalizesValidatedValues(t *testing.T) {
 		"IOSBK_DEVICE_DISCONNECT_GRACE": "5s",
 		"IOSBK_SCHEDULER_INTERVAL":      "24h",
 		"IOSBK_NETMUXD_LOG_LEVEL":       " TRACE ",
-		"IOSBK_WIFI_BACKEND":            " USBMUXD2 ",
+		"IOSBK_WIFI_BACKEND":            " NETMUXD ",
 		"IOSBK_WIFI_POWER_ASSERTION":    " FALSE ",
 		"IOSBK_MIN_FREE_BYTES":          "18446744073709551615",
 		"IOSBK_WEBHOOK_ALLOW_CIDRS":     " 192.168.1.23/16 , fd12:3456::1234/64 ",
@@ -148,7 +153,7 @@ func TestLoadNormalizesValidatedValues(t *testing.T) {
 	if cfg.PresenceInterval != 10*time.Minute || cfg.DeviceDisconnectGrace != 5*time.Second || cfg.SchedulerInterval != 24*time.Hour {
 		t.Fatalf("boundary durations=%s,%s,%s", cfg.PresenceInterval, cfg.DeviceDisconnectGrace, cfg.SchedulerInterval)
 	}
-	if cfg.NetmuxdLogLevel != "trace" || cfg.WiFiBackend != config.WiFiBackendUSBMuxD2 || cfg.WiFiPowerAssertion {
+	if cfg.NetmuxdLogLevel != "trace" || cfg.WiFiBackend != config.WiFiBackendNetmuxd || cfg.WiFiPowerAssertion {
 		t.Fatalf("normalized modes=%q,%q,%v", cfg.NetmuxdLogLevel, cfg.WiFiBackend, cfg.WiFiPowerAssertion)
 	}
 	if cfg.MinFreeBytes != math.MaxUint64 {
@@ -180,6 +185,8 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{"IOSBK_DEVICE_DISCONNECT_GRACE": "4s"},
 		{"IOSBK_SCHEDULER_INTERVAL": "0s"},
 		{"IOSBK_NETMUXD_LOG_LEVEL": "verbose"},
+		{"IOSBK_WIFI_BACKEND": "usbmuxd2"},
+		{"IOSBK_WIFI_BACKEND": " USBMUXD2 "},
 		{"IOSBK_WIFI_BACKEND": "other"},
 		{"IOSBK_WIFI_POWER_ASSERTION": "yes"},
 		{"IOSBK_MIN_FREE_BYTES": "-1"},
@@ -208,7 +215,8 @@ func TestLoadPreservesValidationErrors(t *testing.T) {
 		{name: "heavy jobs", env: map[string]string{"IOSBK_MAX_HEAVY_JOBS": "3"}, want: "IOSBK_MAX_HEAVY_JOBS must be between 1 and 2"},
 		{name: "presence duration", env: map[string]string{"IOSBK_PRESENCE_INTERVAL": "500ms"}, want: "IOSBK_PRESENCE_INTERVAL must be between 1s and 10m0s"},
 		{name: "log level", env: map[string]string{"IOSBK_NETMUXD_LOG_LEVEL": "verbose"}, want: "IOSBK_NETMUXD_LOG_LEVEL must be error/warn/info/debug/trace: \"verbose\""},
-		{name: "Wi-Fi backend", env: map[string]string{"IOSBK_WIFI_BACKEND": "other"}, want: "IOSBK_WIFI_BACKEND must be netmuxd/usbmuxd2: \"other\""},
+		{name: "removed Wi-Fi backend", env: map[string]string{"IOSBK_WIFI_BACKEND": "usbmuxd2"}, want: "invalid Wi-Fi backend: IOSBK_WIFI_BACKEND=usbmuxd2 is no longer supported; unset IOSBK_WIFI_BACKEND or set IOSBK_WIFI_BACKEND=netmuxd"},
+		{name: "Wi-Fi backend", env: map[string]string{"IOSBK_WIFI_BACKEND": "other"}, want: "invalid Wi-Fi backend: IOSBK_WIFI_BACKEND must be netmuxd: \"other\""},
 		{name: "public CIDR", env: map[string]string{"IOSBK_WEBHOOK_ALLOW_CIDRS": "0.0.0.0/0"}, want: "IOSBK_WEBHOOK_ALLOW_CIDRS must contain only private CIDRs: \"0.0.0.0/0\""},
 		{name: "remote acknowledgement", env: map[string]string{"IOSBK_LISTEN_ADDR": "0.0.0.0"}, want: "Listening on a non-loopback address with authentication disabled requires IOSBK_INSECURE_ALLOW_REMOTE=true"},
 	}
@@ -218,6 +226,9 @@ func TestLoadPreservesValidationErrors(t *testing.T) {
 			_, err := config.Load(mapEnv(tt.env))
 			if err == nil || err.Error() != tt.want {
 				t.Fatalf("error=%v, want %q", err, tt.want)
+			}
+			if _, isWiFi := tt.env["IOSBK_WIFI_BACKEND"]; isWiFi && !errors.Is(err, config.ErrInvalidWiFiBackend) {
+				t.Fatalf("Wi-Fi backend error must wrap ErrInvalidWiFiBackend: %v", err)
 			}
 		})
 	}

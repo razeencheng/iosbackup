@@ -68,10 +68,10 @@
    ls -ld /dev/bus/usb /run/udev
    ```
 
-   应看到 `/dev/bus/usb`、只读 `/run/udev`、`/backups`、`/configs` 和 `/var/lib/lockdown`。若主机安装了 `lsusb`，可用它确认系统看到了 USB 设备；系统看见不等于已经配对。
+   应看到 `/dev/bus/usb`、只读 `/run/udev`、`/backups`、`/configs` 和 `/var/lib/lockdown`。`network_mode: host`（`--network host`）与 `/run/udev:/run/udev:ro` 是动态 USB 热插拔事件的硬前提（Wi-Fi mDNS 发现也依赖 host 网络）；在 bridge 模式且未挂载 `/run/udev:ro` 时，仅能枚举容器启动时已接入的 USB 设备。若主机安装了 `lsusb`，可用它确认系统看到了 USB 设备；系统看见不等于已经配对。
 3. 只在没有活动备份时刷新并配对。检查“设置 → 已移除设备”：已移除的设备不会自动回到列表，恢复到列表后原计划可能在后续检查生效，先按[设备管理](device-storage.zh-CN.md)确认计划。
 4. 出现 USB mux 监听冲突时，查是否同时启动两个备份实例或主机已有相关服务。先识别旧实例和数据卷，再安排停用冲突服务；不要把整个主机的 USB 服务一并重启。
-5. 如果 `lsusb` 能看到手机，应用却找不到设备，且日志出现 `Could not set configuration`、`0xfffffffa`，检查 Linux 桌面是否把手机自动挂载为相机。文件管理器中的 iPhone 相机挂载或 `gvfsd-gphoto2` 可能占用 USB 接口；`gio mount -l` 可列出相机挂载。先结束照片浏览/导入，再在文件管理器中弹出这个手机相机挂载；确认没有备份任务后，使用应用的“重启连接服务”，重新刷新并配对。弹出相机挂载不删除手机数据；不要卸载备份数据盘。此错误码只是排查线索，应先确认实际占用者。
+5. 如果 `lsusb` 能看到手机，应用却找不到设备，且日志出现 `Could not set configuration`、`LIBUSB_ERROR_BUSY`（旧版日志中为 `0xfffffffa`），检查 Linux 桌面是否把手机自动挂载为相机。文件管理器中的 iPhone 相机挂载或 `gvfsd-gphoto2` 可能占用 USB 接口；`gio mount -l` 可列出相机挂载。先结束照片浏览/导入，再在文件管理器中弹出这个手机相机挂载；确认没有备份任务后，使用应用的“重启连接服务”，重新刷新并配对。弹出相机挂载不删除手机数据；不要卸载备份数据盘。此错误码只是排查线索，应先确认实际占用者。
 
 **停止条件：** 配对/信任持续失败、卷来源不明或还有活动任务。保留 `/var/lib/lockdown` 和日志，使用[支持渠道](../../SUPPORT.md)求助。
 

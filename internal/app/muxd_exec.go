@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -13,9 +16,10 @@ import (
 // execCmd 包装 exec.Cmd，提供统一接口供 muxd.go 使用。
 // 目的：让 muxd.go 不直接 import os/exec，便于测试通过 cmdRunner 注入替换。
 type execCmd struct {
-	cmd      *exec.Cmd
-	done     chan struct{}
-	doneOnce sync.Once
+	cmd         *exec.Cmd
+	done        chan struct{}
+	doneOnce    sync.Once
+	forceKilled atomic.Bool
 }
 
 // newExecCmd 创建新的 execCmd（带 context）。
@@ -57,6 +61,24 @@ func (e *execCmd) Wait() error {
 
 func (e *execCmd) markDone() { e.doneOnce.Do(func() { close(e.done) }) }
 
+func (e *execCmd) PID() int {
+	if e.cmd != nil && e.cmd.Process != nil {
+		return e.cmd.Process.Pid
+	}
+	return 0
+}
+
+func (e *execCmd) ForceKilled() bool {
+	return e.forceKilled.Load()
+}
+
+func (e *execCmd) ProcessState() *os.ProcessState {
+	if e.cmd != nil {
+		return e.cmd.ProcessState
+	}
+	return nil
+}
+
 func (e *execCmd) SetEnv(env []string) {
 	e.cmd.Env = env
 }
@@ -84,10 +106,53 @@ func (e *execCmd) SetGracefulCancel(grace time.Duration) {
 			select {
 			case <-e.done:
 			case <-timer.C:
+				e.forceKilled.Store(true)
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
 			}
 		}()
 		return syscall.Kill(-pid, syscall.SIGINT)
 	}
 	e.cmd.WaitDelay = grace
+}
+
+// classifyMuxExit 根据等待结果与进程状态区分优雅退出、超时强杀、信号退出及非零退出码。
+// 注意：Go exec.CommandContext 在主动取消且子进程以 0 退出时，Wait() 仍会返回 context.Canceled，
+// 因此必须优先检查真实 ProcessState，才能把 SIGINT 优雅退出准确归类为 graceful。
+func classifyMuxExit(waitErr error, proc muxProcess) string {
+	if fk, ok := proc.(interface{ ForceKilled() bool }); ok && fk.ForceKilled() {
+		return "forced_kill"
+	}
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		return "forced_kill"
+	}
+	var ps *os.ProcessState
+	if withState, ok := proc.(interface{ ProcessState() *os.ProcessState }); ok {
+		ps = withState.ProcessState()
+	}
+	if ps == nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			ps = exitErr.ProcessState
+		}
+	}
+	if ps != nil {
+		if ws, ok := ps.Sys().(syscall.WaitStatus); ok {
+			if ws.Signaled() {
+				if ws.Signal() == syscall.SIGKILL {
+					return "forced_kill"
+				}
+				return fmt.Sprintf("signal_%d", ws.Signal())
+			}
+			if ws.Exited() {
+				if ws.ExitStatus() == 0 {
+					return "graceful"
+				}
+				return fmt.Sprintf("exit_code_%d", ws.ExitStatus())
+			}
+		}
+	}
+	if waitErr == nil || errors.Is(waitErr, context.Canceled) {
+		return "graceful"
+	}
+	return "error"
 }

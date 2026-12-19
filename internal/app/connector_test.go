@@ -976,3 +976,53 @@ func TestConnectorDisconnectRequiresMatchingSessionID(t *testing.T) {
 		t.Fatalf("expected active tunnel %q to remain intact, got %+v", sid, active)
 	}
 }
+
+func TestConnectorRemainsUsableWhenLocalUSBSocketOccupied(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	sid := attachTestConnectorTunnel(t, app)
+	t.Cleanup(func() {
+		app.remotePairingMu.Lock()
+		app.remotePairingMu.Unlock()
+	})
+
+	// 本地 USB 进入 socket_occupied 降级。
+	app.markUSBMuxConflict("/var/run/usbmuxd", usbSocketProbeResult{
+		Conflict: usbSocketConflictMountPoint,
+		Detail:   "exact bind mount",
+	})
+
+	const udid = "REMOTE-OCCUPIED-0001"
+	var remoteCmdCalls atomic.Int32
+	app.cmdRunner = func(_ context.Context, name string, _ []string, env []string) ([]byte, error) {
+		if envGet(env, "USBMUXD_SOCKET_ADDRESS") != "UNIX:"+app.remoteBridgeSocketPath() {
+			return nil, fmt.Errorf("expected remote socket env, got %v", env)
+		}
+		remoteCmdCalls.Add(1)
+		switch name {
+		case cmdIdeviceID:
+			return []byte(udid + " (usb)\n"), nil
+		case cmdIdevicePair:
+			return []byte("SUCCESS: Validated pairing"), nil
+		case cmdIdeviceWiFiSync:
+			return []byte("EnableWifiConnections=true\n"), nil
+		default:
+			return []byte("Remote Phone"), nil
+		}
+	}
+
+	res := app.scanConnection(t.Context(), connectionRemote, false)
+	if res.err != nil || res.devices[udid] == nil {
+		t.Fatalf("remote scan must succeed while local USB is socket_occupied: %+v", res)
+	}
+	waitFor(t, func() bool {
+		view, ok := app.connector.GetSession(sid, time.Now())
+		return ok && view.State == connector.StatePaired
+	}, 2*time.Second)
+
+	if remoteCmdCalls.Load() == 0 {
+		t.Fatal("expected remote commands to execute while local USB is degraded")
+	}
+	if _, err := app.runIdeviceCmd(t.Context(), cmdKindShort, &device{UDID: "LOCAL-1", Connection: connectTypeUSB}, cmdIdeviceInfo, "-k", "DeviceName"); !errors.Is(err, errUSBMuxSocketOccupied) {
+		t.Fatalf("local USB command must stay blocked during socket_occupied, got %v", err)
+	}
+}

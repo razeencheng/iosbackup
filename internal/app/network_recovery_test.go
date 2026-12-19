@@ -169,7 +169,7 @@ func TestNetworkRecoveryUsesNewlyDiscoveredAddress(t *testing.T) {
 }
 
 func TestNetworkRecoverySkipsUnsafeCandidates(t *testing.T) {
-	for _, mode := range []string{"removed", "removing", "backup", "check", "active-command", "lookup-failed", "unreachable", "cancelled", "usbmuxd2", "expired", "unknown"} {
+	for _, mode := range []string{"removed", "removing", "backup", "check", "active-command", "lookup-failed", "unreachable", "cancelled", "expired", "unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newRecoveryFixture()
 			now := time.Now()
@@ -195,8 +195,6 @@ func TestNetworkRecoverySkipsUnsafeCandidates(t *testing.T) {
 				f.reachable = false
 			case "cancelled":
 				cancel()
-			case "usbmuxd2":
-				f.app.runtimeConfig.WiFiBackend = wifiBackendUSBMuxd2
 			case "expired":
 				now = now.Add(25 * time.Hour)
 			case "unknown":

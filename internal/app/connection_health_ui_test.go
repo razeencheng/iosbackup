@@ -37,6 +37,14 @@ func TestConnectionStatusAPIsExposeUnknownPresence(t *testing.T) {
 	if string(status["connection_services"]) != string(snapshot["connection_services"]) {
 		t.Fatalf("HTTP 与 SSE 服务状态不同: %s / %s", status["connection_services"], snapshot["connection_services"])
 	}
+	var services []connectionServiceDTO
+	if err := json.Unmarshal(status["connection_services"], &services); err != nil {
+		t.Fatalf("decode connection_services: %v", err)
+	}
+	if len(services) != 2 || services[0].Connection != "usb" || services[0].Backend != "usbmuxd" ||
+		services[1].Connection != "wifi" || services[1].Backend != "netmuxd" {
+		t.Fatalf("unexpected connection_services backends: %+v", services)
+	}
 }
 
 func TestConnectionPairRequestRejectedBeforeChangingState(t *testing.T) {

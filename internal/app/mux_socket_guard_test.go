@@ -1,16 +1,22 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -202,13 +208,13 @@ func TestStartUSBMuxDDegradesOnExternalActiveSocket(t *testing.T) {
 		return []byte("USB-DEV (usb)\n"), nil
 	}
 
-	// 1. 启动 USB 时检测到外部监听者：不删 socket、不拉起 usbmuxd2、进入降级。
+	// 1. 启动 USB 时检测到外部监听者：不删 socket、不拉起 usbmuxd、进入降级。
 	err = app.StartUSBMuxD()
 	if !errors.Is(err, errUSBMuxSocketOccupied) {
 		t.Fatalf("StartUSBMuxD() err = %v, want errUSBMuxSocketOccupied", err)
 	}
 	if usbLaunches.Load() != 0 {
-		t.Fatalf("bundled usbmuxd2 must not launch while socket is occupied, got %d", usbLaunches.Load())
+		t.Fatalf("bundled usbmuxd must not launch while socket is occupied, got %d", usbLaunches.Load())
 	}
 	if _, statErr := os.Lstat(sock); statErr != nil {
 		t.Fatalf("external socket must not be removed: %v", statErr)
@@ -281,7 +287,7 @@ func TestStartUSBMuxDDegradesOnExternalActiveSocket(t *testing.T) {
 		t.Fatalf("manual restart during active conflict got err=%v, want errUSBMuxSocketOccupied", err)
 	}
 	if usbLaunches.Load() != 0 {
-		t.Fatalf("manual restart must not launch usbmuxd2 while socket is still occupied, got %d", usbLaunches.Load())
+		t.Fatalf("manual restart must not launch usbmuxd while socket is still occupied, got %d", usbLaunches.Load())
 	}
 	if wifiLaunches.Load() <= prevWiFiLaunches {
 		t.Fatalf("manual restart should still restart netmuxd (before=%d after=%d)", prevWiFiLaunches, wifiLaunches.Load())
@@ -294,7 +300,7 @@ func TestStartUSBMuxDDegradesOnExternalActiveSocket(t *testing.T) {
 		t.Fatalf("Wi-Fi should recover cleanly during manual restart: %+v", services[1])
 	}
 
-	// 5. 外部监听者停止但留下陈旧 ECONNREFUSED socket 后，手动重启可安全清理陈旧 socket 并恢复内置 usbmuxd2。
+	// 5. 外部监听者停止但留下陈旧 ECONNREFUSED socket 后，手动重启可安全清理陈旧 socket 并恢复内置 usbmuxd。
 	_ = unixLn.Close()
 	closed = true
 	if err := app.RestartUSBMuxD(); err != nil {
@@ -302,10 +308,10 @@ func TestStartUSBMuxDDegradesOnExternalActiveSocket(t *testing.T) {
 	}
 	defer app.StopUSBMuxD()
 	if usbLaunches.Load() != 1 {
-		t.Fatalf("expected bundled usbmuxd2 to launch once after conflict cleared, got %d", usbLaunches.Load())
+		t.Fatalf("expected bundled usbmuxd to launch once after conflict cleared, got %d", usbLaunches.Load())
 	}
 	if _, statErr := os.Lstat(sock); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("stale socket should have been cleaned before starting usbmuxd2, lstat=%v", statErr)
+		t.Fatalf("stale socket should have been cleaned before starting usbmuxd, lstat=%v", statErr)
 	}
 	services = app.connectionServicesUnsafe()
 	if services[0].Health != "healthy" || services[0].Recovery != "idle" || services[0].ErrorCode != "" {
@@ -560,4 +566,467 @@ func TestInspectUSBMuxdSocketRejectsNonDirParent(t *testing.T) {
 	if res.Conflict == usbSocketConflictNone {
 		t.Fatalf("expected conflict when socket parent is a regular file, got %+v", res)
 	}
+}
+
+// TestHelperProcessUSBMuxdPIDLock 在独立子进程中持有真实 POSIX fcntl(F_SETLK) 写锁，
+// 避免同进程内 F_GETLK 恒返 F_UNLCK 造成假通过。
+func TestHelperProcessUSBMuxdPIDLock(t *testing.T) {
+	if os.Getenv("IOSBK_TEST_PIDLOCK_HELPER") != "1" {
+		return
+	}
+	pidPath := os.Getenv("IOSBK_TEST_PIDLOCK_PATH")
+	fd, err := syscall.Open(pidPath, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "open pidfile failed: %v\n", err)
+		os.Exit(2)
+	}
+	flock := syscall.Flock_t{
+		Type:   syscall.F_WRLCK,
+		Whence: io.SeekStart,
+		Start:  0,
+		Len:    0,
+	}
+	if err := syscall.FcntlFlock(uintptr(fd), syscall.F_SETLK, &flock); err != nil {
+		fmt.Fprintf(os.Stderr, "F_SETLK failed: %v\n", err)
+		os.Exit(3)
+	}
+	_, _ = syscall.Write(fd, []byte(fmt.Sprintf("%d\n", os.Getpid())))
+	fmt.Fprintf(os.Stdout, "LOCKED %d\n", os.Getpid())
+	_, _ = io.ReadAll(os.Stdin)
+	_ = syscall.Close(fd)
+	os.Exit(0)
+}
+
+func startPIDLockHelper(t *testing.T, pidPath string) (int, func()) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcessUSBMuxdPIDLock$")
+	cmd.Env = append(os.Environ(),
+		"IOSBK_TEST_PIDLOCK_HELPER=1",
+		"IOSBK_TEST_PIDLOCK_PATH="+pidPath,
+	)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start pidlock helper failed: %v", err)
+	}
+	stop := func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		stop()
+		t.Fatalf("helper failed to signal lock: %v stderr=%s", err, stderr.String())
+	}
+	fields := strings.Fields(line)
+	if len(fields) != 2 || fields[0] != "LOCKED" {
+		stop()
+		t.Fatalf("unexpected helper handshake: %q stderr=%s", line, stderr.String())
+	}
+	pid, err := strconv.Atoi(fields[1])
+	if err != nil || pid <= 0 {
+		stop()
+		t.Fatalf("invalid helper pid in %q: %v", line, err)
+	}
+	t.Cleanup(stop)
+	return pid, stop
+}
+
+func newPIDGuardTestApp(t *testing.T, sock, pidPath string, factory func(context.Context, string, ...string) muxProcess) *application {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	app := newApplicationWithRuntime(ctx, defaultRuntimeConfig())
+	app.usbSocketPath = sock
+	app.usbPIDFilePath = pidPath
+	app.readMountInfo = func() ([]byte, error) { return nil, nil }
+	app.muxProcFactory = factory
+	return app
+}
+
+func newMockUSBMuxApp(t *testing.T, backoff time.Duration, factory func(context.Context, string, ...string) muxProcess) *application {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	app := newApplicationWithRuntime(ctx, defaultRuntimeConfig())
+	app.watchdogBaseDelay = backoff
+	app.usbSocketGuard = func(context.Context, string) usbSocketProbeResult { return usbSocketProbeResult{} }
+	app.muxProcFactory = factory
+	return app
+}
+
+func TestInspectUSBMuxdPIDFilePOSIXLockAndPreservation(t *testing.T) {
+	t.Run("external fcntl lock without socket degrades without modifying pidfile", func(t *testing.T) {
+		sock := shortTempSocketPath(t)
+		pidPath := filepath.Join(filepath.Dir(sock), "usbmuxd.pid")
+		helperPID, _ := startPIDLockHelper(t, pidPath)
+		origInfo, err := os.Lstat(pidPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var launches atomic.Int32
+		app := newPIDGuardTestApp(t, sock, pidPath, func(pctx context.Context, _ string, _ ...string) muxProcess {
+			launches.Add(1)
+			return &fakeMuxProc{ctx: pctx, released: make(chan struct{})}
+		})
+		if err := app.StartUSBMuxD(); !errors.Is(err, errUSBMuxSocketOccupied) {
+			t.Fatalf("StartUSBMuxD() = %v, want errUSBMuxSocketOccupied", err)
+		}
+		if launches.Load() != 0 || app.usbMuxConflictKind != usbSocketConflictPIDLock {
+			t.Fatalf("launches=%d kind=%q (holder pid=%d), want 0/%q", launches.Load(), app.usbMuxConflictKind, helperPID, usbSocketConflictPIDLock)
+		}
+		if afterInfo, err := os.Lstat(pidPath); err != nil || !os.SameFile(origInfo, afterInfo) {
+			t.Fatalf("external pidfile must stay untouched: err=%v", err)
+		}
+	})
+
+	t.Run("external fcntl lock with stale socket leaves both socket and pidfile untouched", func(t *testing.T) {
+		sock := shortTempSocketPath(t)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.(*net.UnixListener).SetUnlinkOnClose(false)
+		_ = ln.Close()
+		sockInfo, err := os.Lstat(sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		pidPath := filepath.Join(filepath.Dir(sock), "usbmuxd.pid")
+		startPIDLockHelper(t, pidPath)
+		app := newPIDGuardTestApp(t, sock, pidPath, func(pctx context.Context, _ string, _ ...string) muxProcess {
+			t.Fatal("must not launch bundled usbmuxd when pidfile lock is held")
+			return &fakeMuxProc{ctx: pctx}
+		})
+		if err := app.StartUSBMuxD(); !errors.Is(err, errUSBMuxSocketOccupied) {
+			t.Fatalf("StartUSBMuxD() = %v, want errUSBMuxSocketOccupied", err)
+		}
+		if afterSock, err := os.Lstat(sock); err != nil || !os.SameFile(sockInfo, afterSock) {
+			t.Fatalf("socket owned by locked external instance must not be unlinked: err=%v", err)
+		}
+	})
+
+	t.Run("pidfile guard recognizes own child PID lock as OwnProcessStopping", func(t *testing.T) {
+		sock := shortTempSocketPath(t)
+		pidPath := filepath.Join(filepath.Dir(sock), "usbmuxd.pid")
+		helperPID, _ := startPIDLockHelper(t, pidPath)
+		if probe := inspectUSBMuxdSocketAndPID(context.Background(), sock, pidPath, nil, helperPID); !probe.OwnProcessStopping || probe.Conflict != usbSocketConflictNone {
+			t.Fatalf("inspectUSBMuxdSocketAndPID(ownChildPID=%d) = %+v", helperPID, probe)
+		}
+	})
+
+	t.Run("unlocked stale pidfile is NOT unlinked by Go guard", func(t *testing.T) {
+		sock := shortTempSocketPath(t)
+		pidPath := filepath.Join(filepath.Dir(sock), "usbmuxd.pid")
+		if err := os.WriteFile(pidPath, []byte("99999\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		origInfo, err := os.Lstat(pidPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := newPIDGuardTestApp(t, sock, pidPath, func(pctx context.Context, _ string, _ ...string) muxProcess {
+			return &fakeMuxProc{ctx: pctx, released: make(chan struct{})}
+		})
+		if err := app.StartUSBMuxD(); err != nil {
+			t.Fatalf("StartUSBMuxD() failed: %v", err)
+		}
+		defer app.StopUSBMuxD()
+		if afterInfo, err := os.Lstat(pidPath); err != nil || !os.SameFile(origInfo, afterInfo) {
+			t.Fatalf("Go guard must never unlink pidfile: err=%v", err)
+		}
+	})
+
+	t.Run("pidfile mount point, symlink, directory, FIFO, and mountinfo read error all degrade conservatively", func(t *testing.T) {
+		dir := t.TempDir()
+		pidMount := filepath.Join(dir, "mounted.pid")
+		if err := os.WriteFile(pidMount, []byte("1\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mountinfo := []byte("200 100 0:25 /usbmuxd.pid " + pidMount + " rw - tmpfs tmpfs rw\n")
+		if res := inspectUSBMuxdPIDFile(pidMount, mountinfo, 0); res.Conflict != usbSocketConflictMountPoint {
+			t.Fatalf("pidfile bind mount = %+v, want mount_point", res)
+		}
+
+		symlinkPID, dirPID, fifoPID := filepath.Join(dir, "link.pid"), filepath.Join(dir, "dir.pid"), filepath.Join(dir, "fifo.pid")
+		if err := os.Symlink(pidMount, symlinkPID); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dirPID, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(fifoPID, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{symlinkPID, dirPID} {
+			if res := inspectUSBMuxdPIDFile(p, nil, 0); res.Conflict != usbSocketConflictUnexpectedType {
+				t.Fatalf("%s = %+v, want unexpected_file_type", p, res)
+			}
+		}
+		done := make(chan usbSocketProbeResult, 1)
+		go func() { done <- inspectUSBMuxdPIDFile(fifoPID, nil, 0) }()
+		select {
+		case res := <-done:
+			if res.Conflict != usbSocketConflictUnexpectedType {
+				t.Fatalf("FIFO pidfile = %+v, want unexpected_file_type", res)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("inspectUSBMuxdPIDFile blocked on FIFO")
+		}
+
+		app := newApplication()
+		app.usbSocketPath = shortTempSocketPath(t)
+		app.readMountInfo = func() ([]byte, error) { return nil, errors.New("mountinfo unreadable") }
+		if _, probe, _ := app.probeUSBMuxSocket(context.Background()); probe.Conflict != usbSocketConflictInspectFailed {
+			t.Fatalf("mountinfo failure = %+v, want inspect_failed", probe)
+		}
+	})
+}
+
+func TestSuperviseMuxBlocksLocalUSBDuringBackoffWhileWiFiAndRemoteStayOpen(t *testing.T) {
+	var mu sync.Mutex
+	var firstProc *errFakeMuxProc
+	app := newMockUSBMuxApp(t, 10*time.Second, func(pctx context.Context, _ string, _ ...string) muxProcess {
+		p := &errFakeMuxProc{ctx: pctx, released: make(chan struct{})}
+		mu.Lock()
+		firstProc = p
+		mu.Unlock()
+		return p
+	})
+	app.remoteSocketPath = "/tmp/iosbk-remote-backoff-test"
+	var cmdCalls atomic.Int32
+	app.cmdRunner = func(_ context.Context, _ string, _, _ []string) ([]byte, error) {
+		cmdCalls.Add(1)
+		return []byte("ok"), nil
+	}
+	if err := app.StartUSBMuxD(); err != nil {
+		t.Fatalf("StartUSBMuxD() failed: %v", err)
+	}
+	defer app.StopUSBMuxD()
+
+	waitFor(t, func() bool {
+		app.mu.RLock()
+		defer app.mu.RUnlock()
+		return app.usbMuxProcessUp && app.connectionServices[connectionUSB].generation >= 1
+	}, 2*time.Second)
+
+	app.mu.Lock()
+	genWhileRunning := app.connectionServices[connectionUSB].generation
+	usbDev := &device{UDID: "USB-1", Connection: connectTypeUSB, IsOnline: true}
+	wifiDev := &device{UDID: "WIFI-1", Connection: connectTypeNetwork, IsOnline: true}
+	remDev := &device{UDID: "REM-1", Connection: connectTypeUSB, IsOnline: true, remoteConnection: true}
+	app.devices["USB-1"], app.devices["WIFI-1"], app.devices["REM-1"] = usbDev, wifiDev, remDev
+	app.mu.Unlock()
+
+	mu.Lock()
+	firstProc.crash(errors.New("exit status 2"))
+	mu.Unlock()
+
+	waitFor(t, func() bool {
+		app.mu.RLock()
+		defer app.mu.RUnlock()
+		return !app.usbMuxProcessUp && app.connectionServices[connectionUSB].generation > genWhileRunning && app.devices["USB-1"].PresenceUnknown
+	}, 2*time.Second)
+
+	if _, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, usbDev, cmdIdeviceInfo, "-k", "DeviceName"); !errors.Is(err, errConnectionUnavailable) {
+		t.Fatalf("local USB cmd during backoff = %v", err)
+	}
+	if res := app.scanConnection(app.rootCtx, connectionUSB, false); !errors.Is(res.err, errConnectionUnavailable) || res.code != "service_not_running" {
+		t.Fatalf("local USB scan during backoff = %+v", res)
+	}
+	if bk := app.runBackupCommandOutcome(app.rootCtx, func(error) {}, usbDev, "sess-backoff", t.TempDir()); !errors.Is(bk.Err, errConnectionUnavailable) {
+		t.Fatalf("local USB backup during backoff = %v", bk.Err)
+	}
+	if cmdCalls.Load() != 0 {
+		t.Fatalf("blocked local USB ops invoked cmdRunner %d times", cmdCalls.Load())
+	}
+	if _, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, wifiDev, cmdIdeviceInfo, "-k", "DeviceName"); err != nil {
+		t.Fatalf("Wi-Fi command failed during USB backoff: %v", err)
+	}
+	if _, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, remDev, cmdIdeviceInfo, "-k", "DeviceName"); err != nil {
+		t.Fatalf("remote USB command failed during local USB backoff: %v", err)
+	}
+	app.mu.RLock()
+	wifiUnknown, remUnknown := app.devices["WIFI-1"].PresenceUnknown, app.devices["REM-1"].PresenceUnknown
+	app.mu.RUnlock()
+	if cmdCalls.Load() != 2 || wifiUnknown || remUnknown {
+		t.Fatalf("calls=%d wifiUnknown=%v remUnknown=%v, want 2/false/false", cmdCalls.Load(), wifiUnknown, remUnknown)
+	}
+}
+
+type forceKillFakeMuxProc struct {
+	errFakeMuxProc
+	forced bool
+}
+
+func (f *forceKillFakeMuxProc) ForceKilled() bool { return f.forced }
+
+func TestClassifyMuxExitDistinguishesGracefulAndForcedKill(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		proc muxProcess
+		want string
+	}{
+		{nil, &fakeMuxProc{}, "graceful"},
+		{context.Canceled, &fakeMuxProc{}, "graceful"},
+		{exec.ErrWaitDelay, &fakeMuxProc{}, "forced_kill"},
+		{errors.New("signal: killed"), &forceKillFakeMuxProc{forced: true}, "forced_kill"},
+	} {
+		if got := classifyMuxExit(tc.err, tc.proc); got != tc.want {
+			t.Fatalf("classifyMuxExit(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := newExecCmd(ctx, "/bin/sh", "-c", "trap 'exit 0' INT; echo READY; while true; do sleep 1; done")
+	cmd.SetGracefulCancel(2 * time.Second)
+	stdout, err := cmd.cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || strings.TrimSpace(line) != "READY" {
+		cancel()
+		_ = cmd.Wait()
+		t.Fatalf("child failed to start: line=%q err=%v", line, err)
+	}
+	cancel()
+	if got := classifyMuxExit(cmd.Wait(), cmd); got != "graceful" {
+		t.Fatalf("real SIGINT exit 0 classified as %q, want graceful", got)
+	}
+}
+
+type stuckStopFakeMuxProc struct {
+	unblock chan struct{}
+	once    sync.Once
+}
+
+func (p *stuckStopFakeMuxProc) Start() error { return nil }
+func (p *stuckStopFakeMuxProc) Wait() error  { <-p.unblock; return context.Canceled }
+func (p *stuckStopFakeMuxProc) release()     { p.once.Do(func() { close(p.unblock) }) }
+
+func TestStopTimeoutRecoveryEntersRetryableBackoffWithoutConsumingQuota(t *testing.T) {
+	stuck := &stuckStopFakeMuxProc{unblock: make(chan struct{})}
+	defer stuck.release()
+	var launches atomic.Int32
+	app := newMockUSBMuxApp(t, 0, func(pctx context.Context, _ string, _ ...string) muxProcess {
+		if launches.Add(1) == 1 {
+			return stuck
+		}
+		return &fakeMuxProc{ctx: pctx}
+	})
+	app.usbStopTimeout = 40 * time.Millisecond
+	var usbScanOK atomic.Bool
+	app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) {
+		if !usbScanOK.Load() {
+			return nil, errors.New("usbmuxd hung")
+		}
+		return nil, nil
+	}
+	if err := app.StartUSBMuxD(); err != nil {
+		t.Fatalf("StartUSBMuxD failed: %v", err)
+	}
+	waitFor(t, func() bool { app.mu.RLock(); defer app.mu.RUnlock(); return app.usbMuxProcessUp }, time.Second)
+
+	app.mu.Lock()
+	app.connectionServices[connectionUSB].failures = 3
+	app.connectionServices[connectionUSB].code = "query_failed"
+	app.connectionServices[connectionUSB].graceUntil = time.Time{}
+	app.mu.Unlock()
+	if err := app.reserveConnectionRecovery([]int{connectionUSB}, false); err != nil {
+		t.Fatalf("reserveConnectionRecovery failed: %v", err)
+	}
+	if err := app.executeConnectionRecovery(app.rootCtx, []int{connectionUSB}, false); !errors.Is(err, errUSBMuxdStopping) {
+		t.Fatalf("executeConnectionRecovery() = %v, want errUSBMuxdStopping", err)
+	}
+	app.mu.RLock()
+	svc, conflict := app.connectionServices[connectionUSB], app.usbMuxConflict
+	app.mu.RUnlock()
+	if conflict || svc.phase != "backoff" || svc.code != "service_stopping" || len(svc.attempts) != 0 {
+		t.Fatalf("stop timeout state = conflict:%v svc:%+v", conflict, svc)
+	}
+
+	usbScanOK.Store(true)
+	stuck.release()
+	waitFor(t, func() bool {
+		app.usbMuxLifecycleMu.Lock()
+		defer app.usbMuxLifecycleMu.Unlock()
+		return app.usbMuxState == muxStopped
+	}, time.Second)
+	if err := app.RestartUSBMuxD(); err != nil {
+		t.Fatalf("RestartUSBMuxD failed: %v", err)
+	}
+	defer app.StopUSBMuxD()
+	if launches.Load() < 2 {
+		t.Fatalf("launches=%d, want >=2", launches.Load())
+	}
+}
+
+type failingStartMuxProc struct{ err error }
+
+func (p *failingStartMuxProc) Start() error { return p.err }
+func (p *failingStartMuxProc) Wait() error  { return nil }
+
+func TestUSBMuxCrashLoopPublishesUnhealthyAndNotifiesOnce(t *testing.T) {
+	t.Run("repeated proc.Start failures transition to unhealthy and notify once", func(t *testing.T) {
+		var starts atomic.Int32
+		app := newMockUSBMuxApp(t, 5*time.Millisecond, func(context.Context, string, ...string) muxProcess {
+			starts.Add(1)
+			return &failingStartMuxProc{err: errors.New("exec format error")}
+		})
+		sink, flush := capturePolicyNotifications(t, app)
+		if err := app.StartUSBMuxD(); err != nil {
+			t.Fatalf("StartUSBMuxD failed: %v", err)
+		}
+		waitFor(t, func() bool { return starts.Load() >= 4 }, 2*time.Second)
+		app.StopUSBMuxD()
+		flush()
+
+		app.mu.RLock()
+		dto := app.connectionServicesUnsafe()[connectionUSB]
+		app.mu.RUnlock()
+		if dto.Health != "unhealthy" || dto.ErrorCode != "service_not_running" || sink.Count() != 1 {
+			t.Fatalf("dto=%+v notifications=%d, want unhealthy/service_not_running/1", dto, sink.Count())
+		}
+	})
+
+	t.Run("repeated short-lived crashes accumulate failures and notify once", func(t *testing.T) {
+		var crashes atomic.Int32
+		app := newMockUSBMuxApp(t, 5*time.Millisecond, func(pctx context.Context, _ string, _ ...string) muxProcess {
+			p := &errFakeMuxProc{ctx: pctx, released: make(chan struct{})}
+			go func() { crashes.Add(1); p.crash(errors.New("exit status 1")) }()
+			return p
+		})
+		sink, flush := capturePolicyNotifications(t, app)
+		if err := app.StartUSBMuxD(); err != nil {
+			t.Fatalf("StartUSBMuxD failed: %v", err)
+		}
+		waitFor(t, func() bool { return crashes.Load() >= 1 }, time.Second)
+		app.mu.Lock()
+		app.connectionServices[connectionUSB].graceUntil = time.Time{}
+		app.mu.Unlock()
+		waitFor(t, func() bool {
+			app.mu.RLock()
+			defer app.mu.RUnlock()
+			s := app.connectionServices[connectionUSB]
+			return s.health == "unhealthy" && s.code == "service_not_running" && s.notified
+		}, 2*time.Second)
+		app.StopUSBMuxD()
+		flush()
+		if sink.Count() != 1 {
+			t.Fatalf("notifications=%d, want 1", sink.Count())
+		}
+	})
 }

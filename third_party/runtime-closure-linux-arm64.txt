@@ -1,7 +1,8 @@
-# Generated from iosbackup:offline-index-tools-arm64 (sha256:8454ec66c89ce2b88aba59fc3ba1b6073193e9eb8022bf24c4783851078449e5)
+# Generated from iosbackup:usbmuxd-arm64 (sha256:f71d4d1fddd223c3be746e2581c5ba8f8a21bf8a4e03034de9f47c5326c1aa34)
 # Platform: linux/arm64
 /usr/local/bin/add_device
 /usr/local/bin/idevice_id
+/usr/local/bin/idevice_wifi_sync
 /usr/local/bin/ideviceassertion
 /usr/local/bin/idevicebackup2
 /usr/local/bin/ideviceinfo
@@ -22,9 +23,6 @@
 /usr/local/lib/libdl.so.2
 /usr/local/lib/libffi.so.8
 /usr/local/lib/libgcc_s.so.1
-/usr/local/lib/libgeneral.so
-/usr/local/lib/libgeneral.so.0
-/usr/local/lib/libgeneral.so.0.0.0
 /usr/local/lib/libgmp.so.10
 /usr/local/lib/libgnutls.so.30
 /usr/local/lib/libgssapi_krb5.so.2
@@ -46,9 +44,6 @@
 /usr/local/lib/libnettle.so.8
 /usr/local/lib/libnghttp2.so.14
 /usr/local/lib/libp11-kit.so.0
-/usr/local/lib/libplist++-2.0.so
-/usr/local/lib/libplist++-2.0.so.4
-/usr/local/lib/libplist++-2.0.so.4.7.0
 /usr/local/lib/libplist-2.0.so
 /usr/local/lib/libplist-2.0.so.4
 /usr/local/lib/libplist-2.0.so.4.7.0
@@ -62,7 +57,6 @@
 /usr/local/lib/libsqlite3.so.0
 /usr/local/lib/libssh2.so.1
 /usr/local/lib/libssl.so.3
-/usr/local/lib/libstdc++.so.6
 /usr/local/lib/libtasn1.so.6
 /usr/local/lib/libtatsu.so
 /usr/local/lib/libtatsu.so.0

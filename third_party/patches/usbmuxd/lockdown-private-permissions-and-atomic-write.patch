@@ -1,0 +1,339 @@
+diff --git a/src/conf.c b/src/conf.c
+index 4a8a33f..151d6e4 100644
+--- a/src/conf.c
++++ b/src/conf.c
+@@ -37,6 +37,10 @@
+ #include <sys/stat.h>
+ #include <errno.h>
+ #include <ctype.h>
++#ifndef WIN32
++#include <fcntl.h>
++#include <unistd.h>
++#endif
+ 
+ #include <libimobiledevice-glue/utils.h>
+ #include <plist/plist.h>
+@@ -239,6 +243,229 @@ static char *config_generate_system_buid()
+ 	return config_generate_uuid(1);
+ }
+ 
++#ifndef WIN32
++static int fill_temp_suffix(char suffix[7], unsigned int attempt)
++{
++	static const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyz";
++	unsigned char rnd[6];
++	int got_rnd = 0;
++
++	int rfd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
++	if (rfd >= 0) {
++		size_t off = 0;
++		while (off < sizeof(rnd)) {
++			ssize_t n = read(rfd, rnd + off, sizeof(rnd) - off);
++			if (n < 0) {
++				if (errno == EINTR)
++					continue;
++				break;
++			}
++			if (n == 0)
++				break;
++			off += (size_t)n;
++		}
++		close(rfd);
++		got_rnd = (off == sizeof(rnd));
++	}
++	if (!got_rnd) {
++		unsigned long seed = (unsigned long)getpid() ^ ((unsigned long)time(NULL) << 8) ^ (unsigned long)attempt;
++		for (size_t i = 0; i < sizeof(rnd); i++) {
++			seed = seed * 1103515245UL + 12345UL;
++			rnd[i] = (unsigned char)((seed >> 16) & 0xFF);
++		}
++	}
++	for (size_t i = 0; i < 6; i++) {
++		suffix[i] = alphabet[rnd[i] % (sizeof(alphabet) - 1)];
++	}
++	suffix[6] = '\0';
++	return 0;
++}
++
++static int write_all_fd(int fd, const char *buf, size_t len)
++{
++	size_t written = 0;
++	while (written < len) {
++		ssize_t n = write(fd, buf + written, len - written);
++		if (n < 0) {
++			if (errno == EINTR)
++				continue;
++			return -errno;
++		}
++		if (n == 0) {
++			return -EIO;
++		}
++		written += (size_t)n;
++	}
++	return 0;
++}
++
++static int fsync_directory(const char *dir_path)
++{
++	int dfd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++	if (dfd < 0) {
++		return -errno;
++	}
++	int rc = 0;
++	if (fsync(dfd) < 0) {
++		if (errno != EINVAL && errno != EBADF) {
++			rc = -errno;
++		}
++	}
++	close(dfd);
++	return rc;
++}
++
++static int write_plist_atomic_private(const char *target_path, plist_t plist)
++{
++	if (!target_path || !plist) {
++		return -EINVAL;
++	}
++
++	char *xml = NULL;
++	uint32_t xml_len = 0;
++	if (plist_to_xml(plist, &xml, &xml_len) != PLIST_ERR_SUCCESS || !xml || xml_len == 0) {
++		if (xml)
++			plist_mem_free(xml);
++		return -EINVAL;
++	}
++
++	const char *slash = strrchr(target_path, DIR_SEP);
++	char *dir_buf = NULL;
++	const char *dir_part = ".";
++	const char *base_part = target_path;
++	if (slash) {
++		size_t dlen = (size_t)(slash - target_path);
++		if (dlen == 0) {
++			dir_part = DIR_SEP_S;
++		} else {
++			dir_buf = (char *)malloc(dlen + 1);
++			if (!dir_buf) {
++				plist_mem_free(xml);
++				return -ENOMEM;
++			}
++			memcpy(dir_buf, target_path, dlen);
++			dir_buf[dlen] = '\0';
++			dir_part = dir_buf;
++		}
++		base_part = slash + 1;
++	}
++
++	/* Dot-prefixed, non-.plist suffix prevents scanners from seeing temp files as devices. */
++	size_t tmp_cap = strlen(dir_part) + 1 + 1 + strlen(base_part) + strlen(".tmp.XXXXXX") + 1;
++	char *tmp_path = (char *)malloc(tmp_cap);
++	if (!tmp_path) {
++		free(dir_buf);
++		plist_mem_free(xml);
++		return -ENOMEM;
++	}
++
++	int fd = -1;
++	int res = 0;
++	for (unsigned int attempt = 0; attempt < 32; attempt++) {
++		char suffix[7];
++		fill_temp_suffix(suffix, attempt);
++		snprintf(tmp_path, tmp_cap, "%s" DIR_SEP_S ".%s.tmp.%s", dir_part, base_part, suffix);
++		fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++		if (fd >= 0) {
++			break;
++		}
++		if (errno != EEXIST) {
++			res = -errno;
++			break;
++		}
++	}
++	if (fd < 0) {
++		if (res == 0)
++			res = -EEXIST;
++		free(tmp_path);
++		free(dir_buf);
++		plist_mem_free(xml);
++		return res;
++	}
++
++	if (fchmod(fd, 0600) < 0) {
++		int chmod_err = errno;
++		struct stat fd_st;
++		if (fstat(fd, &fd_st) == 0 && (fd_st.st_mode & 07777) == 0600) {
++			usbmuxd_log(LL_WARNING, "fchmod(%s, 0600) failed (%s); keeping mode 0600", tmp_path, strerror(chmod_err));
++		} else {
++			res = -chmod_err;
++			goto fail_unlink;
++		}
++	}
++	res = write_all_fd(fd, xml, (size_t)xml_len);
++	if (res < 0) {
++		goto fail_unlink;
++	}
++	if (fsync(fd) < 0) {
++		res = -errno;
++		goto fail_unlink;
++	}
++	if (close(fd) < 0) {
++		fd = -1;
++		res = -errno;
++		unlink(tmp_path);
++		goto cleanup;
++	}
++	fd = -1;
++
++	if (rename(tmp_path, target_path) < 0) {
++		res = -errno;
++		unlink(tmp_path);
++		goto cleanup;
++	}
++
++	(void)fsync_directory(dir_part);
++	goto cleanup;
++
++fail_unlink:
++	if (fd >= 0) {
++		close(fd);
++	}
++	unlink(tmp_path);
++
++cleanup:
++	free(tmp_path);
++	free(dir_buf);
++	plist_mem_free(xml);
++	return res;
++}
++#else
++static int write_plist_atomic_private(const char *target_path, plist_t plist)
++{
++	return (plist_write_to_file(plist, target_path, PLIST_FORMAT_XML, 0) == PLIST_ERR_SUCCESS) ? 0 : -EIO;
++}
++#endif
++
++void config_cleanup_temp_files(void)
++{
++#ifndef WIN32
++	const char *config_path = config_get_config_dir();
++	if (!config_path)
++		return;
++	DIR *dirp = opendir(config_path);
++	if (!dirp)
++		return;
++	struct dirent *ent;
++	while ((ent = readdir(dirp)) != NULL) {
++		const char *name = ent->d_name;
++		if (name[0] != '.' || strstr(name, CONFIG_EXT ".tmp.") == NULL)
++			continue;
++		char *full_path = string_concat(config_path, DIR_SEP_S, name, NULL);
++		if (!full_path)
++			continue;
++		struct stat st;
++		if (lstat(full_path, &st) == 0 && S_ISREG(st.st_mode)) {
++			if (unlink(full_path) == 0) {
++				usbmuxd_log(LL_DEBUG, "Removed stale temporary pairing file '%s'", full_path);
++			}
++		}
++		free(full_path);
++	}
++	closedir(dirp);
++#endif
++}
++
+ static int internal_set_value(const char *config_file, const char *key, plist_t value)
+ {
+ 	if (!config_file)
+@@ -257,7 +484,6 @@ static int internal_set_value(const char *config_file, const char *key, plist_t
+ 			plist_dict_remove_item(config, key);
+ 		}
+ 		plist_dict_set_item(config, key, value);
+-		remove(config_file);
+ 	}
+ 
+ 	/* store in config file */
+@@ -271,7 +497,7 @@ static int internal_set_value(const char *config_file, const char *key, plist_t
+ 		usbmuxd_log(LL_DEBUG, "Setting key %s in config file %s", key, config_file);
+ 	}
+ 
+-	int res = (plist_write_to_file(config, config_file, PLIST_FORMAT_XML, 0) == PLIST_ERR_SUCCESS);
++	int res = (write_plist_atomic_private(config_file, config) == 0);
+ 
+ 	plist_free(config);
+ 
+@@ -450,6 +676,7 @@ int config_set_device_record(const char *udid, char* record_data, uint64_t recor
+ 	/* ensure config directory exists */
+ 	if (config_create_config_dir() < 0) {
+ 		usbmuxd_log(LL_ERROR, "ERROR: Failed to create config directory\n");
++		plist_free(plist);
+ 		return -1;
+ 	}
+ 
+@@ -457,12 +684,10 @@ int config_set_device_record(const char *udid, char* record_data, uint64_t recor
+ 	const char *config_path = config_get_config_dir();
+ 	char *device_record_file = string_concat(config_path, DIR_SEP_S, udid, CONFIG_EXT, NULL);
+ 
+-	remove(device_record_file);
+-
+-	/* store file */
+-	if (plist_write_to_file(plist, device_record_file, PLIST_FORMAT_XML, 0) != PLIST_ERR_SUCCESS) {
+-		usbmuxd_log(LL_DEBUG, "Could not open '%s' for writing: %s", device_record_file, strerror(errno));
+-		res = -ENOENT;
++	/* store file atomically with 0600 permissions so failure preserves previous record */
++	res = write_plist_atomic_private(device_record_file, plist);
++	if (res < 0) {
++		usbmuxd_log(LL_DEBUG, "Could not atomically write '%s': %s", device_record_file, strerror(-res));
+ 	}
+ 	free(device_record_file);
+ 	if (plist)
+diff --git a/src/conf.h b/src/conf.h
+index 9918d9d..6548583 100644
+--- a/src/conf.h
++++ b/src/conf.h
+@@ -30,6 +30,7 @@
+ 
+ const char *config_get_config_dir();
+ int config_set_config_dir(const char* path);
++void config_cleanup_temp_files(void);
+ 
+ void config_get_system_buid(char **system_buid);
+ 
+diff --git a/src/main.c b/src/main.c
+index 3c1209f..fbc145f 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -688,6 +688,9 @@ int main(int argc, char *argv[])
+ 	struct flock lock;
+ 	char pids[10];
+ 
++	/* Restrict newly created runtime/config files to owner-only by default. */
++	umask(0077);
++
+ 	parse_opts(argc, argv);
+ 
+ 	argc -= optind;
+@@ -821,7 +824,7 @@ int main(int argc, char *argv[])
+ 	struct stat fst;
+ 	memset(&fst, '\0', sizeof(struct stat));
+ 	if (stat(userprefdir, &fst) < 0) {
+-		if (mkdir(userprefdir, 0775) < 0) {
++		if (mkdir(userprefdir, 0700) < 0) {
+ 			usbmuxd_log(LL_FATAL, "Failed to create configuration directory '%s': %s", userprefdir, strerror(errno));
+ 			res = -1;
+ 			goto terminate;
+@@ -832,14 +835,9 @@ int main(int argc, char *argv[])
+ 			goto terminate;
+ 		}
+ 	}
+-
+-	// make sure permission bits are set correctly
+-	if (fst.st_mode != 02775) {
+-		if (chmod(userprefdir, 02775) < 0) {
+-			usbmuxd_log(LL_WARNING, "chmod(%s, 02775) failed: %s", userprefdir, strerror(errno));
+-		}
+-	}
++	/* Preserve existing directory permissions and ACLs; never widen to 02775. */
+ #endif
++	config_cleanup_temp_files();
+ 
+ 	// drop elevated privileges
+ 	if (drop_privileges && (getuid() == 0 || geteuid() == 0)) {

@@ -31,7 +31,7 @@ That source includes the Go code and embedded UI, Dockerfile/build scripts, patc
 
 ## Container components
 
-The Go application uses only the Go standard library, but the distributed container is not dependency-free. It builds libimobiledevice-family components, libgeneral, usbmuxd2, and netmuxd from pinned commits and includes Debian runtime libraries and SQLite. Their independent licenses remain in force.
+The Go application uses only the Go standard library, but the distributed container is not dependency-free. It builds libimobiledevice-family components, official `usbmuxd` (dual-licensed `GPL-2.0-only OR GPL-3.0-only` upstream; distributed here under `GPL-3.0-only` with both `GPL-2.0.txt` and `GPL-3.0.txt` included), and `netmuxd` from pinned commits and includes Debian runtime libraries and SQLite. Their independent licenses remain in force.
 
 Authoritative component URLs, commits, declared licenses, base-image digests, patches, and license mappings are recorded in [third_party/components.lock.json](../third_party/components.lock.json). Detailed attribution and Cargo audit boundaries are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). The image copies reviewed materials under `/usr/share/licenses/iosbackup/`.
 

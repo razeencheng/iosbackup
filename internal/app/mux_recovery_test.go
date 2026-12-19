@@ -361,20 +361,22 @@ func TestConnectionFailedVerificationBacksOffAndReleasesAdmission(t *testing.T) 
 	}
 }
 
-func TestConnectionSharedBackendHasOnePhysicalRecovery(t *testing.T) {
-	cfg := defaultRuntimeConfig()
-	cfg.WiFiBackend = wifiBackendUSBMuxd2
-	app := newApplicationWithRuntime(context.Background(), cfg)
-	var starts atomic.Int32
+func TestConnectionTargetsAlwaysCoverUSBAndWiFiIndependently(t *testing.T) {
+	app := newApplication()
+	var usbStarts, wifiStarts atomic.Int32
 	app.muxProcFactory = func(ctx context.Context, name string, _ ...string) muxProcess {
-		if name != cmdUSBMuxd {
-			t.Errorf("不应启动 netmuxd")
+		if name == cmdUSBMuxd {
+			usbStarts.Add(1)
+		} else if name == cmdNetmuxd {
+			wifiStarts.Add(1)
 		}
-		starts.Add(1)
 		return &fakeMuxProc{ctx: ctx}
 	}
 	app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) { return nil, nil }
 	targets := app.connectionTargets()
+	if len(targets) != 2 || targets[0] != connectionUSB || targets[1] != connectionWiFi {
+		t.Fatalf("connectionTargets() = %v, want [usb wifi]", targets)
+	}
 	if err := app.reserveConnectionRecovery(targets, true); err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +384,8 @@ func TestConnectionSharedBackendHasOnePhysicalRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.StopUSBMuxD()
-	if starts.Load() != 1 {
-		t.Fatalf("共享服务应只恢复一次，实际 %d", starts.Load())
+	app.StopNetmuxd()
+	if usbStarts.Load() != 1 || wifiStarts.Load() != 1 {
+		t.Fatalf("应分别恢复 USB 与 Wi-Fi 守护进程，实际 usb=%d wifi=%d", usbStarts.Load(), wifiStarts.Load())
 	}
 }

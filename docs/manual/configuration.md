@@ -37,7 +37,7 @@ Only the password and master key are credentials themselves, but paths and netwo
 | `IOSBK_LISTEN_ADDR` | `127.0.0.1` | `0.0.0.0` | Listening IP literal; hostnames are not accepted. |
 | `PORT` | `8080` | `9000` | Integer 1–65535; edit PORT directly under environment. |
 | `TZ` | `Asia/Shanghai` | Not set (program default) | IANA timezone, e.g. `UTC`, `Asia/Kolkata`, `America/New_York`; invalid explicit values prevent startup. |
-| `LOG_LEVEL` | `INFO` (image `WARN`) | `INFO` | DEBUG / INFO / WARN / ERROR; unknown values fall back to INFO. The container image defaults to `WARN` when `compose.yaml` does not override it (backup failure summaries are still logged at `WARN`). Edit LOG_LEVEL directly under environment. |
+| `LOG_LEVEL` | `INFO` (image `WARN`) | `INFO` | DEBUG / INFO / WARN / ERROR; unknown values fall back to INFO. The container image defaults to `WARN` when `compose.yaml` does not override it (backup failure summaries are still logged at `WARN`). Setting `DEBUG` also enables verbose bundled `usbmuxd` logging (`-v`), which may log device UDIDs. Edit LOG_LEVEL directly under environment. |
 | `IOSBK_CONFIGS_DIR` | `/configs` | `/configs` | Absolute directory other than /; must be writable and persistent. |
 | `IOSBK_BACKUPS_DIR` | `/backups` | `/backups` | Absolute directory other than /; per-device save locations must stay within it. |
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | Maximum MiB per plist input or converted output for checks and browsing. Integer 1–256. Larger files can still be saved, imported and exported. |
@@ -56,7 +56,7 @@ Only the password and master key are credentials themselves, but paths and netwo
 | `IOSBK_BACKUP_INACTIVITY_TIMEOUT` | `10m` | `10m` | 1s–24h; inactivity deadline during sending or receiving. |
 | `IOSBK_BACKUP_PREPARATION_TIMEOUT` | `30m` | `30m` | 1s–24h; inactivity deadline during session preparation or device processing. |
 | `IOSBK_SCHEDULER_INTERVAL` | `30s` | `30s` | 1s–24h; interval for checking automatic-backup eligibility, not the per-device backup interval. |
-| `IOSBK_WIFI_BACKEND` | `netmuxd` | `netmuxd` | netmuxd / usbmuxd2; Wi-Fi backend. Normally retain the default. |
+| `IOSBK_WIFI_BACKEND` | `netmuxd` | `netmuxd` | `netmuxd` only (or unset); Wi-Fi backend. Legacy `usbmuxd2` and any other invalid value fail fast at startup (`event=config.invalid_wifi_backend`), which causes a restart loop under `restart: unless-stopped` until removed or set to `netmuxd`. |
 | `IOSBK_NETMUXD_LOG_LEVEL` | `warn` | `warn` | error / warn / info / debug / trace; netmuxd logging only. |
 | `IOSBK_WIFI_POWER_ASSERTION` | `true` | `true` | true / false; the app requests a Wi-Fi power assertion automatically, without requiring the user to keep the screen on. Phone authorization prompts still need a response; unattended operation is not guaranteed across all devices and networks. |
 | `IOSBK_MIN_FREE_BYTES` | `0` | `0` | Unsigned 64-bit integer; currently parsed but not connected to a free-space check. Setting it does not prevent a full disk. |
@@ -177,7 +177,7 @@ Host paths below are relative to the Compose deployment directory; customized mo
 | `data/configs/trusted_devices.json` | `/configs/trusted_devices.json` | Password-bound digests and last-use times of trusted devices, 0600; delete it to revoke every trusted device. |
 | `data/configs/secret_key` | `/configs/secret_key` | Automatically generated and reused default master key, 0600; back up with secrets.enc. Back up explicit external sources separately. |
 | `data/configs/csrf_secret.json` | `/configs/csrf_secret.json` | CSRF secret for state-changing requests. |
-| `data/lockdown/` | `/var/lib/lockdown` | Sensitive device trust/pairing records; do not clear them as routine troubleshooting. |
+| `data/lockdown/` | `/var/lib/lockdown` | Sensitive device trust/pairing records; bundled `usbmuxd` preserves existing host directory permissions/ACLs (never widens to `02775`, and does not auto-tighten an already-wide directory or untouched legacy `.plist` files) and writes new/updated `.plist` files atomically as `0600` (the `0600` mode masks named POSIX ACL entries on the replaced file). Do not clear them as routine troubleshooting. |
 | `compose.yaml` | `none` | Image, process parameters, and mounts; back up with data directories. Also save any additional Compose configuration files in use. |
 
 Compose mounts `/tmp` and `/var/run` as temporary memory filesystems; neither is a backup location. Application logs go to standard output; there is no public log-download API.

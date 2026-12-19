@@ -27,9 +27,9 @@ populate_fixture() {
         third_party/runtime-closure-linux-amd64.txt \
         third_party/runtime-closure-linux-arm64.txt \
         third_party/netmuxd-cargo-licenses.tsv \
-		third_party/cargo-license-fallbacks.tsv \
-		scripts/collect_cargo_licenses.sh \
-		scripts/collect_cargo_licenses_test.sh \
+        third_party/cargo-license-fallbacks.tsv \
+        scripts/collect_cargo_licenses.sh \
+        scripts/collect_cargo_licenses_test.sh \
         scripts/read_release_manifest.sh \
         scripts/verify_licensing.sh; do
         cp "$source_root/$file" "$fixture_root/$file"
@@ -201,11 +201,23 @@ awk -F '\t' -v digest="$mutated_sha" 'BEGIN { OFS="\t" } $1 == "MIT" { $4=digest
 mv "$fixture_root/license-map.tmp" "$fixture_root/third_party/licenses/spdx-license-map.tsv"
 expect_fail 'synchronized standard text, digest, and source tamper'
 
-for exact_text in BSD-2-Clause BSD-3-Clause MPL-2.0; do
+for exact_text in BSD-2-Clause BSD-3-Clause GPL-3.0 MPL-2.0; do
     new_fixture "whitespace-exempt-$exact_text-byte-mutation"
     printf 'x' >>"$fixture_root/third_party/licenses/$exact_text.txt"
     expect_fail "whitespace-exempt official text digest mismatch: $exact_text"
 done
+
+new_fixture usbmuxd-distribution-license-mismatch
+rewrite_lock '(.components[] | select(.name == "usbmuxd") | .distribution_license) = "GPL-2.0-only"'
+expect_fail 'usbmuxd distribution_license mismatch'
+
+new_fixture usbmuxd-missing-patch
+rewrite_lock '(.components[] | select(.name == "usbmuxd") | .patches) = []'
+expect_fail 'usbmuxd missing locked patch'
+
+new_fixture obsolete-lgpl3-present
+cp "$fixture_root/third_party/licenses/GPL-3.0.txt" "$fixture_root/third_party/licenses/LGPL-3.0.txt"
+expect_fail 'obsolete LGPL-3.0.txt reintroduced'
 
 new_fixture missing-license-map
 rm "$fixture_root/third_party/licenses/spdx-license-map.tsv"
