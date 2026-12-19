@@ -121,7 +121,7 @@ func isExactMountPoint(mountinfo []byte, target string) bool {
 	return false
 }
 
-// inspectUSBMuxdSocket 在不破坏外部 socket 的前提下判断路径是否可由内置 usbmuxd2 接管：
+// inspectUSBMuxdSocket 在不破坏外部 socket 的前提下判断路径是否可由内置 usbmuxd 接管：
 // 1) 单文件精确挂载点 → 绝不 unlink，直接判定冲突；
 // 2) 不存在 → 允许创建；非 unix socket 类型（如目录/普通文件/符号链接）→ 判定冲突；
 // 3) 已有活跃监听者（Dial 成功）→ 判定冲突；
@@ -289,7 +289,7 @@ func sanitizeSocketGuardDetail(detail string) string {
 	return cleaned
 }
 
-// markUSBMuxConflict 将本地 USB 服务切入降级状态：不清理外部 socket、不拉起内置 usbmuxd2、
+// markUSBMuxConflict 将本地 USB 服务切入降级状态：不清理外部 socket、不拉起内置 usbmuxd、
 // 不做无意义自动重启；Wi-Fi（netmuxd）与远程连接器继续独立工作。
 func (app *application) markUSBMuxConflict(socketPath string, probe usbSocketProbeResult) {
 	now := app.nowTime()

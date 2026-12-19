@@ -65,6 +65,7 @@ type Runtime struct {
 	BackupAuthorizationTimeout   time.Duration
 	SchedulerInterval            time.Duration
 	NetmuxdLogLevel              string
+	USBMuxdVerbose               bool
 	WiFiBackend                  string
 	WiFiPowerAssertion           bool
 	MinFreeBytes                 uint64
@@ -252,6 +253,9 @@ func Load(getenv func(string) string) (Runtime, error) {
 		default:
 			return Runtime{}, fmt.Errorf("IOSBK_NETMUXD_LOG_LEVEL must be error/warn/info/debug/trace: %q", value)
 		}
+	}
+	if strings.EqualFold(strings.TrimSpace(getenv("LOG_LEVEL")), "DEBUG") {
+		cfg.USBMuxdVerbose = true
 	}
 	if value := strings.ToLower(strings.TrimSpace(getenv("IOSBK_WIFI_BACKEND"))); value != "" {
 		switch value {

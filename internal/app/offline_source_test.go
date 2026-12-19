@@ -415,3 +415,40 @@ func TestDockerBuildRestoresNetmuxdHelperBinaries(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerBuildUsesOfficialUSBMuxdWithPrivateLockdownPatchAndRuntimeVerify(t *testing.T) {
+	dockerfile := readRepoFile(t, "Dockerfile")
+	patchPath := "third_party/patches/usbmuxd/lockdown-private-permissions-and-atomic-write.patch"
+	for _, marker := range []string{
+		"https://github.com/libimobiledevice/usbmuxd.git",
+		`git checkout --detach "$USBMUXD_REF"`,
+		"patch -p1 < /build/patches/usbmuxd-lockdown-private-permissions-and-atomic-write.patch",
+		"./autogen.sh --enable-option-checking=fatal --without-systemd --without-udev --without-preflight",
+		"LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/usbmuxd_conf_test",
+		"rm -f /usr/local/lib/libplist++-2.0.so*",
+		"FROM final-prep AS runtime-verify",
+		"COPY --from=runtime-verify /final/ /",
+		"cmp -s COPYING.GPLv3 /build/licenses/GPL-3.0.txt",
+		"chroot /final /usr/local/bin/usbmuxd -V",
+		"chroot /final /usr/local/bin/usbmuxd -p -V",
+		"libgeneral.so", "libplist++-2.0.so", "libstdc++.so.6",
+	} {
+		if !strings.Contains(dockerfile, marker) {
+			t.Fatalf("Dockerfile missing official usbmuxd / runtime-verify marker %q", marker)
+		}
+	}
+	for _, forbidden := range []string{"usbmuxd2", "USBMUXD2_REF", "LIBGENERAL_REF", "libgeneral.git", "tihmstar"} {
+		if strings.Contains(dockerfile, forbidden) {
+			t.Fatalf("Dockerfile must not retain legacy usbmuxd2/libgeneral reference %q", forbidden)
+		}
+	}
+	if _, err := os.Stat(repoTestPath(t, "third_party/patches/usbmuxd2/client-disconnect-exception.patch")); !os.IsNotExist(err) {
+		t.Fatal("obsolete usbmuxd2 patch should be removed")
+	}
+	patch := readRepoFile(t, patchPath)
+	for _, marker := range []string{"-\t\tif (chmod(userprefdir, 02775) < 0) {", "umask(0077);", "write_plist_atomic_private", "config_cleanup_temp_files"} {
+		if !strings.Contains(patch, marker) {
+			t.Fatalf("usbmuxd lockdown patch missing %q", marker)
+		}
+	}
+}

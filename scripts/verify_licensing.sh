@@ -18,6 +18,7 @@ readonly expected_license_map_sha256=283bc9256448e0b3e0979661783023c8aa0a8bdb65a
 readonly expected_fallback_registry_sha256=b6193cef2bce33a21a2b782042944ca21789e5b8c2d8f2cbfaaa4f50e7c7ab00
 readonly expected_defmt_materials_sha256=ca9d8b9127c4d46c6ea3b5f950ba7f8208b65372d994239eec65f969d15887f8
 readonly expected_idevice_materials_sha256=d4b537105f7688ad856ec231b486d2e0253f91c930690855ba17c9286f450028
+readonly expected_usbmuxd_gpl3_sha256=8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903
 
 sha256_file() {
     file=$1
@@ -41,6 +42,7 @@ for file in \
     third_party/cargo-license-fallbacks.tsv \
     third_party/licenses/README.md \
     third_party/licenses/spdx-license-map.tsv \
+    third_party/licenses/GPL-3.0.txt \
     scripts/read_release_manifest.sh \
     scripts/collect_cargo_licenses.sh \
     scripts/collect_cargo_licenses_test.sh \
@@ -76,14 +78,32 @@ for ref_pair in \
     'LIBUSBMUXD_REF libusbmuxd' \
     'LIBTATSU_REF libtatsu' \
     'LIBIMD_REF libimobiledevice' \
-    'LIBGENERAL_REF libgeneral' \
-    'USBMUXD2_REF usbmuxd2' \
+    'USBMUXD_REF usbmuxd' \
     'NETMUXD_REF netmuxd'; do
     read -r arg_name component_name <<< "$ref_pair"
     docker_ref=$(sed -n "s/^ARG ${arg_name}=//p" Dockerfile)
     lock_ref=$(jq -r --arg name "$component_name" '.components[] | select(.name == $name) | .ref' third_party/components.lock.json)
     [[ -n "$docker_ref" && "$docker_ref" == "$lock_ref" ]] || fail "Dockerfile $arg_name does not match $component_name"
 done
+
+usbmuxd_count=$(jq '[.components[] | select(.name == "usbmuxd")] | length' third_party/components.lock.json)
+[[ "$usbmuxd_count" == 1 ]] || fail "component lock must contain exactly one usbmuxd entry"
+legacy_mux_count=$(jq '[.components[] | select(.name == "usbmuxd2" or .name == "libgeneral")] | length' third_party/components.lock.json)
+[[ "$legacy_mux_count" == 0 ]] || fail "component lock must not retain removed usbmuxd2 or libgeneral entries"
+if ! jq -e '
+    .components[] | select(.name == "usbmuxd") |
+    (.ref | type == "string" and test("^[0-9a-f]{40}$")) and
+    (.source == "https://github.com/libimobiledevice/usbmuxd") and
+    (.license == "GPL-2.0-only OR GPL-3.0-only") and
+    (.distribution_license == "GPL-3.0-only") and
+    (.license_file == "third_party/licenses/GPL-3.0.txt") and
+    (.patches | type == "array" and index("third_party/patches/usbmuxd/lockdown-private-permissions-and-atomic-write.patch") != null)
+' third_party/components.lock.json >/dev/null; then
+    fail "usbmuxd component lock metadata is missing or malformed"
+fi
+[[ ! -e third_party/licenses/LGPL-3.0.txt && ! -L third_party/licenses/LGPL-3.0.txt ]] || fail "obsolete LGPL-3.0.txt must not remain in third_party/licenses"
+[[ -f third_party/licenses/GPL-3.0.txt && ! -L third_party/licenses/GPL-3.0.txt ]] || fail "GPL-3.0.txt is missing or a symlink"
+[[ "$(sha256_file third_party/licenses/GPL-3.0.txt)" == "$expected_usbmuxd_gpl3_sha256" ]] || fail "GPL-3.0.txt digest does not match pinned upstream COPYING.GPLv3"
 
 netmuxd_count=$(jq '[.components[] | select(.name == "netmuxd")] | length' third_party/components.lock.json)
 [[ "$netmuxd_count" == 1 ]] || fail "component lock must contain exactly one netmuxd entry"
@@ -388,7 +408,7 @@ for license_file in third_party/licenses/*.txt; do
     [[ -s "$license_file" && ! -L "$license_file" ]] || fail "third-party license is empty or a symlink: $license_file"
 done
 
-for exact_text in BSD-2-Clause BSD-3-Clause MPL-2.0; do
+for exact_text in BSD-2-Clause BSD-3-Clause GPL-3.0 MPL-2.0; do
     grep -Fxq "third_party/licenses/$exact_text.txt -text -whitespace" .gitattributes || \
         fail ".gitattributes does not preserve exact bytes for $exact_text"
 done

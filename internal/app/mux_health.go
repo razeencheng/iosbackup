@@ -64,7 +64,7 @@ func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
 	out := make([]connectionServiceDTO, 0, 2)
 	for logical, name := range []string{"usb", "wifi"} {
 		s := app.connectionServices[logical]
-		dto := connectionServiceDTO{Connection: name, Backend: "usbmuxd2", Health: s.health, Recovery: s.phase, ErrorCode: s.code, Attempts: len(s.attempts)}
+		dto := connectionServiceDTO{Connection: name, Backend: "usbmuxd", Health: s.health, Recovery: s.phase, ErrorCode: s.code, Attempts: len(s.attempts)}
 		if logical == connectionWiFi {
 			dto.Backend = "netmuxd"
 		}

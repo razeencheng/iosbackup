@@ -147,6 +147,7 @@ func TestOfficialLicenseTextsPreserveExactBytes(t *testing.T) {
 	for _, path := range []string{
 		"third_party/licenses/BSD-2-Clause.txt",
 		"third_party/licenses/BSD-3-Clause.txt",
+		"third_party/licenses/GPL-3.0.txt",
 		"third_party/licenses/MPL-2.0.txt",
 	} {
 		expected := path + " -text -whitespace"

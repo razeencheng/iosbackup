@@ -901,7 +901,17 @@ func waitForDialReadyContext(parent context.Context, network, addr string, timeo
 	return false
 }
 
-// StartUSBMuxD 启动 usbmuxd2 守护进程（单 goroutine 监督，意外退出自动重启）。
+// usbmuxdArgs 返回官方 libimobiledevice/usbmuxd 的启动参数。
+// 锁定上游 78a75a31 默认前台运行并输出到 stderr（不传 -f/-b/-U）；传入 -p（--no-preflight）
+// 交由 Go 统一完成热插拔单飞配对闭环；仅在显式 DEBUG 诊断模式下附加 -v。
+func (app *application) usbmuxdArgs() []string {
+	if app.runtimeConfig.USBMuxdVerbose {
+		return []string{"-p", "-v"}
+	}
+	return []string{"-p"}
+}
+
+// StartUSBMuxD 启动 usbmuxd 守护进程（单 goroutine 监督，意外退出自动重启）。
 // 不再用 pkill / 固定 time.Sleep / 持锁 sleep —— 清理只删陈旧锁文件，就绪靠 socket 探测。
 func (app *application) StartUSBMuxD() error {
 	app.usbMuxLifecycleMu.Lock()
@@ -971,7 +981,7 @@ func (app *application) startUSBMuxDLocked() error {
 			}
 			app.usbMuxLifecycleMu.Unlock()
 		}()
-		app.superviseMux(ctx, "usbmuxd", cmdUSBMuxd, []string{"-v", "-z"}, nil)
+		app.superviseMux(ctx, "usbmuxd", cmdUSBMuxd, app.usbmuxdArgs(), nil)
 	}()
 
 	// 生产环境等待 unix socket 就绪（不持锁）；测试注入工厂时跳过

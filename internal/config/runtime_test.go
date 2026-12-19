@@ -51,6 +51,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.NetmuxdLogLevel != "warn" {
 		t.Fatalf("netmuxd log level=%q", cfg.NetmuxdLogLevel)
 	}
+	if cfg.USBMuxdVerbose {
+		t.Fatal("usbmuxd verbose logging must default to disabled")
+	}
 	if cfg.WiFiBackend != config.WiFiBackendNetmuxd {
 		t.Fatalf("Wi-Fi backend=%q", cfg.WiFiBackend)
 	}
@@ -79,6 +82,7 @@ func TestLoadCustomValues(t *testing.T) {
 		"IOSBK_DEVICE_DISCONNECT_GRACE": "45s",
 		"IOSBK_SCHEDULER_INTERVAL":      "1m",
 		"IOSBK_NETMUXD_LOG_LEVEL":       "DEBUG",
+		"LOG_LEVEL":                     "debug",
 		"IOSBK_WIFI_BACKEND":            "netmuxd",
 		"IOSBK_WIFI_POWER_ASSERTION":    "false",
 		"IOSBK_MIN_FREE_BYTES":          "1048576",
@@ -106,8 +110,8 @@ func TestLoadCustomValues(t *testing.T) {
 	if cfg.PresenceInterval != 15*time.Second || cfg.DeviceDisconnectGrace != 45*time.Second || cfg.SchedulerInterval != time.Minute {
 		t.Fatalf("intervals=%s,%s,%s", cfg.PresenceInterval, cfg.DeviceDisconnectGrace, cfg.SchedulerInterval)
 	}
-	if cfg.NetmuxdLogLevel != "debug" || cfg.WiFiBackend != config.WiFiBackendNetmuxd {
-		t.Fatalf("netmuxd=%q backend=%q", cfg.NetmuxdLogLevel, cfg.WiFiBackend)
+	if cfg.NetmuxdLogLevel != "debug" || cfg.WiFiBackend != config.WiFiBackendNetmuxd || !cfg.USBMuxdVerbose {
+		t.Fatalf("netmuxd=%q backend=%q usbmuxdVerbose=%v", cfg.NetmuxdLogLevel, cfg.WiFiBackend, cfg.USBMuxdVerbose)
 	}
 	if cfg.WiFiPowerAssertion {
 		t.Fatal("Wi-Fi power assertion override should disable it")

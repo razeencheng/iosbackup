@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -775,7 +776,7 @@ func TestDeviceMerge(t *testing.T) {
 			if !strings.HasSuffix(call.name, "idevice_id") {
 				continue
 			}
-			// usbmuxd2 的调用（无 USBMUXD_SOCKET_ADDRESS）
+			// usbmuxd 的调用（无 USBMUXD_SOCKET_ADDRESS）
 			if envHas(call.env, "USBMUXD_SOCKET_ADDRESS") {
 				continue
 			}
@@ -1132,7 +1133,7 @@ func TestNetmuxdLaunchIncludesDisableUSB(t *testing.T) {
 		}
 	}
 
-	// 验证 --disable-usb 参数存在，确保 USB 职责由 usbmuxd2 独占
+	// 验证 --disable-usb 参数存在，确保 USB 职责由 usbmuxd 独占
 	hasDisableUSB := false
 	for _, arg := range capturedArgs {
 		if arg == "--disable-usb" {
@@ -1325,7 +1326,7 @@ func TestHandleRestartRestartsBothDaemons(t *testing.T) {
 		t.Fatalf("应 200，得到 %d", rr.Code)
 	}
 
-	// 等 usbmuxd2 与 netmuxd 两个守护都被（重新）拉起
+	// 等 usbmuxd 与 netmuxd 两个守护都被（重新）拉起
 	waitFor(t, func() bool {
 		lmu.Lock()
 		defer lmu.Unlock()
@@ -1389,5 +1390,62 @@ func TestHandleSaveConfigDoesNotPublishOnDiskFailure(t *testing.T) {
 	app.mu.RUnlock()
 	if got != old.BackupInterval {
 		t.Fatalf("落盘失败不得发布内存状态，原值 %d，得到 %d", old.BackupInterval, got)
+	}
+}
+
+func TestUSBMuxDExactArgv(t *testing.T) {
+	tests := []struct {
+		name    string
+		verbose bool
+		want    []string
+	}{
+		{name: "default_quiet_no_preflight", verbose: false, want: []string{"-p"}},
+		{name: "debug_verbose_no_preflight", verbose: true, want: []string{"-p", "-v"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newApplication()
+			app.watchdogBaseDelay = time.Millisecond
+			app.runtimeConfig.USBMuxdVerbose = tc.verbose
+
+			var (
+				mu       sync.Mutex
+				gotName  string
+				gotArgs  []string
+				launched bool
+			)
+			app.muxProcFactory = func(ctx context.Context, name string, args ...string) muxProcess {
+				mu.Lock()
+				gotName = name
+				gotArgs = append([]string(nil), args...)
+				launched = true
+				mu.Unlock()
+				return &fakeMuxProc{ctx: ctx}
+			}
+
+			if err := app.StartUSBMuxD(); err != nil {
+				t.Fatalf("StartUSBMuxD() failed: %v", err)
+			}
+			defer app.StopUSBMuxD()
+
+			waitFor(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return launched
+			}, time.Second)
+
+			mu.Lock()
+			name := gotName
+			args := append([]string(nil), gotArgs...)
+			mu.Unlock()
+
+			if name != cmdUSBMuxd {
+				t.Fatalf("launched binary = %q, want %q", name, cmdUSBMuxd)
+			}
+			if !slices.Equal(args, tc.want) {
+				t.Fatalf("usbmuxd argv = %#v, want exact %#v", args, tc.want)
+			}
+		})
 	}
 }

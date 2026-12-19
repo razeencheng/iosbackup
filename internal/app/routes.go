@@ -737,7 +737,7 @@ func (app *application) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleRestartUSBMuxD 重启「设备连接服务」—— usbmuxd2(USB) + netmuxd(Wi-Fi) 两个守护进程。
+// handleRestartUSBMuxD 重启「设备连接服务」—— usbmuxd(USB) + netmuxd(Wi-Fi) 两个守护进程。
 // 端点名保持 /api/restart-usbmuxd 兼容旧调用方，但行为已扩为重启两者。
 func (app *application) handleRestartUSBMuxD(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
