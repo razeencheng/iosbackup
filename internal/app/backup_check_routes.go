@@ -73,6 +73,7 @@ func (app *application) startBackupCheck(udid string) (string, error) {
 		defer manager.workers.Done()
 		defer cancel()
 		defer close(run.done)
+		defer release()
 		select {
 		case manager.slot <- struct{}{}:
 			result = app.checkBackupSourceAt(ctx, udid, filepath.Dir(backupPath), "manifest")
@@ -83,17 +84,21 @@ func (app *application) startBackupCheck(udid string) (string, error) {
 		}
 		result.ID = run.id
 		app.bindCurrentHistoryCheck(udid, filepath.Dir(backupPath), &result)
-		app.mu.Lock()
-		app.markCheckSourceUnsafe(udid, &result)
-		if app.backupJobRecords != nil {
-			app.backupJobRecords.setCheck(run.id, result)
-			state, code := backupCheckJobOutcome(result)
-			app.backupJobRecords.finish(run.id, state, code, app.nowTime())
-		}
-		app.backupCheckResults[udid] = result
-		delete(app.backupChecks, udid)
-		app.mu.Unlock()
-		release()
+		func() {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			app.markCheckSourceUnsafe(udid, &result)
+			if app.backupJobRecords != nil {
+				app.backupJobRecords.setCheck(run.id, result)
+				state, code := backupCheckJobOutcome(result)
+				app.backupJobRecords.finish(run.id, state, code, app.nowTime())
+			}
+			if app.backupCheckResults == nil {
+				app.backupCheckResults = make(map[string]backupCheckResult)
+			}
+			app.backupCheckResults[udid] = result
+			delete(app.backupChecks, udid)
+		}()
 	}()
 	return run.id, nil
 }

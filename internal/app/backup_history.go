@@ -819,10 +819,15 @@ func (app *application) finishBackupHistory(job *backupJob, run *backupHistoryRu
 			} else {
 				check.Freshness = "current"
 				app.bindCurrentHistoryCheck(job.udid, run.work.Parent, check)
-				app.mu.Lock()
-				app.markCheckSourceUnsafe(job.udid, check)
-				app.backupCheckResults[job.udid] = *check
-				app.mu.Unlock()
+				func() {
+					app.mu.Lock()
+					defer app.mu.Unlock()
+					app.markCheckSourceUnsafe(job.udid, check)
+					if app.backupCheckResults == nil {
+						app.backupCheckResults = make(map[string]backupCheckResult)
+					}
+					app.backupCheckResults[job.udid] = *check
+				}()
 				if app.backupJobRecords != nil {
 					app.backupJobRecords.setCheck(job.id, *check)
 				}

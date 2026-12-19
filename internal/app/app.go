@@ -250,6 +250,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 	}
 	paths := newAppPaths(cfg)
 	return &application{
+		backupIndexStatuses:          make(map[string]backupIndexBrief),
 		devices:                      make(map[string]*device),
 		configs:                      make(map[string]*backupConfig),
 		rootCtx:                      ctx,
@@ -263,11 +264,18 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		sseLimiter:                   newSSELimiter(defaultSSEGlobalLimit, defaultSSEPerIPLimit),
 		backupInProgress:             make(map[string]bool),
 		sealingInProgress:            make(map[string]bool),
+		historyReviewInProgress:      make(map[string]bool),
 		sealing:                      newSealingCoordinator(),
+		backupCheckResults:           make(map[string]backupCheckResult),
+		backupChecks:                 make(map[string]*backupCheckRun),
+		backupJobs:                   make(map[string]*backupJob),
+		backupHolds:                  make(map[string]backupHold),
 		checkInProgress:              make(map[string]bool),
 		deviceOperationStates:        make(map[string]deviceOperationState),
 		backupProgress:               make(map[string]backupProgress),
 		backupProgressBroadcast:      make(map[string]time.Time),
+		networkRecovery:              make(map[string]networkRecoveryState),
+		networkRegistrations:         make(map[string]bool),
 		backupSem:                    newBackupSem(cfg.MaxHeavyJobs),
 		hookGuard:                    newHookGuard(),
 		connectorExchangeGuard:       newHookGuard(),
@@ -276,6 +284,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		devicePresenceMissingSince:   make(map[string]time.Time),
 		deviceRemovalPending:         make(map[string]bool),
 		connector:                    connector.NewManager(),
+		wifiSyncAttempted:            make(map[string]bool),
 	}
 }
 

@@ -56,70 +56,93 @@ func (app *application) removeDevice(udid string) (time.Time, error) {
 		return time.Time{}, i18n.NewError(i18n.InvalidUDID, nil)
 	}
 
-	app.configPersistMu.Lock()
-	defer app.configPersistMu.Unlock()
+	var (
+		removedAt    time.Time
+		needRollback bool
+		needNotify   bool
+		opErr        error
+	)
+	func() {
+		app.configPersistMu.Lock()
+		defer app.configPersistMu.Unlock()
 
-	app.mu.Lock()
-	config := app.configs[udid]
-	device := app.devices[udid]
-	if config == nil && device == nil {
-		app.mu.Unlock()
-		return time.Time{}, errDeviceNotFound
-	}
-	if config != nil && config.RemovedAt != nil {
-		removedAt := *config.RemovedAt
-		app.mu.Unlock()
-		return removedAt, nil
-	}
-	if app.deviceRemovalPending[udid] {
-		app.mu.Unlock()
-		return time.Time{}, errDeviceRemovalPending
-	}
-	if app.deviceRemovalBusyUnsafe(udid) {
-		app.mu.Unlock()
-		return time.Time{}, errDeviceBusy
-	}
-	if app.deviceRemovalPending == nil {
-		app.deviceRemovalPending = make(map[string]bool)
-	}
-	app.deviceRemovalPending[udid] = true
-
-	var candidate backupConfig
-	if config != nil {
-		candidate = *config
-	} else {
-		name := ""
-		if device != nil {
-			name = device.Name
-		}
-		candidate = *app.defaultBackupConfig(udid, name)
-	}
-	if device != nil {
-		if candidate.Name == "" {
-			candidate.Name = device.Name
-		}
-	}
-	app.mu.Unlock()
-
-	removedAt := app.nowTime()
-	candidate.RemovedAt = &removedAt
-	if err := app.configStore.Put(candidate); err != nil {
 		app.mu.Lock()
+		config := app.configs[udid]
+		device := app.devices[udid]
+		if config == nil && device == nil {
+			app.mu.Unlock()
+			opErr = errDeviceNotFound
+			return
+		}
+		if config != nil && config.RemovedAt != nil {
+			removedAt = *config.RemovedAt
+			app.mu.Unlock()
+			return
+		}
+		if app.deviceRemovalPending[udid] {
+			app.mu.Unlock()
+			opErr = errDeviceRemovalPending
+			return
+		}
+		if app.deviceRemovalBusyUnsafe(udid) {
+			app.mu.Unlock()
+			opErr = errDeviceBusy
+			return
+		}
+		if app.deviceRemovalPending == nil {
+			app.deviceRemovalPending = make(map[string]bool)
+		}
+		app.deviceRemovalPending[udid] = true
+
+		var candidate backupConfig
+		if config != nil {
+			candidate = *config
+		} else {
+			name := ""
+			if device != nil {
+				name = device.Name
+			}
+			candidate = *app.defaultBackupConfig(udid, name)
+		}
+		if device != nil {
+			if candidate.Name == "" {
+				candidate.Name = device.Name
+			}
+		}
+		app.mu.Unlock()
+
+		removedAt = app.nowTime()
+		candidate.RemovedAt = &removedAt
+		if err := app.configStore.Put(candidate); err != nil {
+			app.mu.Lock()
+			delete(app.deviceRemovalPending, udid)
+			app.mu.Unlock()
+			needRollback = true
+			opErr = fmt.Errorf("save device removal state: %w", err)
+			return
+		}
+
+		app.mu.Lock()
+		app.configs[udid] = cloneBackupConfig(&candidate)
+		delete(app.devices, udid)
+		delete(app.deviceOperationStates, udid)
+		delete(app.deviceOfflineSince, udid)
+		delete(app.devicePresenceMissingSince, udid)
 		delete(app.deviceRemovalPending, udid)
 		app.mu.Unlock()
-		return time.Time{}, fmt.Errorf("save device removal state: %w", err)
+		needNotify = true
+	}()
+	if needRollback {
+		// 清除 deviceRemovalPending 后唤醒续封循环，防止移除失败窗口内被跳过的待封存任务永久沉睡。
+		app.sealingController().wake()
 	}
-
-	app.mu.Lock()
-	app.configs[udid] = cloneBackupConfig(&candidate)
-	delete(app.devices, udid)
-	delete(app.deviceOperationStates, udid)
-	delete(app.deviceOfflineSince, udid)
-	delete(app.devicePresenceMissingSince, udid)
-	delete(app.deviceRemovalPending, udid)
-	app.mu.Unlock()
-	app.invalidateBackupIndexDevice(udid)
-	app.broadcastStatus()
+	if opErr != nil {
+		return time.Time{}, opErr
+	}
+	if needNotify {
+		app.invalidateBackupIndexDevice(udid)
+		app.broadcastStatus()
+	}
 	return removedAt, nil
 }
 
@@ -129,39 +152,55 @@ func (app *application) restoreRemovedDevice(udid string) error {
 		return i18n.NewError(i18n.InvalidUDID, nil)
 	}
 
-	app.configPersistMu.Lock()
-	defer app.configPersistMu.Unlock()
+	var (
+		restored bool
+		opErr    error
+	)
+	func() {
+		app.configPersistMu.Lock()
+		defer app.configPersistMu.Unlock()
 
-	app.mu.Lock()
-	config := app.configs[udid]
-	if config == nil {
-		app.mu.Unlock()
-		return errDeviceNotFound
-	}
-	if app.deviceRemovalPending[udid] {
-		app.mu.Unlock()
-		return errDeviceRemovalPending
-	}
-	if config.RemovedAt == nil {
-		if app.devices[udid] == nil {
-			app.devices[udid] = restoredOfflineDevice(*config)
+		app.mu.Lock()
+		config := app.configs[udid]
+		if config == nil {
+			app.mu.Unlock()
+			opErr = errDeviceNotFound
+			return
 		}
+		if app.deviceRemovalPending[udid] {
+			app.mu.Unlock()
+			opErr = errDeviceRemovalPending
+			return
+		}
+		if config.RemovedAt == nil {
+			if app.devices[udid] == nil {
+				app.devices[udid] = restoredOfflineDevice(*config)
+			}
+			app.mu.Unlock()
+			return
+		}
+		candidate := *config
+		candidate.RemovedAt = nil
 		app.mu.Unlock()
-		return nil
-	}
-	candidate := *config
-	candidate.RemovedAt = nil
-	app.mu.Unlock()
 
-	if err := app.configStore.Put(candidate); err != nil {
-		return fmt.Errorf("save device restoration state: %w", err)
-	}
+		if err := app.configStore.Put(candidate); err != nil {
+			opErr = fmt.Errorf("save device restoration state: %w", err)
+			return
+		}
 
-	app.mu.Lock()
-	app.configs[udid] = cloneBackupConfig(&candidate)
-	app.devices[udid] = restoredOfflineDevice(candidate)
-	app.mu.Unlock()
-	app.broadcastStatus()
+		app.mu.Lock()
+		app.configs[udid] = cloneBackupConfig(&candidate)
+		app.devices[udid] = restoredOfflineDevice(candidate)
+		app.mu.Unlock()
+		restored = true
+	}()
+	if opErr != nil {
+		return opErr
+	}
+	app.sealingController().wake()
+	if restored {
+		app.broadcastStatus()
+	}
 	return nil
 }
 
