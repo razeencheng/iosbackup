@@ -398,17 +398,15 @@ func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {
 
 // backupCommandEnv 返回 idevicebackup2 的完整环境。
 // 设备连接类型决定 socket：Wi-Fi 走 netmuxd，远端隧道走 remote-mux-bridge，
-// 本地 USB 用默认 socket。远端标记优先于网络判断（两者互斥）。
+// 本地 USB 剥离继承的 USBMUXD_SOCKET_ADDRESS 后走默认 socket。远端标记优先于网络判断（两者互斥）。
 func (app *application) backupCommandEnv(device *device) []string {
-	env := withoutEnv(os.Environ(), "IOSBK_BACKUP_DIAG")
-	env = withoutEnv(env, "IOSBK_BACKUP_ACTIVITY")
+	env := baseSubprocessEnv()
 	env = append(env, "IOSBK_BACKUP_ACTIVITY=1", "IOSBK_BACKUP_DIAG=1")
 	switch {
 	case device != nil && device.remoteConnection:
-		env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
 		env = append(env, app.remoteIdeviceEnvVars()...)
 	case device != nil && isNetworkConnection(device.Connection):
-		env = append(env, app.networkIdeviceEnvVars()...)
+		env = append(env, netmuxdEnvVars()...)
 	}
 	return env
 }
@@ -425,6 +423,9 @@ func (app *application) runBackupCommand(ctx context.Context, cancel context.Can
 }
 
 func (app *application) runBackupCommandOutcome(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) backupCommandOutcome {
+	if blockErr := app.usbMuxBlockError(device); blockErr != nil {
+		return backupCommandOutcome{Err: blockErr}
+	}
 	udid := device.UDID
 	network := isNetworkConnection(device.Connection) && !device.remoteConnection
 	ctx, releaseWriter, err := app.historyWorkWriterContext(ctx, udid, directory)

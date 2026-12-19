@@ -17,6 +17,7 @@ func TestConnectionSlowDetailsDoNotBlockHealthScans(t *testing.T) {
 	cfg.PresenceInterval = 10 * time.Millisecond
 	app := newApplicationWithRuntime(ctx, cfg)
 	app.devices["PHONE"] = &device{UDID: "PHONE", IsOnline: true, Connection: connectionTypeDesc(connectTypeUSB)}
+	app.deviceOperationStates["PHONE"] = deviceOperationState{PairingState: pairingStatePaired}
 	app.configs["PHONE"] = app.defaultBackupConfig("PHONE", "Phone")
 	infoStarted, scannedWhileBlocked := make(chan struct{}), make(chan struct{}, 1)
 	var once sync.Once
@@ -296,14 +297,15 @@ func TestConnectionCancelledScanDoesNotCountFailure(t *testing.T) {
 	}
 }
 
-func TestConnectionSharedBackendPreservesBothTransports(t *testing.T) {
-	cfg := defaultRuntimeConfig()
-	cfg.WiFiBackend = wifiBackendUSBMuxd2
-	app := newApplicationWithRuntime(context.Background(), cfg)
+func TestConnectionIndependentBackendsPreserveActiveWiFiOnUSBPlugIn(t *testing.T) {
+	app := newApplication()
 	app.devices["PHONE"] = &device{UDID: "PHONE", Connection: connectionTypeDesc(connectTypeNetwork), IsOnline: true}
 	app.configs["PHONE"] = app.defaultBackupConfig("PHONE", "Phone")
-	app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) {
-		return []byte("PHONE (USB)\nPHONE (Network)\n"), nil
+	app.cmdRunner = func(_ context.Context, _ string, args, env []string) ([]byte, error) {
+		if envGet(env, "USBMUXD_SOCKET_ADDRESS") == netmuxdAddr && argsHas(args, "-n") {
+			return []byte("PHONE (Network)\n"), nil
+		}
+		return []byte("PHONE (USB)\n"), nil
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
@@ -311,7 +313,7 @@ func TestConnectionSharedBackendPreservesBothTransports(t *testing.T) {
 	app.deviceOfflineSince["PHONE"] = time.Now().Add(-time.Hour)
 	app.refreshPresence()
 	if ctx.Err() != nil {
-		t.Fatal("共享服务同时枚举 USB/Wi-Fi 时不得丢失活动 Wi-Fi 流的在线证据")
+		t.Fatal("插入 USB 时不得丢失活动 Wi-Fi 流的在线证据")
 	}
 	if app.devices["PHONE"].Connection != connectionTypeDesc(connectTypeUSB) {
 		t.Fatal("页面仍应优先显示 USB")

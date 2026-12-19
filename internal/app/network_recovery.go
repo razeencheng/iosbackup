@@ -22,9 +22,6 @@ type networkRecoveryState struct {
 
 // networkRecoveryLoop 独立于自动备份和浏览器刷新；手机恢复可访问后无需新的 mDNS 事件。
 func (app *application) networkRecoveryLoop(ctx context.Context) {
-	if app.usesUSBMuxd2WiFi() {
-		return
-	}
 	app.recoverNetworkDevices(ctx, time.Now())
 	ticker := time.NewTicker(networkRecoveryInterval)
 	defer ticker.Stop()
@@ -41,7 +38,7 @@ func (app *application) networkRecoveryLoop(ctx context.Context) {
 // recoverNetworkDevices 只缓存成功注册的地址，不保存为手动 IP，也不直接设置在线状态。
 // 缓存最多保留一天；mDNS 后续发现新地址时替换它。失败按 15/30/60/120 秒退避。
 func (app *application) recoverNetworkDevices(ctx context.Context, now time.Time) {
-	if ctx.Err() != nil || app.usesUSBMuxd2WiFi() || !app.networkRecoveryMu.TryLock() {
+	if ctx.Err() != nil || !app.networkRecoveryMu.TryLock() {
 		return
 	}
 	defer app.networkRecoveryMu.Unlock()

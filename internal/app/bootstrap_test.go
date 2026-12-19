@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"iosbackup/internal/config"
 )
 
 func TestRunReturnsImmediatelyWhenContextIsAlreadyCancelled(t *testing.T) {
@@ -52,6 +55,10 @@ func TestExitErrorsUseStableEnglishEvents(t *testing.T) {
 	}
 	if got := newApplicationExitError(cause).Error(); got != "event=application.failed Application failed: boom" {
 		t.Fatalf("application exit error = %q", got)
+	}
+	wifiErr := fmt.Errorf("%w: IOSBK_WIFI_BACKEND=usbmuxd2 is no longer supported", config.ErrInvalidWiFiBackend)
+	if got := newRuntimeConfigExitError(wifiErr).Error(); !strings.HasPrefix(got, "event=config.invalid_wifi_backend Invalid runtime configuration: ") {
+		t.Fatalf("invalid wifi backend exit error = %q", got)
 	}
 }
 

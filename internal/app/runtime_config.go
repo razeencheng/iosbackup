@@ -3,8 +3,7 @@ package app
 import "iosbackup/internal/config"
 
 const (
-	wifiBackendNetmuxd  = config.WiFiBackendNetmuxd
-	wifiBackendUSBMuxd2 = config.WiFiBackendUSBMuxD2
+	wifiBackendNetmuxd = config.WiFiBackendNetmuxd
 )
 
 // RuntimeConfig 是进程启动时一次性解析并校验的运行配置。

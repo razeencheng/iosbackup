@@ -21,6 +21,38 @@ type pairingAlertState struct {
 	notified bool
 }
 
+type usbPairingRetryState struct {
+	code        string
+	attempts    int
+	nextAttempt time.Time
+}
+
+var defaultUSBPairingRetryBackoffs = []time.Duration{
+	10 * time.Second,
+	30 * time.Second,
+	120 * time.Second,
+}
+
+func isLocalUSBDevice(d *device) bool {
+	return d != nil && !d.remoteConnection && !isNetworkConnection(d.Connection)
+}
+
+func isTransientLocalUSBPairingError(code string) bool {
+	switch code {
+	case "connection_timeout", "connection_unavailable", "pair_validation_failed", "device_locked", "device_unavailable":
+		return true
+	default:
+		return false
+	}
+}
+
+func (app *application) usbPairingBackoffs() []time.Duration {
+	if len(app.usbPairingRetryBackoffs) > 0 {
+		return app.usbPairingRetryBackoffs
+	}
+	return defaultUSBPairingRetryBackoffs
+}
+
 // 调用者持有 app.mu。只对到期自动备份的明确配对失效累计证据。
 func (app *application) pairingNotificationUnsafe(d *device, state *deviceOperationState, now time.Time) *notificationMessage {
 	alert := &state.pairingAlert
@@ -114,16 +146,25 @@ func (app *application) pairDevice(device *device) {
 	app.pairDeviceInTask(device)
 }
 
-func (app *application) pairDeviceInTask(device *device) {
+func (app *application) pairDeviceInTask(device *device) string {
+	state, _, _ := app.pairDeviceInTaskWithOptions(device, true)
+	return state
+}
+
+func (app *application) pairDeviceInTaskWithOptions(device *device, allowPair bool) (string, string, uint64) {
 	if device == nil || device.UDID == "" || app.deviceRemovalBlock(device.UDID) != nil {
-		return
+		return "", "", 0
 	}
-	setState := app.pairingStatePublisher(device)
+	setState, check := app.pairingPublisherWithCheck(device, false)
 	setState(device.UDID, pairingStateChecking, "", "")
-	state, errCode := app.attemptPairingInTask(device, setState, true)
+	state, errCode := app.attemptPairingInTask(device, setState, allowPair)
+	if state == "" {
+		app.revertStuckPairingState(device.UDID, check)
+		return "", "", check
+	}
 	if state == pairingStateWaitingForTrust {
-		go app.retryPairAfterTrust(device.UDID)
-		return
+		app.startRetryPairAfterTrust(device.UDID)
+		return state, errCode, check
 	}
 	if device.remoteConnection {
 		if state == pairingStatePaired {
@@ -131,6 +172,26 @@ func (app *application) pairDeviceInTask(device *device) {
 		} else if state == pairingStateFailed {
 			app.failConnectorPairing(device, errCode)
 		}
+	}
+	return state, errCode, check
+}
+
+func (app *application) revertStuckPairingState(udid string, check uint64) {
+	if app.rootCtx.Err() != nil {
+		return
+	}
+	reverted := false
+	app.mu.Lock()
+	st := app.deviceOperationStates[udid]
+	if (st.PairingState == pairingStateChecking || st.PairingState == pairingStateWaitingForTrust) &&
+		(check == 0 || st.pairingCheck == check) {
+		st.PairingState = pairingStateUnknown
+		app.deviceOperationStates[udid] = st
+		reverted = true
+	}
+	app.mu.Unlock()
+	if reverted {
+		app.broadcastStatus()
 	}
 }
 
@@ -247,30 +308,83 @@ func (app *application) publishPairingFailure(device *device, setState func(stri
 	return state, failure.code
 }
 
+func (app *application) startRetryPairAfterTrust(udid string) {
+	app.mu.Lock()
+	if app.usbTrustRetryInFlight == nil {
+		app.usbTrustRetryInFlight = make(map[string]bool)
+	}
+	if app.usbTrustRetryInFlight[udid] {
+		app.mu.Unlock()
+		return
+	}
+	app.usbTrustRetryInFlight[udid] = true
+	app.mu.Unlock()
+	go app.retryPairAfterTrust(udid)
+}
+
 func (app *application) retryPairAfterTrust(udid string) {
 	app.retryPairAfterTrustWithSchedule(udid, 10*time.Second, 6)
 }
 
 func (app *application) retryPairAfterTrustWithSchedule(udid string, interval time.Duration, maxRetries int) {
-	app.mu.RLock()
+	app.mu.Lock()
+	if app.usbTrustRetryInFlight == nil {
+		app.usbTrustRetryInFlight = make(map[string]bool)
+	}
+	app.usbTrustRetryInFlight[udid] = true
 	device := cloneDevice(app.devices[udid])
-	app.mu.RUnlock()
+	usbGen := app.connectionServices[connectionUSB].generation
+	app.mu.Unlock()
+
+	var check uint64
+	completed := false
+	defer func() {
+		reverted := false
+		app.mu.Lock()
+		delete(app.usbTrustRetryInFlight, udid)
+		if !completed && app.rootCtx.Err() == nil {
+			st := app.deviceOperationStates[udid]
+			if st.PairingState == pairingStateWaitingForTrust && (check == 0 || st.pairingCheck == check) {
+				st.PairingState = pairingStateUnknown
+				app.deviceOperationStates[udid] = st
+				reverted = true
+			}
+		}
+		app.mu.Unlock()
+		if reverted {
+			app.broadcastStatus()
+		}
+	}()
+
 	if device == nil {
 		return
 	}
-	release, err := app.beginConnectionTask(device)
-	if err != nil {
-		return
-	}
-	defer release()
 	epoch := app.connectionEpoch(device)
-	setState := app.pairingStatePublisher(device)
+	var setState func(string, string, string, string) bool
+	setState, check = app.pairingPublisherWithCheck(device, false)
 	for i := 0; i < maxRetries; i++ {
 		if !sleepOrDone(app.rootCtx, interval) || app.connectionEpoch(device) != epoch {
 			return
 		}
+		// 仅在单次重试探测期间持有 connection task，等待间隔内释放以免阻塞自动恢复或手动重启。
+		release, err := app.beginConnectionTask(device)
+		if err != nil {
+			return
+		}
 		state, errCode := app.attemptPairingInTask(device, setState, true)
 		if state != pairingStateWaitingForTrust {
+			if state == "" {
+				release()
+				return
+			}
+			completed = true
+			if isLocalUSBDevice(device) {
+				app.recordLocalUSBPairingOutcome(udid, state, errCode, usbGen)
+			}
+			if state == pairingStatePaired {
+				nameRead := app.getDeviceInfoInTask(device)
+				app.applyDeviceDetailsUpdate(*device, nameRead, 0, false, epoch)
+			}
 			if device.remoteConnection {
 				if state == pairingStatePaired {
 					app.completeConnectorPairing(device)
@@ -278,10 +392,15 @@ func (app *application) retryPairAfterTrustWithSchedule(udid string, interval ti
 					app.failConnectorPairing(device, errCode)
 				}
 			}
+			release()
 			return
 		}
+		release()
 	}
-	setState(udid, pairingStateFailed, "pair_timeout", "等待设备确认信任超时，请确认后重试")
+	completed = true
+	if setState(udid, pairingStateFailed, "pair_timeout", "等待设备确认信任超时，请确认后重试") && isLocalUSBDevice(device) {
+		app.recordLocalUSBPairingOutcome(udid, pairingStateFailed, "pair_timeout", usbGen)
+	}
 	if device.remoteConnection {
 		app.failConnectorPairing(device, "pair_timeout")
 	}
@@ -387,5 +506,179 @@ func (app *application) pairRemoteDevices() {
 	app.mu.RUnlock()
 	for _, d := range queue {
 		app.pairDeviceAndUpdateInfo(d, gen)
+	}
+}
+
+// acquireLocalUSBPairingSlotUnsafe 按 UDID 申请本地 USB 单飞槽位，并同步将状态置为 checking
+// （保留既有错误码）以阻止并发 refreshDetails 在 goroutine 调度前抢跑 ideviceinfo。
+// 调用者必须持有 app.mu。
+func (app *application) acquireLocalUSBPairingSlotUnsafe(udid string) (bool, uint64) {
+	if app.usbPairingInFlight == nil {
+		app.usbPairingInFlight = make(map[string]bool)
+	}
+	if app.usbPairingInFlight[udid] || app.usbTrustRetryInFlight[udid] {
+		return false, 0
+	}
+	app.usbPairingInFlight[udid] = true
+	st := app.deviceOperationStates[udid]
+	st.PairingState = pairingStateChecking
+	app.deviceOperationStates[udid] = st
+	return true, app.connectionServices[connectionUSB].generation
+}
+
+func (app *application) releaseLocalUSBPairingSlot(udid string, check uint64) {
+	reverted := false
+	app.mu.Lock()
+	delete(app.usbPairingInFlight, udid)
+	if app.rootCtx.Err() == nil {
+		st := app.deviceOperationStates[udid]
+		if st.PairingState == pairingStateChecking && (check == 0 || st.pairingCheck == check) {
+			st.PairingState = pairingStateUnknown
+			app.deviceOperationStates[udid] = st
+			reverted = true
+		}
+	}
+	app.mu.Unlock()
+	if reverted {
+		app.broadcastStatus()
+	}
+}
+
+func (app *application) recordLocalUSBPairingOutcome(udid, state, errCode string, usbGen uint64) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if state != "" {
+		if app.usbPairingCheckedGen == nil {
+			app.usbPairingCheckedGen = make(map[string]uint64)
+		}
+		app.usbPairingCheckedGen[udid] = usbGen
+	}
+	if state == pairingStatePaired {
+		delete(app.usbPairingRetry, udid)
+		return
+	}
+	if state == pairingStateFailed && isTransientLocalUSBPairingError(errCode) {
+		if app.usbPairingRetry == nil {
+			app.usbPairingRetry = make(map[string]usbPairingRetryState)
+		}
+		retry := app.usbPairingRetry[udid]
+		retry.code = errCode
+		backoffs := app.usbPairingBackoffs()
+		if retry.attempts < len(backoffs) {
+			retry.nextAttempt = app.nowTime().Add(backoffs[retry.attempts])
+			retry.attempts++
+		} else {
+			retry.nextAttempt = time.Time{}
+		}
+		app.usbPairingRetry[udid] = retry
+		return
+	}
+	if state == pairingStateFailed || state == pairingStateWaitingForTrust {
+		delete(app.usbPairingRetry, udid)
+	}
+}
+
+func (app *application) runLocalUSBPairingInTask(dev device, generation uint64, allowPair bool, skipIfCheckedInGen bool) {
+	app.mu.Lock()
+	if app.deviceRemovalBlockedUnsafe(dev.UDID) != nil {
+		app.mu.Unlock()
+		return
+	}
+	usbGen := app.connectionServices[connectionUSB].generation
+	if skipIfCheckedInGen {
+		st := app.deviceOperationStates[dev.UDID].PairingState
+		if checkedGen, checked := app.usbPairingCheckedGen[dev.UDID]; checked && checkedGen == usbGen && st != "" && st != pairingStateUnknown {
+			app.mu.Unlock()
+			return
+		}
+	} else {
+		delete(app.usbPairingRetry, dev.UDID)
+	}
+	acquired, acquiredGen := app.acquireLocalUSBPairingSlotUnsafe(dev.UDID)
+	app.mu.Unlock()
+	if !acquired {
+		return
+	}
+	app.finishAcquiredLocalUSBPairingInTask(dev, generation, acquiredGen, allowPair)
+}
+
+func (app *application) finishAcquiredLocalUSBPairingInTask(dev device, generation uint64, usbGen uint64, allowPair bool) {
+	var check uint64
+	defer func() {
+		app.releaseLocalUSBPairingSlot(dev.UDID, check)
+	}()
+	epoch := app.connectionEpoch(&dev)
+	app.mu.RLock()
+	blocked := app.deviceRemovalBlockedUnsafe(dev.UDID) != nil
+	app.mu.RUnlock()
+	if blocked {
+		return
+	}
+	state, errCode, issuedCheck := app.pairDeviceInTaskWithOptions(&dev, allowPair)
+	check = issuedCheck
+	if state != "" {
+		app.recordLocalUSBPairingOutcome(dev.UDID, state, errCode, usbGen)
+	}
+	if state != pairingStatePaired {
+		return
+	}
+	nameRead := app.getDeviceInfoInTask(&dev)
+	app.applyDeviceDetailsUpdate(dev, nameRead, generation, true, epoch)
+}
+
+// scheduleLocalUSBPairing 按 UDID 单飞触发本地 USB 设备的配对校验/首次配对流程，
+// 供热插拔轮询在设备新上线（或尚未完成校验）时统一由 Go 侧掌控配对状态机。
+func (app *application) scheduleLocalUSBPairing(udids []string) {
+	app.scheduleLocalUSBPairingWithMode(udids, true)
+}
+
+// scheduleLocalUSBValidation 仅对处于瞬时错误且退避到期的本地 USB 设备执行单飞 validate（不调用 pair）。
+func (app *application) scheduleLocalUSBValidation(udids []string) {
+	app.scheduleLocalUSBPairingWithMode(udids, false)
+}
+
+func (app *application) scheduleLocalUSBPairingWithMode(udids []string, allowPair bool) {
+	now := app.nowTime()
+	for _, udid := range udids {
+		if udid == "" {
+			continue
+		}
+		app.mu.Lock()
+		d := app.devices[udid]
+		eligible := d != nil && d.IsOnline && !d.PresenceUnknown &&
+			isLocalUSBDevice(d) &&
+			app.deviceRemovalBlockedUnsafe(udid) == nil
+		if eligible && !allowPair {
+			st := app.deviceOperationStates[udid]
+			retry, hasRetry := app.usbPairingRetry[udid]
+			eligible = st.PairingState == pairingStateFailed &&
+				isTransientLocalUSBPairingError(st.PairingErrorCode) &&
+				hasRetry && !retry.nextAttempt.IsZero() && !now.Before(retry.nextAttempt)
+		}
+		var devCopy device
+		var gen uint64
+		var usbGen uint64
+		if eligible {
+			var acquired bool
+			acquired, usbGen = app.acquireLocalUSBPairingSlotUnsafe(udid)
+			eligible = acquired
+			if acquired {
+				devCopy = *d
+				gen = app.deviceRefreshGeneration
+			}
+		}
+		app.mu.Unlock()
+		if !eligible {
+			continue
+		}
+		go func(dev device, refreshGen uint64, acquiredGen uint64) {
+			release, err := app.beginConnectionTask(&dev)
+			if err != nil {
+				app.releaseLocalUSBPairingSlot(dev.UDID, 0)
+				return
+			}
+			defer release()
+			app.finishAcquiredLocalUSBPairingInTask(dev, refreshGen, acquiredGen, allowPair)
+		}(devCopy, gen, usbGen)
 	}
 }

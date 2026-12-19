@@ -141,12 +141,16 @@ type application struct {
 	runtimeConfig                runtimeConfig
 	enableExperimentalOperations bool
 	paths                        appPaths
-	// usbmuxd2 / netmuxd 进程监督句柄（均由 superviseMux 管理，单 goroutine + 单 cancel）
+	// usbmuxd / netmuxd 进程监督句柄（均由 superviseMux 管理，单 goroutine + 单 cancel）
 	usbMuxLifecycleMu         sync.Mutex
 	usbMuxState               muxLifecycleState
 	usbMuxGeneration          uint64
-	usbmuxdCancel             context.CancelFunc // usbmuxd2 supervisor 取消
-	usbmuxdDone               chan struct{}      // usbmuxd2 supervisor 退出信号
+	usbStopTimeout            time.Duration      // 可由测试覆写；默认 8s
+	usbmuxdCancel             context.CancelFunc // usbmuxd supervisor 取消
+	usbmuxdDone               chan struct{}      // usbmuxd supervisor 退出信号
+	usbMuxManaged             bool               // app.mu 保护：已由 StartUSBMuxD 接管本地 USB 守护进程生命周期
+	usbMuxProcessUp           bool               // app.mu 保护：当前受监督的本地 USB 守护进程处于运行态
+	usbMuxChildPID            int                // app.mu 保护：当前受监督（或停止超时残留）的自家 usbmuxd 子进程 PID
 	usbMuxConflict            bool               // app.mu 保护：外部占用 /var/run/usbmuxd 时本地 USB 进入降级
 	usbMuxConflictKind        usbSocketConflictKind
 	netMuxLifecycleMu         sync.Mutex
@@ -210,8 +214,11 @@ type application struct {
 	networkRegistrations map[string]bool                 // app.mu 保护；同一设备禁止重复注册
 	// muxProcFactory 可注入的进程工厂（nil 时使用真实 exec）；测试时注入 fake
 	muxProcFactory func(ctx context.Context, name string, args ...string) muxProcess
-	// usbSocketPath / usbSocketGuard 允许测试替换 USB socket 探测路径或逻辑；生产默认检查 /var/run/usbmuxd。
+	// usbSocketPath / usbPIDFilePath / readMountInfo / usbSocketGuard 允许测试替换 USB socket 与锁探测路径；
+	// 生产默认检查 /var/run/usbmuxd、/var/run/usbmuxd.pid 与 /proc/self/mountinfo。
 	usbSocketPath  string
+	usbPIDFilePath string
+	readMountInfo  func() ([]byte, error)
 	usbSocketGuard func(ctx context.Context, path string) usbSocketProbeResult
 	// powerAssertionStarter 启动 Wi-Fi WirelessSync assertion helper；测试时注入 fake。
 	powerAssertionStarter       powerAssertionStarter
@@ -236,6 +243,11 @@ type application struct {
 	remoteSocketPath           string
 	connectorHeartbeatInterval time.Duration
 	remotePairingMu            sync.Mutex
+	usbPairingInFlight         map[string]bool                 // app.mu 保护：按 UDID 单飞执行本地 USB 配对/校验
+	usbTrustRetryInFlight      map[string]bool                 // app.mu 保护：按 UDID 标记 waiting_for_trust 重试在途
+	usbPairingCheckedGen       map[string]uint64               // app.mu 保护：已完成首次配对尝试的 USB 通道代次
+	usbPairingRetry            map[string]usbPairingRetryState // app.mu 保护：本地 USB 瞬时错误的有界退避重试状态
+	usbPairingRetryBackoffs    []time.Duration                 // 可由测试覆写；默认 [10s, 30s, 120s]
 }
 
 // NewApp 创建新的应用实例
@@ -283,6 +295,10 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		deviceOfflineSince:           make(map[string]time.Time),
 		devicePresenceMissingSince:   make(map[string]time.Time),
 		deviceRemovalPending:         make(map[string]bool),
+		usbPairingInFlight:           make(map[string]bool),
+		usbTrustRetryInFlight:        make(map[string]bool),
+		usbPairingCheckedGen:         make(map[string]uint64),
+		usbPairingRetry:              make(map[string]usbPairingRetryState),
 		connector:                    connector.NewManager(),
 		wifiSyncAttempted:            make(map[string]bool),
 	}

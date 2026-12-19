@@ -1219,8 +1219,35 @@ func (app *application) handlePairDevice(w http.ResponseWriter, r *http.Request)
 		writeOperationError(w, http.StatusConflict, err, i18n.OperationFailed)
 		return
 	}
-	app.setPairingState(udid, pairingStateChecking, "", "")
-	go func() { defer release(); app.pairDeviceInTask(device) }()
+	if isLocalUSBDevice(device) {
+		app.mu.Lock()
+		delete(app.usbPairingRetry, udid)
+		acquired, usbGen := app.acquireLocalUSBPairingSlotUnsafe(udid)
+		app.mu.Unlock()
+		if !acquired {
+			release()
+			payload := apiMessage(w, i18n.PairingStarted, nil, false)
+			payload["pairing_state"] = pairingStateChecking
+			writeJSON(w, http.StatusAccepted, payload)
+			return
+		}
+		app.broadcastStatus()
+		go func() {
+			defer release()
+			var check uint64
+			defer func() {
+				app.releaseLocalUSBPairingSlot(udid, check)
+			}()
+			state, errCode, issuedCheck := app.pairDeviceInTaskWithOptions(device, true)
+			check = issuedCheck
+			if state != "" {
+				app.recordLocalUSBPairingOutcome(udid, state, errCode, usbGen)
+			}
+		}()
+	} else {
+		app.setPairingState(udid, pairingStateChecking, "", "")
+		go func() { defer release(); app.pairDeviceInTask(device) }()
+	}
 
 	payload := apiMessage(w, i18n.PairingStarted, nil, false)
 	payload["pairing_state"] = pairingStateChecking

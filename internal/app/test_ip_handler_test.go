@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"iosbackup/internal/i18n"
 )
 
 func TestHandleTestDeviceIPReachableConnection(t *testing.T) {
@@ -103,27 +105,16 @@ func TestCallAddDeviceUsesNetworkSocket(t *testing.T) {
 	}
 }
 
-func TestHandleTestDeviceIPUnsupportedBackend(t *testing.T) {
-	app := newApplication()
-	app.runtimeConfig.WiFiBackend = wifiBackendUSBMuxd2
-	app.reachProbe = func(string) (bool, string) { return true, "" }
-	runner := &mockRunner{}
-	app.cmdRunner = runner.run
-	rr := httptest.NewRecorder()
-	app.handleTestDeviceIP(rr, withCSRF(httptest.NewRequest(http.MethodPost, "/api/test-ip/IP-DEVICE", strings.NewReader(`{"ip":"192.0.2.1"}`))))
-	var resp struct {
-		Code   string `json:"code"`
-		OK     bool   `json:"ok"`
-		Reason string `json:"reason"`
+func TestManualIPUnsupportedCodeRetainedForDeprecationCycle(t *testing.T) {
+	// Q3 决策：移除 usbmuxd2 Wi-Fi 分支后，api.manual_ip_unsupported 在弃用周期内保留于公开消息目录。
+	if !i18n.HasCode(i18n.ManualIPUnsupported) {
+		t.Fatalf("公开消息目录缺少保留的消息码 %s", i18n.ManualIPUnsupported)
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if resp.OK || resp.Code != "api.manual_ip_unsupported" {
-		t.Fatalf("不支持手动 IP 的后端不应误报成功：%s", rr.Body.String())
-	}
-	if len(runner.allCalls()) != 0 {
-		t.Fatal("不支持手动 IP 的后端不应执行 add_device 或查询 netmuxd")
+	for _, lang := range []string{"en", "zh-CN"} {
+		msg := i18n.Text(lang, i18n.ManualIPUnsupported, nil)
+		if msg == "" || msg == i18n.ManualIPUnsupported {
+			t.Fatalf("语言 %s 缺少保留的消息码 %s: %q", lang, i18n.ManualIPUnsupported, msg)
+		}
 	}
 }
 

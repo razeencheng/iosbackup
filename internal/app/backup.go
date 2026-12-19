@@ -295,8 +295,17 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 		}
 		err = app.startHistoryCurrentWrite(job, history)
 		if err == nil {
-			cmdOutcome = app.runBackupCommandOutcome(job.ctx, job.cancel, device, job.id, backupDir, effectiveRequest)
-			err = cmdOutcome.Err
+			app.mu.RLock()
+			epochMismatch := job.connEpochSet && app.connectionEpochUnsafe(device) != job.connEpoch
+			app.mu.RUnlock()
+			if epochMismatch {
+				err = errConnectionUnavailable
+			} else if blockErr := app.usbMuxBlockError(device); blockErr != nil {
+				err = blockErr
+			} else {
+				cmdOutcome = app.runBackupCommandOutcome(job.ctx, job.cancel, device, job.id, backupDir, effectiveRequest)
+				err = cmdOutcome.Err
+			}
 		}
 	}
 	if !cmdOutcome.ConfirmedSuccess && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) && context.Cause(job.ctx) != nil {

@@ -30,7 +30,10 @@ func (app *application) connectionAdmissionUnsafe(d *device) error {
 		if d.remoteConnection {
 			backend = connectionRemote
 		}
-		s := app.connectionServices[app.connectionBackend(backend)]
+		s := app.connectionServices[backend]
+		if backend == connectionUSB && (app.usbMuxConflict || (app.usbMuxManaged && !app.usbMuxProcessUp)) {
+			return errConnectionUnavailable
+		}
 		if d.PresenceUnknown || (s.scan.sequence != 0 && (s.scan.err != nil || s.scan.generation != s.generation)) {
 			return errConnectionUnavailable
 		}
@@ -72,9 +75,6 @@ func (app *application) connectionBusyUnsafe() bool {
 }
 
 func (app *application) connectionTargets() []int {
-	if app.usesUSBMuxd2WiFi() {
-		return []int{connectionUSB}
-	}
 	return []int{connectionUSB, connectionWiFi}
 }
 
@@ -175,9 +175,6 @@ func (app *application) connectionRecoveryLoop(ctx context.Context) {
 
 // Wi-Fi 地址修改只登记待处理请求，不能从保存配置路径直接停止进程。
 func (app *application) queueNetworkServiceRestart() {
-	if app.usesUSBMuxd2WiFi() {
-		return
-	}
 	app.mu.Lock()
 	app.connectionServices[connectionWiFi].configRestart = true
 	if !app.connectionRecoveryActive {
@@ -249,6 +246,14 @@ func (app *application) executeConnectionRecovery(ctx context.Context, targets [
 			s.phase, s.code, s.failures = "idle", "", 0
 			s.nextAttempt = time.Time{}
 			app.requestConnectionRefreshUnsafe()
+		} else if errors.Is(err, errUSBMuxdStopping) {
+			// 自家旧 usbmuxd 停止超时仍在退出中：保留可重试退避态，不消耗 15 分钟自动恢复额度，也不误判 manual_required。
+			if !manual && len(s.attempts) > 0 {
+				s.attempts = s.attempts[:len(s.attempts)-1]
+			}
+			s.health, s.phase, s.code = "unhealthy", "backoff", "service_stopping"
+			s.nextAttempt = app.nowTime().Add(10 * time.Second)
+			retErr = err
 		} else {
 			s.health, s.phase = "unhealthy", "backoff"
 			if !isManualOnlyConnectionError(s.code) {
@@ -308,13 +313,32 @@ func (app *application) verifyConnectionService(ctx context.Context, target int,
 
 // 独立于 supervisor 的生命周期编号，覆盖监督循环内部每次物理进程启动。
 func (app *application) connectionProcessStarted(target int) {
+	app.connectionProcessStartedWithOptions(target, 0, false)
+}
+
+func (app *application) connectionUSBProcessStarted(pid int) {
+	app.connectionProcessStartedWithOptions(connectionUSB, pid, false)
+}
+
+func (app *application) connectionUSBProcessStartedAfterCrash(pid int) {
+	app.connectionProcessStartedWithOptions(connectionUSB, pid, true)
+}
+
+func (app *application) connectionProcessStartedWithOptions(target int, pid int, preserveFailureState bool) {
 	app.mu.Lock()
 	s := &app.connectionServices[target]
 	s.generation++
-	s.graceUntil = app.nowTime().Add(connectionStartupGrace)
 	s.healthySince = time.Time{}
-	s.failures = 0
-	s.health = "unknown"
+	if !preserveFailureState || s.failures == 0 {
+		s.graceUntil = app.nowTime().Add(connectionStartupGrace)
+		s.failures = 0
+		s.health = "unknown"
+	}
+	if target == connectionUSB {
+		app.usbMuxProcessUp = true
+		app.usbMuxChildPID = pid
+		app.usbPairingRetry = make(map[string]usbPairingRetryState)
+	}
 	app.connectionRevision++
 	app.requestConnectionRefreshUnsafe()
 	for udid, d := range app.devices {
@@ -324,13 +348,105 @@ func (app *application) connectionProcessStarted(target int) {
 		} else if isNetworkConnection(d.Connection) {
 			logical = connectionWiFi
 		}
-		if app.connectionBackend(logical) == target {
+		if logical == target {
 			d.PresenceUnknown = true
 			delete(app.devicePresenceMissingSince, udid)
 			delete(app.deviceOfflineSince, udid)
 		}
 		// 页面可能已切换为 USB，但在途 Wi-Fi 命令仍属于网络服务。
-		if command := app.activeDeviceCommands[udid]; command != nil && command.connection == connectTypeNetwork && app.connectionBackend(connectionWiFi) == target {
+		if command := app.activeDeviceCommands[udid]; command != nil && command.connection == connectTypeNetwork && target == connectionWiFi {
+			delete(app.deviceOfflineSince, udid)
+		}
+	}
+	app.mu.Unlock()
+}
+
+// recordConnectionProcessFailure 在受监督守护进程启动失败、意外退出或停摆期扫描短路时
+// 仅针对目标通道推进失败计数、健康状态（suspect -> unhealthy）、告警通知与 PresenceUnknown，
+// 不触碰其他未扫描通道（Wi-Fi / 远端）的在线状态。
+func (app *application) recordConnectionProcessFailure(target int, code string) connectionScan {
+	now := app.nowTime()
+	if app.rootCtx.Err() != nil {
+		return connectionScan{err: context.Canceled, code: code, completed: now}
+	}
+	app.connectionPublishMu.Lock()
+	app.mu.Lock()
+	s := &app.connectionServices[target]
+	previous := s.health
+	s.sequence++
+	result := connectionScan{
+		err:        errConnectionUnavailable,
+		code:       code,
+		sequence:   s.sequence,
+		generation: s.generation,
+		completed:  now,
+	}
+	s.scan = result
+	s.failures++
+	s.healthySince = time.Time{}
+	s.code = code
+	s.health = "suspect"
+	if s.failures >= 3 {
+		s.health = "unhealthy"
+	}
+	notifyFailure := target != connectionRemote &&
+		s.failures >= 3 && !now.Before(s.graceUntil) && !s.notified
+	if notifyFailure {
+		s.notified = true
+	}
+	app.connectionRevision++
+	for udid, d := range app.devices {
+		logical := connectionUSB
+		if d.remoteConnection {
+			logical = connectionRemote
+		} else if isNetworkConnection(d.Connection) {
+			logical = connectionWiFi
+		}
+		if logical == target {
+			d.PresenceUnknown = true
+			delete(app.devicePresenceMissingSince, udid)
+			delete(app.deviceOfflineSince, udid)
+		}
+	}
+	app.mu.Unlock()
+	app.connectionPublishMu.Unlock()
+
+	if notifyFailure {
+		name := "USB"
+		if target == connectionWiFi {
+			name = "Wi-Fi"
+		}
+		app.notifySystemEvent("connection_service_unavailable", map[string]string{"backend": name})
+	}
+	if previous != "suspect" && previous != "unhealthy" {
+		app.addWarnLog("SYSTEM", fmt.Sprintf("event=connection.query_failed backend=%d generation=%d scan=%d code=%s", target, result.generation, result.sequence, result.code))
+	}
+	app.broadcastStatus()
+	return result
+}
+
+// connectionProcessExited 在受监督守护进程退出后立即作废对应通道代次与在线状态，
+// 防止退避等待或停止窗口内业务命令与枚举误访问失效或被外部接管的 socket。
+func (app *application) connectionProcessExited(target int) {
+	app.mu.Lock()
+	s := &app.connectionServices[target]
+	s.generation++
+	s.healthySince = time.Time{}
+	if target == connectionUSB {
+		app.usbMuxProcessUp = false
+		app.usbMuxChildPID = 0
+	}
+	app.connectionRevision++
+	for udid, d := range app.devices {
+		logical := connectionUSB
+		if d.remoteConnection {
+			logical = connectionRemote
+		} else if isNetworkConnection(d.Connection) {
+			logical = connectionWiFi
+		}
+		if logical == target {
+			d.PresenceUnknown = true
+			delete(app.devicePresenceMissingSince, udid)
 			delete(app.deviceOfflineSince, udid)
 		}
 	}
@@ -350,9 +466,6 @@ func (app *application) RestartUSBMuxD() error {
 	return app.restartConnectionsSync([]int{connectionUSB})
 }
 func (app *application) RestartNetmuxd() {
-	if app.usesUSBMuxd2WiFi() {
-		return
-	}
 	if err := app.restartConnectionsSync([]int{connectionWiFi}); err != nil && !errors.Is(err, context.Canceled) {
 		app.addWarnLog("SYSTEM", fmt.Sprintf("event=connection.recovery_failed error=%v", err))
 	}
@@ -365,7 +478,7 @@ func (app *application) connectionEpochUnsafe(d *device) uint64 {
 	} else if d != nil && isNetworkConnection(d.Connection) {
 		logical = connectionWiFi
 	}
-	return app.connectionServices[app.connectionBackend(logical)].generation
+	return app.connectionServices[logical].generation
 }
 func (app *application) connectionEpoch(d *device) uint64 {
 	app.mu.RLock()
@@ -377,6 +490,11 @@ func (app *application) pairingStatePublisher(d *device) func(string, string, st
 }
 
 func (app *application) pairingPublisher(d *device, automatic bool) func(string, string, string, string) bool {
+	pub, _ := app.pairingPublisherWithCheck(d, automatic)
+	return pub
+}
+
+func (app *application) pairingPublisherWithCheck(d *device, automatic bool) (func(string, string, string, string) bool, uint64) {
 	app.mu.Lock()
 	epoch := app.connectionEpochUnsafe(d)
 	app.pairingCheckSequence++
@@ -392,7 +510,19 @@ func (app *application) pairingPublisher(d *device, automatic bool) func(string,
 		if state.pairingCheck != check || app.connectionEpochUnsafe(d) != epoch || app.deviceRemovalBlockedUnsafe(udid) != nil ||
 			(current != nil && (current.Connection != d.Connection || current.remoteConnection != d.remoteConnection || current.PresenceUnknown)) ||
 			(automatic && (current == nil || !current.IsOnline || app.connectionAdmissionUnsafe(current) != nil)) {
+			reverted := false
+			// 终态写入被通道切换/换代/PresenceUnknown 拒绝且尚无更新检查接管时，
+			// 将仍停留在本轮的 checking/waiting_for_trust 回退为 unknown，避免界面与单飞状态永久卡死。
+			if stateCode != pairingStateChecking && state.pairingCheck == check &&
+				(state.PairingState == pairingStateChecking || state.PairingState == pairingStateWaitingForTrust) {
+				state.PairingState = pairingStateUnknown
+				app.deviceOperationStates[udid] = state
+				reverted = true
+			}
 			app.mu.Unlock()
+			if reverted {
+				app.broadcastStatus()
+			}
 			return false
 		}
 		state.PairingState = stateCode
@@ -415,7 +545,7 @@ func (app *application) pairingPublisher(d *device, automatic bool) func(string,
 		}
 		app.broadcastStatus()
 		return true
-	}
+	}, check
 }
 
 func (app *application) requestConnectionRefreshUnsafe() {
@@ -442,15 +572,7 @@ func (app *application) refreshRecoveredConnections() {
 	revision := app.connectionRefreshRevision
 	app.mu.RUnlock()
 	app.replayAddDevice()
-	if err := app.RefreshDevices(); err != nil {
-		app.mu.Lock()
-		// 本地 usbmuxd2 处于 socket_occupied 降级时不会自动恢复，清除待刷新标记避免轮询空转。
-		if app.usbMuxConflict && app.usesUSBMuxd2WiFi() &&
-			revision == app.connectionRefreshRevision &&
-			epochs == [2]uint64{app.connectionServices[0].generation, app.connectionServices[1].generation} {
-			app.connectionRefreshPending = false
-		}
-		app.mu.Unlock()
+	if err := app.refreshDevices(true); err != nil {
 		return
 	}
 	app.mu.Lock()

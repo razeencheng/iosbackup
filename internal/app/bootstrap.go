@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"iosbackup/internal/buildinfo"
+	"iosbackup/internal/config"
 	"iosbackup/internal/persistence"
 )
 
@@ -73,6 +74,9 @@ func (e *exitError) Error() string { return e.prefix + e.err.Error() }
 func (e *exitError) Unwrap() error { return e.err }
 
 func newRuntimeConfigExitError(err error) error {
+	if errors.Is(err, config.ErrInvalidWiFiBackend) {
+		return &exitError{prefix: "event=config.invalid_wifi_backend Invalid runtime configuration: ", err: err}
+	}
 	return &exitError{prefix: "event=config.invalid Invalid runtime configuration: ", err: err}
 }
 

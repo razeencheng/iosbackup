@@ -33,9 +33,11 @@ const (
 )
 
 const (
-	WiFiBackendNetmuxd  = "netmuxd"
-	WiFiBackendUSBMuxD2 = "usbmuxd2"
+	WiFiBackendNetmuxd = "netmuxd"
 )
+
+// ErrInvalidWiFiBackend 表示 IOSBK_WIFI_BACKEND 包含已移除或不支持的后端值。
+var ErrInvalidWiFiBackend = errors.New("invalid Wi-Fi backend")
 
 // Runtime 是进程启动时一次性解析并校验的运行配置。
 // 运行期间不得重新读取环境变量；后续模块只接收该不可变值。
@@ -253,10 +255,12 @@ func Load(getenv func(string) string) (Runtime, error) {
 	}
 	if value := strings.ToLower(strings.TrimSpace(getenv("IOSBK_WIFI_BACKEND"))); value != "" {
 		switch value {
-		case WiFiBackendNetmuxd, WiFiBackendUSBMuxD2:
+		case WiFiBackendNetmuxd:
 			cfg.WiFiBackend = value
+		case "usbmuxd2":
+			return Runtime{}, fmt.Errorf("%w: IOSBK_WIFI_BACKEND=usbmuxd2 is no longer supported; unset IOSBK_WIFI_BACKEND or set IOSBK_WIFI_BACKEND=netmuxd", ErrInvalidWiFiBackend)
 		default:
-			return Runtime{}, fmt.Errorf("IOSBK_WIFI_BACKEND must be netmuxd/usbmuxd2: %q", value)
+			return Runtime{}, fmt.Errorf("%w: IOSBK_WIFI_BACKEND must be netmuxd: %q", ErrInvalidWiFiBackend, value)
 		}
 	}
 	if value := strings.TrimSpace(getenv("IOSBK_WIFI_POWER_ASSERTION")); value != "" {

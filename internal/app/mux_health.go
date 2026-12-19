@@ -60,20 +60,12 @@ type connectionServiceDTO struct {
 }
 
 // 状态、准入和代次均由 app.mu 保护；外部命令不持该锁。
-func (app *application) connectionBackend(logical int) int {
-	if logical == connectionWiFi && app.usesUSBMuxd2WiFi() {
-		return connectionUSB
-	}
-	return logical
-}
-
 func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
 	out := make([]connectionServiceDTO, 0, 2)
 	for logical, name := range []string{"usb", "wifi"} {
-		backend := app.connectionBackend(logical)
-		s := app.connectionServices[backend]
+		s := app.connectionServices[logical]
 		dto := connectionServiceDTO{Connection: name, Backend: "usbmuxd2", Health: s.health, Recovery: s.phase, ErrorCode: s.code, Attempts: len(s.attempts)}
-		if backend == connectionWiFi {
+		if logical == connectionWiFi {
 			dto.Backend = "netmuxd"
 		}
 		if dto.Health == "" {
@@ -157,7 +149,8 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 		app.mu.Unlock()
 		return connectionScan{err: errConnectionRestarting}
 	}
-	// 外部占用 /var/run/usbmuxd 时不调用 idevice_id 去探测外部 socket，避免隐式退化为未声明的外部模式。
+	// 外部占用 /var/run/usbmuxd 或本地 USB 守护进程尚未处于运行态（含崩溃退避期）时，
+	// 不调用 idevice_id 探测默认 socket，避免隐式退化为未声明的外部模式。
 	if backend == connectionUSB && app.usbMuxConflict {
 		s := &app.connectionServices[backend]
 		result := connectionScan{
@@ -168,6 +161,21 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 			completed:  app.nowTime(),
 		}
 		app.mu.Unlock()
+		return result
+	}
+	if backend == connectionUSB && app.usbMuxManaged && !app.usbMuxProcessUp {
+		s := &app.connectionServices[backend]
+		result := connectionScan{
+			err:        errConnectionUnavailable,
+			code:       "service_not_running",
+			sequence:   s.scan.sequence,
+			generation: s.generation,
+			completed:  app.nowTime(),
+		}
+		app.mu.Unlock()
+		if !recovery && parent.Err() == nil && app.rootCtx.Err() == nil {
+			return app.recordConnectionProcessFailure(backend, "service_not_running")
+		}
 		return result
 	}
 	if flight := app.connectionFlights[backend]; flight != nil {
@@ -193,9 +201,8 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 	if runner == nil {
 		runner = defaultConnectionListRunner
 	}
-	// 移除外部继承的 socket 覆盖，USB 始终使用默认服务。
-	env := os.Environ()
-	env = withoutEnv(env, "USBMUXD_SOCKET_ADDRESS")
+	// 移除外部继承的 socket/OpenSSL 覆盖与备份诊断开关，USB 始终使用默认服务。
+	env := baseSubprocessEnv()
 	if backend == connectionRemote {
 		if !app.remoteDeviceConnected() {
 			result.err = errConnectionUnavailable
@@ -209,13 +216,9 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 			return result
 		}
 		env = append(env, app.remoteIdeviceEnvVars()...)
-	} else {
-		if backend == connectionWiFi {
-			env = append(env, app.networkIdeviceEnvVars()...)
-			args = append(args, "-n")
-		} else if app.usesUSBMuxd2WiFi() {
-			args = append(args, "-n")
-		}
+	} else if backend == connectionWiFi {
+		env = append(env, netmuxdEnvVars()...)
+		args = append(args, "-n")
 	}
 	out, err := runner(ctx, cmdIdeviceID, args, env)
 	if ctx.Err() != nil {
@@ -257,6 +260,15 @@ func withoutEnv(env []string, key string) []string {
 		}
 	}
 	return out
+}
+
+// baseSubprocessEnv 返回剥离父进程继承的 socket、OpenSSL 与备份诊断覆盖变量后的干净环境变量。
+func baseSubprocessEnv() []string {
+	env := withoutEnv(os.Environ(), "USBMUXD_SOCKET_ADDRESS")
+	env = withoutEnv(env, "OPENSSL_CONF")
+	env = withoutEnv(env, "IOSBK_BACKUP_DIAG")
+	env = withoutEnv(env, "IOSBK_BACKUP_ACTIVITY")
+	return env
 }
 
 func (app *application) publishConnectionScan(backend int, result connectionScan) {
@@ -324,8 +336,6 @@ func (app *application) publishConnectionScan(backend int, result connectionScan
 		name := "USB"
 		if backend == connectionWiFi {
 			name = "Wi-Fi"
-		} else if app.usesUSBMuxd2WiFi() {
-			name = "USB / Wi-Fi"
 		}
 		app.notifySystemEvent("connection_service_unavailable", map[string]string{"backend": name})
 	}
@@ -346,7 +356,7 @@ func (app *application) connectionListsUnsafe() (map[string]*device, map[string]
 	lists := [2]map[string]*device{make(map[string]*device), make(map[string]*device)}
 	valid := [3]bool{}
 	for logical := 0; logical < 2; logical++ {
-		s := &app.connectionServices[app.connectionBackend(logical)]
+		s := &app.connectionServices[logical]
 		valid[logical] = s.scan.sequence != 0 && s.scan.generation == s.generation && s.scan.err == nil
 		if !valid[logical] {
 			continue
@@ -383,15 +393,11 @@ func (app *application) connectionListsUnsafe() (map[string]*device, map[string]
 
 func (app *application) scanConnections(ctx context.Context) {
 	var wg sync.WaitGroup
-	count := 2
-	if app.usesUSBMuxd2WiFi() {
-		count = 1
-	}
 	if app.remoteBridgeEnabled() && app.remoteDeviceConnected() {
 		wg.Add(1)
 		go func() { defer wg.Done(); app.scanConnection(ctx, connectionRemote, false) }()
 	}
-	for backend := 0; backend < count; backend++ {
+	for backend := 0; backend < 2; backend++ {
 		wg.Add(1)
 		go func(backend int) { defer wg.Done(); app.scanConnection(ctx, backend, false) }(backend)
 	}

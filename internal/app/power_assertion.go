@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +53,11 @@ func (l *execPowerAssertionLease) Release() {
 	}
 }
 
+func powerAssertionCommandEnv(extraEnv []string) []string {
+	env := baseSubprocessEnv()
+	return append(env, extraEnv...)
+}
+
 func (s execPowerAssertionStarter) Start(ctx context.Context, udid string, extraEnv []string) (powerAssertionLease, error) {
 	acquireTimeout := s.acquireTimeout
 	if acquireTimeout <= 0 {
@@ -70,7 +74,7 @@ func (s execPowerAssertionStarter) Start(ctx context.Context, udid string, extra
 	}
 	cmd := newExecCmd(procCtx, cmdIdeviceAssertion, args...)
 	cmd.SetGracefulCancel(3 * time.Second)
-	cmd.SetEnv(append(os.Environ(), extraEnv...))
+	cmd.SetEnv(powerAssertionCommandEnv(extraEnv))
 
 	stdout, err := cmd.cmd.StdoutPipe()
 	if err != nil {
@@ -163,7 +167,7 @@ func (app *application) startWiFiPowerAssertion(ctx context.Context, udid string
 	if starter == nil {
 		starter = execPowerAssertionStarter{}
 	}
-	env := app.networkIdeviceEnvVars()
+	env := netmuxdEnvVars()
 	first, err := starter.Start(ctx, udid, env)
 	if err != nil {
 		return nil, err
