@@ -27,7 +27,7 @@
   <sub>中文控制台 · Wi-Fi 设备、备份进度与历史版本。</sub>
 </p>
 
-iOS Backup 让你通过浏览器把 iPhone/iPad 备份到自己的 Linux 主机或 NAS，由一位管理员管理。它在特权容器中运行 libimobiledevice、usbmuxd2 和 netmuxd，支持发现 USB 设备、定时备份和只读查看备份，也可以配置通知。
+iOS Backup 让你通过浏览器把 iPhone/iPad 备份到自己的 Linux 主机或 NAS，由一位管理员管理。它在特权容器中运行 libimobiledevice、usbmuxd 和 netmuxd，支持发现 USB 设备、定时备份和只读查看备份，也可以配置通知。
 
 ## 快速开始
 

@@ -32,7 +32,7 @@
    ```
 
    默认输出应为 `ghcr.io/razeencheng/iosbackup:latest`。若之前固定了版本，直接将 Compose 中的 `services.iosbackup.image` 改回这个值，保留其他设置。遇到镜像不存在、权限不足、网络错误或平台不匹配时，先解决拉取问题，再继续重建。
-4. 保留已有配置、默认 `secret_key` 及实际使用的自定义密码和主密钥。阅读版本说明后逐项合并必要 Compose 变更，不用新样例覆盖原挂载、密码和项目名。确认没有活动操作后重建。
+4. 保留已有配置、默认 `secret_key` 及实际使用的自定义密码和主密钥。阅读版本说明后逐项合并必要 Compose 变更，不用新样例覆盖原挂载、密码和项目名。若旧部署显式设置了 `IOSBK_WIFI_BACKEND=usbmuxd2`，升级前请删除该变量或改为 `netmuxd`——旧值与其他非法值都会在启动阶段快速报错退出（`event=config.invalid_wifi_backend`），在 `restart: unless-stopped` 下会持续重启直至修正。新版内置 `usbmuxd` 以无守护进程预检（`-p`）模式运行，USB 配对校验与信任弹窗由应用侧统一发起并跟踪；它会原样保留 `/var/lib/lockdown` 宿主机目录权限与 ACL（既不会放宽为 `02775`，也不会自动收紧历史已放宽的目录或尚未重写的旧 `.plist`），新建/更新的 `.plist` 以 `0600` 原子写入（新文件的 `0600` 模式会通过 ACL mask 屏蔽具名 POSIX ACL 条目）。确认没有活动操作后重建。
 
    ```bash
    docker compose up -d

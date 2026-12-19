@@ -13,8 +13,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 | libusbmuxd | `93eb168b...` | https://github.com/libimobiledevice/libusbmuxd | LGPL-2.1 | 无 |
 | libtatsu | `60a39f36...` | https://github.com/libimobiledevice/libtatsu | LGPL-2.1 | 无 |
 | libimobiledevice | `9d5151f2...` | https://github.com/libimobiledevice/libimobiledevice | LGPL-2.1 | `backup-activity-records.patch`, `mobilebackup2-hello-cleanup.patch`, `backup-client-initialization.patch`, `backup-handshake-diagnostics.patch` |
-| libgeneral | `81e46367...` | https://github.com/tihmstar/libgeneral | LGPL-2.1 | 无 |
-| usbmuxd2 | `744c46fc...` | https://github.com/tihmstar/usbmuxd2 | LGPL-3.0 | `client-disconnect-exception.patch` |
+| usbmuxd | `78a75a31...` | https://github.com/libimobiledevice/usbmuxd | GPL-2.0-only OR GPL-3.0-only (distributed under `GPL-3.0-only`) | `lockdown-private-permissions-and-atomic-write.patch` |
 | netmuxd | `ac8da974...` | https://github.com/jkcoxson/netmuxd | LGPL-2.1-only | `observability.patch`, `heartbeat-reconnect-after-sleep.patch`, `restore-helper-binaries.patch` |
 
 ### Patches
@@ -26,7 +25,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 - **libimobiledevice/mobilebackup2-hello-cleanup.patch** ：修复 `mobilebackup2_version_exchange()` 在发送 Hello 失败时重复释放 `dict` 的问题
 - **libimobiledevice/backup-client-initialization.patch** ：检查 `mobilebackup2_client_new()`、`notification_proxy` 和 `afc` 初始化返回值，避免真实错误被掩盖为 `-1` 并保证资源规范释放；`backup`/`restore` 遇到 NP/AFC 初始化失败时快速失败，其余命令对 NP 初始化失败保持容错
 - **libimobiledevice/backup-handshake-diagnostics.patch** ：为备份任务增加可选（`IOSBK_BACKUP_DIAG=1`）的无载荷分阶段握手诊断输出，覆盖 lockdown、服务连接/TLS、DeviceLink 与 Hello 阶段而不改变既有协议行为
-- **usbmuxd2/client-disconnect-exception.patch** ：修复客户端断开时的异常处理
+- **usbmuxd/lockdown-private-permissions-and-atomic-write.patch** ：删除启动期 `chmod(02775)` 以保留宿主机 `/var/lib/lockdown` 权限与 ACL；在 `main()` 入口设置 `umask(0077)`；改造 `conf.c` 使用点前缀非 `.plist` 临时文件、`0600` 权限、数据与目录 `fsync` 原子替换配对记录及 `SystemConfiguration.plist`，并在启动时清理残留 `.tmp.*` 临时文件
 - **netmuxd/observability.patch** ：增加可观察性日志
 - **netmuxd/heartbeat-reconnect-after-sleep.patch** ：修复睡眠后心跳重连
 - **netmuxd/restore-helper-binaries.patch** ：恢复辅助二进制文件
@@ -53,16 +52,16 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 
 - `tools/idevice_wifi_sync.c`（编译为镜像内 `/usr/local/bin/idevice_wifi_sync`，动态链接上述 LGPL `libimobiledevice` / `libplist`）：参考 `JerryGHT04/ios-backup-station` 的 `wifi_sync.c` 思路编写，随本项目按 `AGPL-3.0-only` 发布。
 
-## LGPL source and relinking materials
+## GPL / LGPL source and relinking materials
 
-镜像中的 C/C++ 辅助程序动态链接 LGPL 库。用于重新构建或替换这些库的材料包括：
+镜像中的独立守护进程 `usbmuxd` 上游采用 `GPL-2.0-only OR GPL-3.0-only` 双许可，本发行镜像选定 **`GPL-3.0-only`** 作为分发许可，并在 `third_party/licenses/` 及镜像 `/usr/share/licenses/iosbackup/third_party/` 中原样附带 `GPL-3.0.txt`。其余 C 辅助程序动态链接 LGPL 库。用于重新构建或替换这些组件的材料包括：
 
 1. `third_party/components.lock.json` 中记录的上游仓库和完整 commit
 2. `third_party/patches/` 中记录的本地修改
 3. Dockerfile 中的构建与动态链接步骤
-4. 镜像内 `/usr/share/licenses/iosbackup/` 保存的许可证文本
+4. 镜像内 `/usr/share/licenses/iosbackup/` 保存的许可证文本（含 `GPL-3.0.txt`、`LGPL-2.1.txt`）
 
-直接组件表中的 `LGPL-2.1`、`LGPL-3.0` 是当前锁文件记录的许可证系列。`-only` 或 `-or-later` 的精确范围仍须以每个锁定上游 commit 的许可证声明为准，不能由本表推定。
+直接组件表中的 `LGPL-2.1` 是当前锁文件记录的许可证系列（`usbmuxd` 与 `netmuxd` 已明确记录精确 SPDX 表达式）。`-only` 或 `-or-later` 的精确范围仍须以每个锁定上游 commit 的许可证声明为准，不能由本表推定。
 
 ### netmuxd Cargo dependencies
 
