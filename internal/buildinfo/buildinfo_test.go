@@ -8,11 +8,11 @@ func TestDevelopmentDefaults(t *testing.T) {
 		got  string
 		want string
 	}{
-		{name: "version", got: Version, want: "v1.6.0"},
+		{name: "version", got: Version, want: "v1.6.1"},
 		{name: "build date", got: BuildDate, want: "unknown"},
 		{name: "commit", got: Commit, want: "unknown"},
 		{name: "source URL", got: SourceURL, want: "https://github.com/razeencheng/iosbackup"},
-		{name: "description", got: Description, want: "Remote USB connector, Shortcuts triggers, trusted devices, unified UI, and backup reliability improvements"},
+		{name: "description", got: Description, want: "Crash-safe resumable history saving, dark mode, faster Wi-Fi backups, default-on Remote USB Connector, and clearer diagnostics"},
 		{name: "license", got: LicenseID, want: "AGPL-3.0-only"},
 	}
 

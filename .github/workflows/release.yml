@@ -59,6 +59,7 @@ jobs:
           node internal/app/testdata/history-ui.test.js
           node internal/app/testdata/backup-console.test.js
           node internal/app/testdata/term-hints.test.js
+          node internal/app/testdata/theme.test.js
           go test -count=1 ./...
           ./scripts/check_public_repo_test.sh
           ./scripts/check_sensitive_content_test.sh

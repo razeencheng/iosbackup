@@ -14,7 +14,7 @@ make spk
 make spk-all
 
 # 如需指定其它已发布版本或本地已导出的镜像 tar/tar.gz
-./packaging/synology/build_spk.sh --arch x86_64 --version v1.6.0
+./packaging/synology/build_spk.sh --arch x86_64 --version v1.6.1
 ./packaging/synology/build_spk.sh --arch x86_64 --image-tar /path/to/image.tar.gz
 
 # 构建不含镜像的在线轻量包（约 100 KB）
