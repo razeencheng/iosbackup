@@ -56,8 +56,8 @@ func TestLoadDefaults(t *testing.T) {
 	if !cfg.WiFiPowerAssertion {
 		t.Fatal("Wi-Fi power assertion must default to enabled")
 	}
-	if cfg.ConnectorEnabled {
-		t.Fatal("remote USB connector must default to disabled")
+	if !cfg.ConnectorEnabled {
+		t.Fatal("remote USB connector must default to enabled")
 	}
 	if cfg.ConnectorDownloadBaseURL != "" {
 		t.Fatalf("connector download base URL=%q", cfg.ConnectorDownloadBaseURL)
@@ -410,17 +410,27 @@ func TestSecretKeyRuntimeSources(t *testing.T) {
 
 func TestConnectorRuntimeConfig(t *testing.T) {
 	cfg, err := config.Load(mapEnv(map[string]string{
-		"IOSBK_CONNECTOR_ENABLED":           "true",
+		"IOSBK_CONNECTOR_ENABLED":           "false",
 		"IOSBK_CONNECTOR_DOWNLOAD_BASE_URL": " https://mirror.example.com/iosbk-connector/ ",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.ConnectorEnabled {
-		t.Fatal("IOSBK_CONNECTOR_ENABLED=true was not applied")
+	if cfg.ConnectorEnabled {
+		t.Fatal("IOSBK_CONNECTOR_ENABLED=false was not applied")
 	}
 	if cfg.ConnectorDownloadBaseURL != "https://mirror.example.com/iosbk-connector" {
 		t.Fatalf("normalized base URL = %q", cfg.ConnectorDownloadBaseURL)
+	}
+
+	enabledCfg, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_CONNECTOR_ENABLED": "true",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enabledCfg.ConnectorEnabled {
+		t.Fatal("IOSBK_CONNECTOR_ENABLED=true was not applied")
 	}
 
 	for _, bad := range []string{

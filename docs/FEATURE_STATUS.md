@@ -9,6 +9,7 @@ The tiers below distinguish everyday features from those that require experiment
 | Capability | Current boundary |
 |---|---|
 | USB discovery and pairing | For first pairing, connect over USB and respond on the device: enter its passcode when prompted, or unlock it and accept Trust. Keeping it unlocked or its screen on is not required. |
+| [Remote USB connector](manual/connector.md) | Enabled by default (`IOSBK_CONNECTOR_ENABLED=true`; set `false` to disable). Bridges a USB-connected device from a Windows (x64), macOS, or Linux computer over a one-time pairing code and single-use Bearer-authenticated WebSocket tunnel (`/api/connector/exchange`, `/connector/ws`). Verified on Linux, macOS, and Windows real devices. |
 | Manual USB backup | Use USB for your first backup. Keep the device connected and verify completed backups. |
 | Scheduled backup | Uses per-device time window, interval, battery, and charging settings. A skipped run is retried on a later scheduler check. |
 | Stop a backup and hold scheduling | Stops the current task after confirmation and holds automatic backups until explicitly resumed. A saved hold survives restart; a manual backup does not clear it. Existing backup files are updated in place, so interruption can affect the previous backup's recoverability. This does not provide pause/resume or rollback. See [scheduling](manual/scheduling.md#stop-a-backup-and-hold-automatic-scheduling). |
@@ -33,7 +34,6 @@ Core capabilities still require validation on your device and network. After cha
 | Whole-device restore | Per-device `restore_enabled=false` | Destructive device operation. It also requires CSRF protection and explicit confirmations. It is not yet a tested routine recovery method. |
 | Local unpack | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | Only complete, unencrypted backups with a plain SQLite `Manifest.db` are supported. It creates a second copy and can consume substantial disk space. |
 | Delete local backup | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | Irreversibly removes that device's local backup after device-name confirmation. |
-| [Remote USB connector](manual/connector.md) | `IOSBK_CONNECTOR_ENABLED=false` | Exposes one-time-code exchange (`/api/connector/exchange`) and Bearer-authenticated WebSocket tunnel (`/connector/ws`) outside the login middleware. Verified on Linux, macOS, and Windows real devices. |
 
 The global experimental switch accepts only the strict value `true`. When false, the unpack/delete controls are hidden and their APIs return `403` before backup state or filesystem access. Enabling the switch does not remove CSRF, validation, concurrency, or confirmation checks.
 

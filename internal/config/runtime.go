@@ -96,7 +96,7 @@ func Default() Runtime {
 		NetmuxdLogLevel:              defaultNetmuxdLogLevel,
 		WiFiBackend:                  WiFiBackendNetmuxd,
 		WiFiPowerAssertion:           true,
-		ConnectorEnabled:             false,
+		ConnectorEnabled:             true,
 	}
 }
 

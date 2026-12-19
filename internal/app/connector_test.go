@@ -45,25 +45,27 @@ func newConnectorTestApplication(t *testing.T) *application {
 	return app
 }
 
-func TestConnectorDefaultOffAndEnable(t *testing.T) {
+func TestConnectorDefaultOnAndDisable(t *testing.T) {
 	app := newApplication()
-	if app.remoteBridgeEnabled() {
-		t.Fatal("default runtime config must keep remote USB connector disabled")
+	if !app.remoteBridgeEnabled() {
+		t.Fatal("default runtime config must enable remote USB connector")
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/connector/session", nil)
-	req.Header.Set("X-IOSBK-CSRF", app.csrfManager.Token())
-	rec := httptest.NewRecorder()
-	app.handleConnectorSessionCreate(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("disabled session create status=%d, want 403", rec.Code)
+	if _, _, _, err := app.connector.CreateSession(time.Now()); err != nil {
+		t.Fatalf("CreateSession with default enabled config: %v", err)
 	}
 
-	on := newConnectorTestApplication(t)
-	if !on.remoteBridgeEnabled() {
-		t.Fatal("IOSBK_CONNECTOR_ENABLED=true must enable remote bridge")
+	cfg := defaultRuntimeConfig()
+	cfg.ConnectorEnabled = false
+	off := newApplicationWithRuntime(t.Context(), cfg)
+	if off.remoteBridgeEnabled() {
+		t.Fatal("IOSBK_CONNECTOR_ENABLED=false must disable remote bridge")
 	}
-	if _, _, _, err := on.connector.CreateSession(time.Now()); err != nil {
-		t.Fatalf("CreateSession when enabled: %v", err)
+	req := httptest.NewRequest(http.MethodPost, "/api/connector/session", nil)
+	req.Header.Set("X-IOSBK-CSRF", off.csrfManager.Token())
+	rec := httptest.NewRecorder()
+	off.handleConnectorSessionCreate(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("disabled session create status=%d, want 403", rec.Code)
 	}
 }
 

@@ -9,6 +9,7 @@
 | 能力 | 当前边界 |
 |---|---|
 | USB 发现与配对 | 首次配对通过 USB 连接，在设备上按提示输入锁屏密码，或解锁后接受 Trust（信任）；无需持续保持解锁或亮屏。 |
+| [远程 USB 连接器](manual/connector.zh-CN.md) | 默认开启（`IOSBK_CONNECTOR_ENABLED=true`，可设为 `false` 关闭）。将同一网络内 Windows（x64）、macOS 或 Linux 电脑上通过 USB 连接的设备，经一次性配对码与单次 Bearer 令牌保护的 WebSocket 隧道（`/api/connector/exchange`、`/connector/ws`）桥接到 NAS 完成配对与首次备份。Linux、macOS 与 Windows 端均已完成真机验证。 |
 | 手动 USB 备份 | 建议先用 USB 完成首次备份。保持设备连接，并核实备份确实完成。 |
 | 定时备份 | 使用每设备的时间窗、间隔、电量和充电条件；跳过的任务会等下次调度检查。 |
 | 停止备份并暂缓自动计划 | 确认后停止当前任务，自动备份暂缓到主动恢复。暂缓保存成功后跨重启保留，手动备份一次不会解除暂缓。现有备份仍原地更新，中断可能影响上一份备份的可恢复性；不提供暂停续传或回滚。操作说明见[自动备份](manual/scheduling.zh-CN.md)。 |
@@ -33,7 +34,6 @@ Core 能力仍需在你的设备和网络上验证。更换设备或升级设备
 | 整机恢复 | 每设备 `restore_enabled=false` | 会修改设备数据；还需要 CSRF 防护和多重明确确认，目前不能作为已验证的日常恢复方案。 |
 | 本地解包 | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | 只支持具有明文 SQLite `Manifest.db` 的完整未加密备份；会生成第二份文件并占用大量磁盘空间。 |
 | 删除本地备份 | `IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS=false` | 输入设备名确认后，不可逆地删除该设备的本地备份。 |
-| [远程 USB 连接器](manual/connector.zh-CN.md) | `IOSBK_CONNECTOR_ENABLED=false` | 在登录中间件之外暴露一次性配对码兑换端点（`/api/connector/exchange`）和 Bearer 令牌认证的 WebSocket 隧道端点（`/connector/ws`）。Linux、macOS 与 Windows 端均已完成真机验证。 |
 
 全局实验开关只严格接受 `true`。为 false 时，解包/删除控件不会显示，对应 API 会在访问备份状态或文件系统前返回 `403`。开启开关不会绕过 CSRF、输入校验、并发保护和确认步骤。
 

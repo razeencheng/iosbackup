@@ -2,10 +2,10 @@
 
 [简体中文](connector.zh-CN.md) · [Back to the operations manual](../OPERATIONS.md)
 
-Use this experimental feature when your NAS or container host has no usable USB port or cannot reach your iPhone or iPad directly. Plug the device into any Windows, macOS, or Linux computer on the same network and run `iosbk-connector` to bridge that computer's USB muxer to the NAS over a WebSocket tunnel. The NAS runs pairing (`idevicepair`) and can also perform the first full USB backup over the tunnel, then enable Wi-Fi sync so later backups run wirelessly after you unplug the cable.
+Use the remote USB connector when your NAS or container host has no usable USB port or cannot reach your iPhone or iPad directly. Plug the device into any Windows, macOS, or Linux computer on the same network and run `iosbk-connector` to bridge that computer's USB muxer to the NAS over a WebSocket tunnel. The NAS runs pairing (`idevicepair`) and can also perform the first full USB backup over the tunnel, then enable Wi-Fi sync so later backups run wirelessly after you unplug the cable.
 
 > [!NOTE]
-> The remote USB connector is experimental and disabled by default (`IOSBK_CONNECTOR_ENABLED=false`). Linux, macOS, and Windows connectors have been verified on real devices.
+> The remote USB connector is enabled by default (`IOSBK_CONNECTOR_ENABLED=true`) and has been verified on real devices across Linux, macOS, and Windows (x64). Set `IOSBK_CONNECTOR_ENABLED=false` to disable it.
 
 ## How it works
 
@@ -26,18 +26,19 @@ Use this experimental feature when your NAS or container host has no usable USB 
 3. The authenticated Web UI generates a one-time 8-character pairing code (31-character alphabet, 10-minute lifetime, single-use). `iosbk-connector` exchanges the code for a single-use 256-bit random session token and authenticates the tunnel with an `Authorization: Bearer` header.
 4. After pairing succeeds, the container runs `idevice_wifi_sync on` to enable `EnableWifiConnections` on the device and requests the device's pairing record (`<UDID>.plist`) from the computer if the NAS does not already have one.
 
-## Enable the connector
+## Configuration (optional)
 
-The connector is disabled by default. Add `IOSBK_CONNECTOR_ENABLED: "true"` to your Compose environment, then recreate the container:
+The connector is enabled by default (including Docker Compose and Synology `.spk` installations), so **Add remote device** is immediately available in the top-bar menu and empty-state onboarding card. You only need to add environment variables when disabling it or overriding the download mirror:
 
 ```yaml
 environment:
-  IOSBK_CONNECTOR_ENABLED: "true"
+  # Optional: set to "false" to hide UI triggers and return 403 on all connector endpoints.
+  # IOSBK_CONNECTOR_ENABLED: "false"
   # Optional: override the download directory for air-gapped or slow GitHub networks.
   # IOSBK_CONNECTOR_DOWNLOAD_BASE_URL: "https://mirror.example.com/iosbk-connector"
 ```
 
-When enabled, an **Add remote device** item appears in the top-bar menu and in the empty-state onboarding card. When disabled, both UI triggers are hidden and all connector endpoints return `403`.
+After changing environment variables in Compose, recreate the container to apply them.
 
 ## Pair and back up a device
 
