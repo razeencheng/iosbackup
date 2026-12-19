@@ -657,6 +657,13 @@ func (app *application) refreshDetails() {
 // ---- SSE 端点 ----
 
 func (app *application) handleEvents(w http.ResponseWriter, r *http.Request) {
+	var rootDone <-chan struct{}
+	if app.rootCtx != nil {
+		rootDone = app.rootCtx.Done()
+		if app.rootCtx.Err() != nil {
+			return
+		}
+	}
 	ip := requestIP(r)
 	if app.sseLimiter == nil || !app.sseLimiter.Acquire(ip) {
 		writeError(w, http.StatusServiceUnavailable, i18n.SSECapacity)
@@ -667,6 +674,20 @@ func (app *application) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeError(w, http.StatusInternalServerError, i18n.OperationFailed)
 		return
+	}
+	if app.rootCtx != nil {
+		controller := http.NewResponseController(w)
+		deadlineDone := make(chan struct{})
+		stopDeadline := context.AfterFunc(app.rootCtx, func() {
+			defer close(deadlineDone)
+			_ = controller.SetWriteDeadline(time.Now())
+		})
+		defer func() {
+			if !stopDeadline() {
+				<-deadlineDone
+			}
+			_ = controller.SetWriteDeadline(time.Time{})
+		}()
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -682,7 +703,9 @@ func (app *application) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	// 网络写入在锁外，慢连接不阻塞发布或其他连接。
 	if err == nil {
-		fmt.Fprintf(w, "data: %s\n\n", payload)
+		if _, writeErr := fmt.Fprintf(w, "data: %s\n\n", payload); writeErr != nil {
+			return
+		}
 		flusher.Flush()
 	}
 
@@ -693,14 +716,20 @@ func (app *application) handleEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-rootDone:
+			return
 		case msg, ok := <-ch:
 			if !ok {
 				return
 			}
-			fmt.Fprintf(w, "data: %s\n\n", msg)
+			if _, writeErr := fmt.Fprintf(w, "data: %s\n\n", msg); writeErr != nil {
+				return
+			}
 			flusher.Flush()
 		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
+			if _, writeErr := fmt.Fprint(w, ": ping\n\n"); writeErr != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}

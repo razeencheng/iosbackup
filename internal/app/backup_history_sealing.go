@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"iosbackup/internal/backupstore"
@@ -78,9 +79,10 @@ type sealingDeviceState struct {
 // sealingCoordinator 仅管理内存中的封存状态与唤醒信号；
 // 锁序铁律：持有 c.mu 期间绝不获取 app.mu、backupStorage.mu、configPersistMu 或调用任何 Store.*。
 type sealingCoordinator struct {
-	mu      sync.Mutex
-	devices map[string]*sealingDeviceState
-	wakeCh  chan struct{}
+	mu         sync.Mutex
+	devices    map[string]*sealingDeviceState
+	wakeCh     chan struct{}
+	idlePasses atomic.Int64
 }
 
 func newSealingCoordinator() *sealingCoordinator {
@@ -624,6 +626,7 @@ func (app *application) historySealingResumeLoop(ctx context.Context) {
 			}
 			continue
 		}
+		c.idlePasses.Add(1)
 		select {
 		case <-ctx.Done():
 			return
@@ -685,9 +688,12 @@ func (app *application) bindPointCheckResult(ctx context.Context, udid, storeRoo
 		check.Freshness = freshness
 	}
 	app.mu.Lock()
+	defer app.mu.Unlock()
 	app.markCheckSourceUnsafe(udid, check)
+	if app.backupCheckResults == nil {
+		app.backupCheckResults = make(map[string]backupCheckResult)
+	}
 	app.backupCheckResults[udid] = *check
-	app.mu.Unlock()
 }
 
 func (app *application) backfillRecoveredPoint(udid string, devState historyDeviceState, saved backupstore.Point) {
