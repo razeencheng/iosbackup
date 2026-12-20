@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -224,5 +225,172 @@ func TestNotificationConfigLoadDoesNotRewriteV161DiskConfig(t *testing.T) {
 	}
 	if string(afterRaw) != v161Raw {
 		t.Fatalf("v1.6.1 config file was unexpectedly rewritten on load:\ngot:  %s\nwant: %s", string(afterRaw), v161Raw)
+	}
+}
+
+func TestNotificationConfigSavePreservesV161RollbackCompatibility(t *testing.T) {
+	v161KnownEvents := map[string]bool{
+		string(notificationBackupStart): true, string(notificationBackupSuccess): true, string(notificationBackupFailed): true,
+		string(notificationpkg.BackupCheckAttention): true, string(notificationpkg.BackupHistoryAttention): true,
+		string(notificationDeviceOnline): true, string(notificationDeviceOffline): true, string(notificationSystemError): true,
+	}
+	assertDiskOnlyV161Events := func(t *testing.T, cfgPath string) {
+		t.Helper()
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatalf("read disk config: %v", err)
+		}
+		var env notificationConfigEnvelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("unmarshal disk config: %v", err)
+		}
+		for k := range env.Config.NotificationRules {
+			if !v161KnownEvents[k] {
+				t.Fatalf("disk notification_rules contains non-v1.6.1 event %q: %s", k, string(raw))
+			}
+		}
+		for k := range env.Config.NotificationTemplates {
+			if !v161KnownEvents[k] {
+				t.Fatalf("disk notification_templates contains non-v1.6.1 event %q: %s", k, string(raw))
+			}
+		}
+	}
+
+	// 1) Upgrading from v1.6.1 and only changing notification language must stay v1.6.1-compatible on disk.
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "notification_configs.json")
+	v161Raw := `{"schema_version":1,"config":{"enabled":true,"language":"zh-CN","telegram_configs":[],"email_configs":[],"wecom_configs":[],"bark_configs":[],"webhook_configs":[],"notification_rules":{"backup_failed":["Bark_1"],"backup_check_attention":["Bark_1"],"backup_history_attention":["Bark_1"]},"notification_templates":{"backup_failed":""}}}`
+	if err := os.WriteFile(cfgPath, []byte(v161Raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := newNotificationConfigStore(cfgPath, nil)
+	loaded, err := store.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	loaded.Language = "en"
+	if err := store.Save(loaded); err != nil {
+		t.Fatalf("Save language change: %v", err)
+	}
+	assertDiskOnlyV161Events(t, cfgPath)
+	reloaded, err := store.Load()
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got := reloaded.NotificationRules[string(notificationBackupWaitingAuthorization)]; len(got) != 1 || got[0] != "Bark_1" {
+		t.Fatalf("reloaded default inherited auth rule = %#v, want [Bark_1]", got)
+	}
+
+	// 2) Sparse pre-v1.6.1 config missing attention rules triggers migration write without persisting backup_waiting_authorization.
+	sparsePath := filepath.Join(t.TempDir(), "notification_configs.json")
+	sparseRaw := `{"schema_version":1,"config":{"enabled":true,"language":"zh-CN","telegram_configs":[],"email_configs":[],"wecom_configs":[],"bark_configs":[],"webhook_configs":[],"notification_rules":{"backup_failed":["Bark_1"]},"notification_templates":{"backup_failed":""}}}`
+	if err := os.WriteFile(sparsePath, []byte(sparseRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sparseStore := newNotificationConfigStore(sparsePath, nil)
+	if _, err := sparseStore.Load(); err != nil {
+		t.Fatalf("Load sparse config: %v", err)
+	}
+	assertDiskOnlyV161Events(t, sparsePath)
+
+	// 3) Explicitly disabling waiting_authorization or setting a custom template IS persisted and restored across reloads.
+	reloaded.NotificationRules[string(notificationBackupWaitingAuthorization)] = []string{}
+	reloaded.NotificationTemplates[string(notificationBackupWaitingAuthorization)] = "Unlock within ${timeout}"
+	if err := store.Save(reloaded); err != nil {
+		t.Fatalf("Save explicit customization: %v", err)
+	}
+	customReloaded, err := store.Load()
+	if err != nil {
+		t.Fatalf("Load explicit customization: %v", err)
+	}
+	if got, ok := customReloaded.NotificationRules[string(notificationBackupWaitingAuthorization)]; !ok || len(got) != 0 {
+		t.Fatalf("explicitly disabled auth rule = (present=%v, %#v), want present empty slice", ok, got)
+	}
+	if got := customReloaded.NotificationTemplates[string(notificationBackupWaitingAuthorization)]; got != "Unlock within ${timeout}" {
+		t.Fatalf("custom auth template = %q, want preserved custom template", got)
+	}
+}
+
+func TestCopyETATrackerStallRecoveryAndSnapshotFilter(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	tracker := &copyETATracker{}
+	if eta := tracker.estimate(t0, backupstore.CopyReport{Phase: "copying", TotalsKnown: true, Bytes: 100, TotalBytes: 1000}); eta != nil {
+		t.Fatalf("first sample should return nil, got %d", *eta)
+	}
+	if eta := tracker.estimate(t0.Add(4*time.Second), backupstore.CopyReport{Phase: "copying", TotalsKnown: true, Bytes: 500, TotalBytes: 1000}); eta == nil || *eta <= 0 {
+		t.Fatalf("expected positive ETA after warmup, got %v", eta)
+	}
+	// After a 21s stall, a +1 byte recovery sample must reset EMA and return nil (re-warmup) instead of reusing stale EMA.
+	if eta := tracker.estimate(t0.Add(25*time.Second), backupstore.CopyReport{Phase: "copying", TotalsKnown: true, Bytes: 501, TotalBytes: 1000}); eta != nil {
+		t.Fatalf("first sample after >15s stall must reset and return nil, got %d", *eta)
+	}
+	// 4s after recovery with no further bytes must still return nil (must not compute rate from pre-stall bytes).
+	if eta := tracker.estimate(t0.Add(29*time.Second), backupstore.CopyReport{Phase: "copying", TotalsKnown: true, Bytes: 501, TotalBytes: 1000}); eta != nil {
+		t.Fatalf("no byte delta after stall reset must return nil, got %d", *eta)
+	}
+	// Fresh byte progress after recovery produces a new ETA based on post-recovery throughput.
+	if eta := tracker.estimate(t0.Add(30*time.Second), backupstore.CopyReport{Phase: "copying", TotalsKnown: true, Bytes: 751, TotalBytes: 1000}); eta == nil || *eta <= 0 {
+		t.Fatalf("expected fresh ETA after post-stall warmup, got %v", eta)
+	}
+	// Backward clock jump resets cleanly.
+	if eta := tracker.estimate(t0.Add(20*time.Second), backupstore.CopyReport{Phase: "copying", TotalsKnown: true, Bytes: 800, TotalBytes: 1000}); eta != nil {
+		t.Fatalf("backward clock jump must reset and return nil, got %d", *eta)
+	}
+
+	etaVal := 42
+	orig := &backupLocalProgress{Phase: "copying", Bytes: 500, TotalBytes: 1000, TotalsKnown: true, ETASeconds: &etaVal, UpdatedAt: t0}
+	if fresh := snapshotLocalProgress(orig, t0.Add(5*time.Second), backupStateRunning); fresh == nil || fresh.ETASeconds == nil || *fresh.ETASeconds != 42 {
+		t.Fatalf("fresh snapshot should preserve ETA: %#v", fresh)
+	}
+	if stale := snapshotLocalProgress(orig, t0.Add(20*time.Second), backupStateRunning); stale == nil || stale.ETASeconds != nil {
+		t.Fatalf("stale snapshot (>15s) must hide ETA: %#v", stale)
+	}
+	if stopping := snapshotLocalProgress(orig, t0.Add(2*time.Second), backupStateStopping); stopping == nil || stopping.ETASeconds != nil {
+		t.Fatalf("stopping snapshot must hide ETA: %#v", stopping)
+	}
+	if orig.ETASeconds == nil || *orig.ETASeconds != 42 {
+		t.Fatalf("snapshotLocalProgress must not mutate shared original struct: %#v", orig)
+	}
+}
+
+func TestWatchdogSkipsWaitingAuthNotificationWhenStopped(t *testing.T) {
+	app := newApplication()
+	app.paths.BackupBase = t.TempDir()
+	app.runtimeConfig.BackupAuthorizationTimeout = 2 * time.Minute
+	capture := &captureWaitingAuthNotifier{ch: make(chan notificationpkg.Message, 2)}
+	mgr := newNotificationManager()
+	defer mgr.Close()
+	if err := mgr.AddNotifier(capture); err != nil {
+		t.Fatalf("AddNotifier: %v", err)
+	}
+	mgr.SetRules(map[string][]string{string(notificationBackupWaitingAuthorization): {capture.GetName()}})
+	app.replaceNotificationManager(mgr)
+
+	udid := "TEST-AUTH-STOP-01"
+	job := &backupJob{id: "job-auth-stop", udid: udid, stopAccepted: true}
+	app.mu.Lock()
+	app.devices[udid] = &device{UDID: udid, Name: "Stop Phone", Connection: connectTypeNetwork}
+	app.backupJobs[udid] = job
+	app.mu.Unlock()
+
+	script := filepath.Join(t.TempDir(), "fake-stop-auth.sh")
+	body := "#!/bin/sh\nprintf 'IOSBK_ACTIVITY 0 waiting_authorization\\n' >&2\nexit 1\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
+		return newExecCmd(ctx, script)
+	}
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	dev := &device{UDID: udid, Name: "Stop Phone", Connection: connectTypeNetwork}
+	_ = app.runBackupCommandOutcome(ctx, cancel, dev, job.id, t.TempDir())
+	mgr.Close()
+	capture.mu.Lock()
+	count := len(capture.messages)
+	capture.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("expected 0 waiting_authorization notifications when stopAccepted=true, got %d", count)
 	}
 }

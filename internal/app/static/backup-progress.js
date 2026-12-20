@@ -99,13 +99,13 @@
     return tr('progress.localEtaHoursMinutes', { hours: hours, minutes: remMins });
   }
 
-  function localSummary(local) {
+  function localSummary(local, hideETA) {
     if (!local) return '';
     var title = tr('progress.local.' + local.phase);
     if (local.totals_known && local.phase === 'copying') title += ' · ' + formatBytes(local.bytes) + ' / ' + formatBytes(local.total_bytes);
     if (local.totals_known && local.phase === 'verifying') title += ' · ' + tr('progress.localFiles', { files: local.scanned_files, total: local.total_files });
     if (local.mode && local.phase === 'copying') title += ' · ' + tr('progress.copyMode.' + local.mode);
-    if (local.phase === 'copying' && isNumber(local.eta_seconds) && local.eta_seconds > 0) {
+    if (!hideETA && local.phase === 'copying' && isNumber(local.eta_seconds) && local.eta_seconds > 0) {
       var eta = formatETA(local.eta_seconds);
       if (eta) title += ' · ' + eta;
     }
@@ -187,7 +187,7 @@
       showFile: showFile,
       currentFileText: currentFileText,
       hasActivity: activity.hasTimestamp,
-      activityText: local && !terminal ? localSummary(local) : activity.text
+      activityText: local && !terminal ? localSummary(local, currentMode === 'stopping') : activity.text
     };
   }
 

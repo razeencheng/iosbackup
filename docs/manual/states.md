@@ -39,7 +39,7 @@ The UI after a restart is not a full job-history archive. Keep necessary complet
 
 ## Backup progress semantics
 
-The main bar is **overall progress** for the entire backup. When reliable byte counts are available, **current file progress** describes the current transfer and may return to a lower value at the next file. The UI **does not display the filename** and **does not estimate remaining time** . Without reliable per-file byte counts, it shows overall progress only.
+The main bar is **overall progress** for the entire backup. When reliable byte counts are available, **current file progress** describes the current transfer and may return to a lower value at the next file. During phone backup transfer, the UI **does not display the filename** and **does not estimate remaining time** . During local historical baseline copy preparation, the UI may display a smoothed estimated remaining time (`eta_seconds`) once copy throughput stabilizes (hidden while stopping or stalled). Without reliable per-file byte counts, it shows overall progress only.
 
 | Phase/display | Meaning | Action |
 |---|---|---|

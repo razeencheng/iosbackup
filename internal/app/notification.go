@@ -39,7 +39,7 @@ const (
 	notificationLevelError   = notificationpkg.LevelError
 )
 
-func (app *application) sendBackupWaitingAuthorization(dev *device) {
+func (app *application) sendBackupWaitingAuthorization(dev *device, sessionID string) {
 	if dev == nil {
 		return
 	}
@@ -54,6 +54,10 @@ func (app *application) sendBackupWaitingAuthorization(dev *device) {
 		name = current.Name
 	}
 	if job := app.backupJobs[dev.UDID]; job != nil {
+		if (sessionID != "" && job.id != sessionID) || job.finished || job.stopAccepted {
+			app.mu.RUnlock()
+			return
+		}
 		automatic = job.automatic
 	}
 	timeout := app.runtimeConfig.BackupAuthorizationTimeout

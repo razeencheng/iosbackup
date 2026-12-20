@@ -1777,6 +1777,7 @@ function clearDirty(udid){
 /* ============== live updates via SSE (no full reload) ============== */
 let autoRefreshEnabled=true, backingCount=0, es=null, pendingReload=false;
 const latestDeviceStatuses={};
+var latestAuthDevices=null;
 const latestPairingStatuses={};
 function connectSSE(){
   if(!autoRefreshEnabled) return;
@@ -1864,7 +1865,10 @@ function applyStatus(snap){
   var dom=currentCardUdids();
   var udids=(snap.devices||[]).map(function(d){return d.udid;});
   var setChanged = dom.size!==udids.length || udids.some(function(u){return !dom.has(u);});
+  latestAuthDevices=Array.isArray(snap.devices)?snap.devices:[];
+  syncAuthWindowTitle();
   if(setChanged){ pendingReload=true; maybeReload(); return; }
+  latestAuthDevices=null;
   (snap.devices||[]).forEach(patchDevice);
   backingCount = snap.backup_in_progress||0;
   updateAutoText();
@@ -1983,8 +1987,8 @@ function rerenderBackupProgress(){ Object.keys(latestDeviceStatuses).forEach(fun
 function syncAuthWindowTitle(){
   if(typeof document==='undefined'||!document.title) return;
   var baseTitle=(window.IOSBKI18n&&typeof IOSBKI18n.has==='function'&&IOSBKI18n.has('page.console'))?tr('page.console'):document.title.replace(/^🔐\s*/,'');
-  var waiting=Object.keys(latestDeviceStatuses).some(function(udid){
-    var dev=latestDeviceStatuses[udid];
+  var devices=latestAuthDevices || Object.keys(latestDeviceStatuses).map(function(udid){return latestDeviceStatuses[udid];});
+  var waiting=devices.some(function(dev){
     return dev && dev.backing_up && dev.backup_state!=='stopping' && dev.backup_state!=='stopped' && dev.backup_progress && IOSBKBackupProgress.mode(dev.backup_progress)==='waiting-authorization';
   });
   var want=waiting ? ('🔐 '+baseTitle) : baseTitle;

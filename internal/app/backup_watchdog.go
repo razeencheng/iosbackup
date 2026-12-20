@@ -315,8 +315,7 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			a.last = at
 			update.LastActivityAt = at
 		} else if phaseChanged {
-			// 仅刷新对外展示活动时间与 phaseStarted（由 timeout() 取 max(a.last, a.phaseStarted)），
-			// 不推进 a.last，避免零字节阶段反复切换绕过停滞超时。
+			// 同阶段重复 seq==0 不会续期；实际发生阶段切换时刷新对外展示活动时间与 phaseStarted（由 timeout() 取 max(a.last, a.phaseStarted)）。
 			update.LastActivityAt = at
 		}
 		return update, true
@@ -494,8 +493,8 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 				at := time.Now()
 				app.observeBackupMode(udid, sessionID, line, kind)
 				update, internal := activity.observe(line, kind, at)
-				if update.Phase == "waiting_authorization" && authNotified.CompareAndSwap(false, true) {
-					app.sendBackupWaitingAuthorization(device)
+				if update.Phase == "waiting_authorization" && ctx.Err() == nil && authNotified.CompareAndSwap(false, true) {
+					app.sendBackupWaitingAuthorization(device, sessionID)
 				}
 				if update.Phase != "" || update.OverallPercent != nil || update.CurrentBytes != nil || !update.LastActivityAt.IsZero() {
 					app.applyBackupProgressUpdate(udid, update, at, sessionID)

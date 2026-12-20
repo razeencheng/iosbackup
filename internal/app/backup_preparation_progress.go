@@ -21,11 +21,14 @@ type backupLocalProgress struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+const copyETAStallWindow = 15 * time.Second
+
 type copyETATracker struct {
-	startedAt time.Time
-	lastAt    time.Time
-	lastBytes int64
-	emaRate   float64
+	startedAt    time.Time
+	startedBytes int64
+	lastAt       time.Time
+	lastBytes    int64
+	emaRate      float64
 }
 
 func (t *copyETATracker) estimate(at time.Time, r backupstore.CopyReport) *int {
@@ -36,8 +39,22 @@ func (t *copyETATracker) estimate(at time.Time, r backupstore.CopyReport) *int {
 		zero := 0
 		return &zero
 	}
-	if t.startedAt.IsZero() {
+	if t.startedAt.IsZero() || at.Before(t.lastAt) {
 		t.startedAt = at
+		t.startedBytes = r.Bytes
+		t.lastAt = at
+		t.lastBytes = r.Bytes
+		t.emaRate = 0
+		return nil
+	}
+	if at.Sub(t.lastAt) > copyETAStallWindow {
+		t.emaRate = 0
+		if r.Bytes <= t.lastBytes {
+			return nil
+		}
+		// 超过停滞窗口后恢复传输，清空旧 EMA 并从恢复点重新预热，避免沿用失真速率。
+		t.startedAt = at
+		t.startedBytes = r.Bytes
 		t.lastAt = at
 		t.lastBytes = r.Bytes
 		return nil
@@ -52,16 +69,14 @@ func (t *copyETATracker) estimate(at time.Time, r backupstore.CopyReport) *int {
 		t.lastAt = at
 		t.lastBytes = r.Bytes
 	}
-	if !t.lastAt.IsZero() && at.Sub(t.lastAt) > 15*time.Second {
-		return nil
-	}
 	if at.Sub(t.startedAt) < 3*time.Second {
 		return nil
 	}
 	rate := t.emaRate
 	if rate <= 0 {
-		if elapsed := at.Sub(t.startedAt).Seconds(); elapsed > 0 {
-			rate = float64(r.Bytes) / elapsed
+		delta := r.Bytes - t.startedBytes
+		if elapsed := at.Sub(t.startedAt).Seconds(); elapsed > 0 && delta > 0 {
+			rate = float64(delta) / elapsed
 		}
 	}
 	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
@@ -79,14 +94,31 @@ func (t *copyETATracker) estimate(at time.Time, r backupstore.CopyReport) *int {
 	return &remaining
 }
 
+// snapshotLocalProgress 返回带停滞/停止过滤的副本，防止无新回调时向 UI/Hook 持续展示过期 ETA。
+func snapshotLocalProgress(local *backupLocalProgress, now time.Time, backupState string) *backupLocalProgress {
+	if local == nil {
+		return nil
+	}
+	cp := *local
+	if cp.ETASeconds != nil {
+		if backupState == backupStateStopping || cp.Phase != "copying" || (!cp.UpdatedAt.IsZero() && now.Sub(cp.UpdatedAt) > copyETAStallWindow) {
+			cp.ETASeconds = nil
+		} else {
+			eta := *cp.ETASeconds
+			cp.ETASeconds = &eta
+		}
+	}
+	return &cp
+}
+
 func (app *application) historyCopyOptions(job *backupJob) backupstore.CopyOptions {
 	app.reportHistoryPreparationWithMeta(job, backupstore.CopyReport{Phase: "waiting"}, "cold", nil)
 	tracker := &copyETATracker{}
 	return backupstore.CopyOptions{
 		PreferClone: true,
 		Progress: func(report backupstore.CopyReport) {
-			at := app.nowTime()
-			app.reportHistoryPreparationWithMeta(job, report, "cold", tracker.estimate(at, report))
+			// 使用保留单调时钟的 time.Now() 计算速率，展示时间戳仍由 reportHistoryPreparationWithMeta 按部署时区记录。
+			app.reportHistoryPreparationWithMeta(job, report, "cold", tracker.estimate(time.Now(), report))
 		},
 	}
 }
