@@ -239,6 +239,7 @@ func TestWarmWorkdirReclaimedOnSimulatedRestart(t *testing.T) {
 	}
 
 	// Close current storage and run recoverBackupStorage to simulate container restart.
+	app.closeBackupIndex()
 	if err := app.backupStorage.close(); err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +268,8 @@ func TestWarmWorkdirCheckInProgressPreservesPendingAndHistoryPointInUse(t *testi
 	if err := app.runBackupJob(job1); err != nil {
 		t.Fatal(err)
 	}
+	// 等待备后异步索引扫描退出并释放读租约，避免与后续精确 LeaseCount 断言竞争。
+	app.closeBackupIndex()
 
 	// While checkInProgress is true (automatic backup unwinding), prepareWarmWorkForDevice must preserve pending.
 	app.mu.Lock()
@@ -363,6 +366,7 @@ func TestWarmWorkdirPreemptAndLoopConcurrencyRaceFree(t *testing.T) {
 	if err := app.runBackupJob(job1); err != nil {
 		t.Fatal(err)
 	}
+	app.closeBackupIndex()
 
 	// Trigger rapid schedule + blockAndPreempt + Recover cycles under -race.
 	for i := 0; i < 6; i++ {
