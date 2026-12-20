@@ -890,6 +890,13 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 			app.broadcastStatus()
 		}()
 
+		releaseWarm, wErr := app.invalidateAndPreemptWarmWork(r.Context(), udid)
+		if wErr != nil {
+			writeOperationError(w, http.StatusConflict, wErr, i18n.Busy)
+			return
+		}
+		defer releaseWarm()
+
 		if err := app.checkDeviceSealingAdmission(r.Context(), udid, true, !candidate.History.Enabled); err != nil {
 			status := http.StatusConflict
 			payload := operationErrorPayload(w, err, i18n.HistoryUnavailable)

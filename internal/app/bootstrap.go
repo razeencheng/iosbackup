@@ -178,6 +178,7 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 	}()
 	startWorker(app.autoBackupScheduler)
 	startWorker(app.historySealingResumeLoop)
+	startWorker(app.historyWarmupLoop)
 
 	// 启动 SSE 事件总线 + 中央状态轮询（实时推送设备状态给浏览器）
 	startWorker(app.statusPoller)

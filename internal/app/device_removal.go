@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -140,6 +141,8 @@ func (app *application) removeDevice(udid string) (time.Time, error) {
 		return time.Time{}, opErr
 	}
 	if needNotify {
+		releaseWarm, _ := app.invalidateAndPreemptWarmWork(context.Background(), udid)
+		releaseWarm()
 		app.invalidateBackupIndexDevice(udid)
 		app.broadcastStatus()
 	}

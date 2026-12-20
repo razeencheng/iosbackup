@@ -180,6 +180,11 @@ func (app *application) historySourceRoot(udid, root string) (string, error) {
 
 // Called only while the common device admission and index writer are held.
 func (app *application) prepareBackupHistory(job *backupJob, root string) (*backupHistoryRun, error) {
+	releaseWarm, err := app.warmController().blockAndPreempt(job.ctx, job.udid)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWarm()
 	if err := app.checkDeviceSealingAdmission(job.ctx, job.udid, true, !job.config.History.Enabled); err != nil {
 		return nil, err
 	}
@@ -270,7 +275,12 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 			if err = store.AbortWork(ctx, st.WritableID); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
+			releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+			if err != nil {
+				return nil, err
+			}
 			work, _, err := m.prepareFrom(ctx, st.StoreID, job.id, "", "", app.historyCopyOptions(job))
+			releaseAllWarm()
 			if err != nil {
 				return nil, err
 			}
@@ -343,6 +353,18 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		return nil, err
 	}
 	if job.historyPolicyOnly {
+		// 策略调整可能更新了目录/存储根；提前返回前核对并清理不再匹配的旧热副本。
+		if entry, ok := app.warmController().peekReady(job.udid); ok {
+			if entry.StoreID != st.StoreID ||
+				entry.BaselineStore != st.LatestStore ||
+				entry.BaselinePoint != st.LatestPoint ||
+				!sameBackupGeneration(entry.Generation, gen) ||
+				entry.Root != st.Root {
+				if popped, had := app.warmController().popReady(job.udid); had {
+					app.abortWarmEntry(ctx, popped)
+				}
+			}
+		}
 		job.historyCleanup = "running"
 		deferred, err := app.collectBackupHistoryResult(ctx, job.udid, st, gen)
 		if err != nil {
@@ -355,9 +377,10 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		}
 		return &backupHistoryRun{state: st, store: store, generation: gen, active: true}, nil
 	}
-	// 先按快照读取最新点体积用于空间水位评估，并在最终选定基线之前执行紧急 GC，
+	// 先按快照读取最新点体积与热副本状态用于空间水位评估，并在最终选定基线之前执行紧急 GC，
 	// 保持“先 GC、后选基线”顺序，杜绝已选基线在未持租约窗口内被同步 GC 删掉导致 ErrInvalid。
 	var baselineHint backupstore.Point
+	warmReady := false
 	if !st.CurrentDeleted && job.request.Mode != "full" && st.LatestPoint != "" {
 		if srcStore, sErr := m.store(st.LatestStore); sErr == nil {
 			if snap, cErr := srcStore.Snapshot(); cErr == nil {
@@ -366,10 +389,18 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 				}
 			}
 		}
+		if entry, ok := app.warmController().peekReady(job.udid); ok &&
+			entry.StoreID == id &&
+			entry.BaselineStore == st.LatestStore &&
+			entry.BaselinePoint == st.LatestPoint &&
+			sameBackupGeneration(entry.Generation, gen) &&
+			entry.Root == root {
+			warmReady = true
+		}
 	}
 	// 仅当存在待删点且对应库所在卷剩余空间/inode 低于安全水位时才在备前同步 GC；
 	// 空间充足时交由封存发布后的后台 collectBackupHistory 统一清理，避免阻塞弹窗。
-	gcDeferred, err := app.collectBackupHistoryIfUrgent(ctx, job.udid, st, gen, baselineHint, false)
+	gcDeferred, err := app.collectBackupHistoryIfUrgent(ctx, job.udid, st, gen, baselineHint, warmReady)
 	if err != nil {
 		return nil, err
 	}
@@ -377,8 +408,20 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	if err != nil {
 		return nil, err
 	}
+	if baseline != "" && job.request.Mode != "full" {
+		if work, _, hit := app.claimWarmWork(ctx, m, job, id, sourceStore, baseline, gen, root); hit {
+			return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true}, nil
+		}
+	} else if entry, ok := app.warmController().popReady(job.udid); ok {
+		app.abortWarmEntry(ctx, entry)
+	}
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	defer releaseAllWarm()
 	work, _, err := prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
-	if err != nil && gcDeferred && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
+	if err != nil && (gcDeferred || warmReady) && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
 		app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_prepare_capacity_retry error=%v", err))
 		if gcErr := app.collectBackupHistory(ctx, job.udid, st, gen); gcErr != nil {
 			return nil, gcErr
@@ -574,7 +617,12 @@ func (app *application) collectBackupHistoryResult(ctx context.Context, udid str
 			deferred = deferred || reason == "in_use"
 		}
 		if len(plan.Delete) > 0 {
+			releaseWarm, err := app.warmController().blockAndPreempt(ctx, udid)
+			if err != nil {
+				return deferred, err
+			}
 			removed, err := store.GC(ctx, req, plan.Revision)
+			releaseWarm()
 			if err != nil {
 				return deferred, err
 			}
@@ -584,6 +632,16 @@ func (app *application) collectBackupHistoryResult(ctx context.Context, udid str
 	return deferred, nil
 }
 func (app *application) disableBackupHistory(ctx context.Context, job *backupJob, root string, st historyDeviceState) (historyDeviceState, error) {
+	releaseWarm, err := app.invalidateAndPreemptWarmWork(ctx, job.udid)
+	if err != nil {
+		return st, err
+	}
+	defer releaseWarm()
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return st, err
+	}
+	defer releaseAllWarm()
 	m := app.backupStorage
 	if st.Phase != "disabling" {
 		st.TransitionSource = "normal"
@@ -786,6 +844,12 @@ func (app *application) migrateHistorySource(ctx context.Context, job *backupJob
 		return st, err
 	}
 	options := app.historyCopyOptions(job)
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		_ = store.AbortWork(context.Background(), work.ID)
+		return st, err
+	}
+	defer releaseAllWarm()
 	select {
 	case m.slot <- struct{}{}:
 	case <-ctx.Done():
@@ -1147,6 +1211,11 @@ func (app *application) prepareHistoryRestore(ctx context.Context, udid, configu
 	if st.EpochID == "" || st.Root != filepath.Clean(configuredRoot) {
 		return configuredRoot, func() {}, nil
 	}
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return "", nil, err
+	}
+	defer releaseAllWarm()
 	sourceRoot, release, err := app.acquireHistoryRead(udid, configuredRoot)
 	if err != nil {
 		return "", nil, err

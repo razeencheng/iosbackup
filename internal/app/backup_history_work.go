@@ -305,7 +305,16 @@ func (app *application) schedulerSealingReady(udid string) bool {
 		delete(app.backupInProgress, udid)
 		app.mu.Unlock()
 	}()
-	scan, err = m.scanSealingWork(app.rootCtx, udid, true)
+	recCtx := app.rootCtx
+	if recCtx == nil {
+		recCtx = context.Background()
+	}
+	releaseWarm, wErr := app.warmController().blockAndPreempt(recCtx, udid)
+	if wErr != nil {
+		return false
+	}
+	defer releaseWarm()
+	scan, err = m.scanSealingWork(recCtx, udid, true)
 	if err != nil || len(scan.Sealing) > 0 || len(scan.PreservedWork) > 0 || len(scan.PendingDiscard) > 0 || len(scan.OpenStoreErrors) > 0 {
 		return false
 	}
@@ -452,7 +461,7 @@ func (m *backupStorage) reclaimHistoryWork(ctx context.Context, udid string) err
 			return err
 		}
 		for _, id := range ids {
-			if (catalog.StoreID == st.WritableStore && id == st.WritableID) || m.isPreservedWork(catalog.StoreID, id) {
+			if (catalog.StoreID == st.WritableStore && id == st.WritableID) || m.isPreservedWork(catalog.StoreID, id) || m.isProtectedWarmWork(udid, st, catalog.StoreID, id) {
 				continue
 			}
 			if err = s.AbortWork(ctx, id); err != nil {

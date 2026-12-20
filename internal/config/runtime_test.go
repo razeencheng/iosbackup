@@ -466,7 +466,7 @@ func TestConnectorRuntimeConfig(t *testing.T) {
 	}
 }
 
-func TestCopyConcurrencyConfig(t *testing.T) {
+func TestCopyConcurrencyAndWarmWorkdirConfig(t *testing.T) {
 	def, err := config.Load(mapEnv(nil))
 	if err != nil {
 		t.Fatalf("default config: %v", err)
@@ -474,27 +474,47 @@ func TestCopyConcurrencyConfig(t *testing.T) {
 	if def.CopyConcurrency != 0 {
 		t.Fatalf("default CopyConcurrency = %d, want 0 (auto)", def.CopyConcurrency)
 	}
+	if def.WarmWorkdirMode != "auto" {
+		t.Fatalf("default WarmWorkdirMode = %q, want auto", def.WarmWorkdirMode)
+	}
+	if def.WarmMinFreeBytes != 20<<30 {
+		t.Fatalf("default WarmMinFreeBytes = %d, want %d", def.WarmMinFreeBytes, uint64(20<<30))
+	}
+
 	custom, err := config.Load(mapEnv(map[string]string{
-		"IOSBK_COPY_CONCURRENCY": "3",
+		"IOSBK_COPY_CONCURRENCY":    "3",
+		"IOSBK_WARM_WORKDIR_MODE":   " ALWAYS ",
+		"IOSBK_WARM_MIN_FREE_BYTES": "10737418240",
 	}))
 	if err != nil {
 		t.Fatalf("custom config: %v", err)
 	}
-	if custom.CopyConcurrency != 3 {
-		t.Fatalf("CopyConcurrency = %d, want 3", custom.CopyConcurrency)
+	if custom.CopyConcurrency != 3 || custom.WarmWorkdirMode != "always" || custom.WarmMinFreeBytes != 10<<30 {
+		t.Fatalf("unexpected custom values: %+v", custom)
 	}
+
 	autoCfg, err := config.Load(mapEnv(map[string]string{
-		"IOSBK_COPY_CONCURRENCY": " AUTO ",
+		"IOSBK_COPY_CONCURRENCY":  " AUTO ",
+		"IOSBK_WARM_WORKDIR_MODE": "off",
 	}))
 	if err != nil {
-		t.Fatalf("auto config: %v", err)
+		t.Fatalf("auto/off config: %v", err)
 	}
-	if autoCfg.CopyConcurrency != 0 {
-		t.Fatalf("auto CopyConcurrency = %d, want 0", autoCfg.CopyConcurrency)
+	if autoCfg.CopyConcurrency != 0 || autoCfg.WarmWorkdirMode != "off" {
+		t.Fatalf("unexpected auto/off values: %+v", autoCfg)
 	}
-	for _, bad := range []string{"0", "5", "fast"} {
-		if _, err := config.Load(mapEnv(map[string]string{"IOSBK_COPY_CONCURRENCY": bad})); err == nil {
-			t.Fatalf("expected error for invalid IOSBK_COPY_CONCURRENCY=%q", bad)
+
+	for _, bad := range []map[string]string{
+		{"IOSBK_COPY_CONCURRENCY": "0"},
+		{"IOSBK_COPY_CONCURRENCY": "5"},
+		{"IOSBK_COPY_CONCURRENCY": "fast"},
+		{"IOSBK_WARM_WORKDIR_MODE": "reflink"},
+		{"IOSBK_WARM_MIN_FREE_BYTES": "1024"},
+		{"IOSBK_WARM_MIN_FREE_BYTES": "2199023255552"},
+		{"IOSBK_WARM_MIN_FREE_BYTES": "not-a-number"},
+	} {
+		if _, err := config.Load(mapEnv(bad)); err == nil {
+			t.Fatalf("expected error for invalid env %#v", bad)
 		}
 	}
 }
