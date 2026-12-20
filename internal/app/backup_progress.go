@@ -196,6 +196,12 @@ func (app *application) applyBackupProgressUpdate(udid string, update backupProg
 		progress.Phase = update.Phase
 		changed = true
 	}
+	if progress.Local != nil && (update.OverallPercent != nil || update.CurrentBytes != nil ||
+		update.Phase == "waiting_authorization" || update.Phase == "waiting_device" ||
+		update.Phase == "sending" || update.Phase == "receiving") {
+		progress.Local = nil
+		changed = true
+	}
 	if update.OverallPercent != nil && (progress.OverallPercent == nil || *update.OverallPercent >= *progress.OverallPercent) {
 		if progress.OverallPercent == nil || *progress.OverallPercent != *update.OverallPercent {
 			changed = true
@@ -253,6 +259,9 @@ func (app *application) finishBackupProgressUnsafe(udid string, err error, at ti
 	progress.CurrentFilePercent = nil
 	progress.CurrentBytes = nil
 	progress.CurrentTotalBytes = nil
+	if progress.Local != nil && (progress.State == backupProgressRunning || progress.Local.Phase == "completed") {
+		progress.Local = nil
+	}
 	progress.UpdatedAt = app.inDeploymentTime(at)
 	app.backupProgressBroadcast[udid] = at
 	if err == nil {

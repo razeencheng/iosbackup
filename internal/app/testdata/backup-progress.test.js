@@ -218,6 +218,31 @@ assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),null);
 assert.equal(guideUI.get('backupProgressValue').hidden,true);
 assert.equal(guideUI.get('backupMotion').hidden,true);
 assert.equal(guideUI.get('backupCurrentFile').hidden,true);
+
+// 9) Waiting authorization takes precedence even when completed local snapshot is retained, and ETA renders in local copying.
+app.api.setLocale('en');
+render({state:'preparing',phase:'local_copying',local:{phase:'copying',mode:'clone',bytes:500000000,total_bytes:1000000000,totals_known:true,eta_seconds:135}},{backup_job_id:'job-eta'});
+assert.ok(ui.get('bkprogress-activity-A').textContent.includes('~2m 15s left'),'local copying shows formatted ETA');
+
+// 9b) Slow-path verifying keeps indeterminate progress (no 100% -> 0% drop).
+render({state:'preparing',phase:'local_verifying',local:{phase:'verifying',mode:'copy',scanned_files:10,total_files:100,totals_known:true}},{backup_job_id:'job-eta'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'local-verifying');
+assert.equal(ui.get('bkprogress-value-A').textContent,'','verifying must not drop bar from 100% to 0%');
+
+// 9c) Post-copy connect phase (state=preparing, phase=preparing, local.phase=completed) shows phone preparing, not local-completed.
+render({state:'preparing',phase:'preparing',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backup_job_id:'job-eta'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'preparing');
+
+// 9d) Stopping or failing after local copy completed must NOT attribute failure/stop to local preparation.
+render({state:'running',phase:'waiting_authorization',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backup_job_id:'job-eta',backup_state:'stopping'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'stopping');
+assert.equal(ui.get('bkprogress-subtitle-A').textContent,catalogs.en['progress.overallSubtitle'],'stopping phone auth must use overallSubtitle');
+render({state:'failed',phase:'failed',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backing_up:false,backup_job_id:'job-eta',backup_state:'failed',last_backup_error_code:'backup_stalled'});
+assert.equal(ui.get('bkprogress-subtitle-A').textContent,catalogs.en['progress.endedOverallSubtitle'],'auth timeout failure must use endedOverallSubtitle, not endedLocalSubtitle');
+
+render({state:'running',phase:'waiting_authorization',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backup_job_id:'job-eta'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'waiting-authorization','running waiting_authorization must take precedence over local-completed');
+assert.ok(ui.get('bkprogress-activity-A').textContent.startsWith(catalogs.en['progress.lastActivity']),'waiting_authorization with timestamp must not fall back to progress.noActivity');
 assert.equal(guideUI.get('backupProgressMeta').hidden,true);
 assert.equal(guideUI.get('backupSuccess').hidden,false);
 

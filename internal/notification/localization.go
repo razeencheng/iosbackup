@@ -3,6 +3,7 @@ package notification
 import (
 	_ "embed"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"iosbackup/internal/i18n"
@@ -40,11 +41,36 @@ func copyFor(language, key string) string {
 
 func defaultTemplatesFor(language string) map[string]string {
 	result := make(map[string]string)
-	for _, event := range []Type{BackupStart, BackupSuccess, BackupFailed, BackupCheckAttention, BackupHistoryAttention, DeviceOnline, DeviceOffline} {
+	for _, event := range []Type{BackupStart, BackupWaitingAuthorization, BackupSuccess, BackupFailed, BackupCheckAttention, BackupHistoryAttention, DeviceOnline, DeviceOffline} {
 		result[string(event)] = copyFor(language, "body."+string(event))
 	}
 	result[string(SystemError)] = "${content}"
 	return result
+}
+
+func formatAuthorizationTimeout(language, rawSeconds string) string {
+	secs, err := strconv.ParseInt(strings.TrimSpace(rawSeconds), 10, 64)
+	if err != nil || secs <= 0 {
+		secs = 300
+	}
+	if secs < 60 {
+		if language == "en" {
+			return strconv.FormatInt(secs, 10) + "s"
+		}
+		return strconv.FormatInt(secs, 10) + " 秒"
+	}
+	mins := secs / 60
+	rem := secs % 60
+	if rem == 0 {
+		if language == "en" {
+			return strconv.FormatInt(mins, 10) + " min"
+		}
+		return strconv.FormatInt(mins, 10) + " 分钟"
+	}
+	if language == "en" {
+		return strconv.FormatInt(mins, 10) + "m " + strconv.FormatInt(rem, 10) + "s"
+	}
+	return strconv.FormatInt(mins, 10) + " 分 " + strconv.FormatInt(rem, 10) + " 秒"
 }
 
 func localizeMessage(message Message, language string) Message {
@@ -66,6 +92,14 @@ func localizeMessage(message Message, language string) Message {
 	// and messages without a title are rendered using the instance locale.
 	if !coded {
 		return message
+	}
+	if message.Type == BackupWaitingAuthorization {
+		if message.Params == nil {
+			message.Params = map[string]string{}
+		}
+		if message.Params["timeout"] == "" {
+			message.Params["timeout"] = formatAuthorizationTimeout(language, message.Params["timeout_seconds"])
+		}
 	}
 	if message.Test {
 		if message.Params == nil {
@@ -151,10 +185,15 @@ func (manager *Manager) NewTestMessage(event Type) *Message {
 	if event == BackupFailed || event == SystemError {
 		level = LevelError
 	}
-	if event == DeviceOffline || event == BackupCheckAttention || event == BackupHistoryAttention {
+	if event == DeviceOffline || event == BackupWaitingAuthorization || event == BackupCheckAttention || event == BackupHistoryAttention {
 		level = LevelWarning
 	}
-	return &Message{Type: event, Level: level, Test: true, DeviceUDID: "test-device"}
+	msg := &Message{Type: event, Level: level, Test: true, DeviceUDID: "test-device"}
+	if event == BackupWaitingAuthorization {
+		msg.BarkLevel = "timeSensitive"
+		msg.BarkGroup = "iosbackup-auth"
+	}
+	return msg
 }
 
 func (manager *Manager) SendBackupFailure(deviceName, deviceUDID, code, diagnostics string) {

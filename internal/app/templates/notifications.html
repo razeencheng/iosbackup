@@ -163,7 +163,7 @@
     <div class="notif-card">
       <div class="notif-card-title" data-i18n="notif.templatesTitle">{{t $.Locale "notif.templatesTitle"}}</div>
       <div class="notif-card-sub" data-i18n="notif.templatesBody">{{t $.Locale "notif.templatesBody"}}</div>
-      <div class="notif-vars"><code class="iosbk-code">${title}</code><code class="iosbk-code">${content}</code><code class="iosbk-code">${device_name}</code><code class="iosbk-code">${device_udid}</code><code class="iosbk-code">${timestamp}</code><code class="iosbk-code">${type}</code><code class="iosbk-code">${level}</code><code class="iosbk-code">${reason}</code><code class="iosbk-code">${diagnostics}</code><code class="iosbk-code">${execution_result}</code><code class="iosbk-code">${check_result}</code><code class="iosbk-code">${history_result}</code></div>
+      <div class="notif-vars"><code class="iosbk-code">${title}</code><code class="iosbk-code">${content}</code><code class="iosbk-code">${device_name}</code><code class="iosbk-code">${device_udid}</code><code class="iosbk-code">${timestamp}</code><code class="iosbk-code">${type}</code><code class="iosbk-code">${level}</code><code class="iosbk-code">${timeout}</code><code class="iosbk-code">${reason}</code><code class="iosbk-code">${diagnostics}</code><code class="iosbk-code">${execution_result}</code><code class="iosbk-code">${check_result}</code><code class="iosbk-code">${history_result}</code></div>
       <div id="templates" class="notif-templates-grid"></div>
     </div>
 
@@ -171,7 +171,7 @@
     <div class="notif-card notif-card-row">
       <div style="flex:1;min-width:220px"><div class="notif-card-title" data-i18n="notif.testTitle">{{t $.Locale "notif.testTitle"}}</div><div class="notif-card-sub" data-i18n="notif.testUsesSaved">{{t $.Locale "notif.testUsesSaved"}}</div><div id="notifTestHint" role="status" aria-live="polite" class="notif-card-sub">{{t $.Locale "notif.loading"}}</div></div>
       <div class="notif-test-controls">
-        <select id="testType" class="iosbk-in"><option value="backup_start" data-i18n="notif.evtStart">{{t $.Locale "notif.evtStart"}}</option><option value="backup_success" data-i18n="notif.evtSuccess">{{t $.Locale "notif.evtSuccess"}}</option><option value="backup_failed" data-i18n="notif.evtFailed">{{t $.Locale "notif.evtFailed"}}</option><option value="backup_check_attention" data-i18n="notif.evtCheck">{{t $.Locale "notif.evtCheck"}}</option><option value="backup_history_attention" data-i18n="notif.evtHistory">{{t $.Locale "notif.evtHistory"}}</option><option value="device_online" data-i18n="notif.evtOnline">{{t $.Locale "notif.evtOnline"}}</option><option value="device_offline" data-i18n="notif.evtOffline">{{t $.Locale "notif.evtOffline"}}</option><option value="system_error" data-i18n="notif.evtError">{{t $.Locale "notif.evtError"}}</option></select>
+        <select id="testType" class="iosbk-in"><option value="backup_start" data-i18n="notif.evtStart">{{t $.Locale "notif.evtStart"}}</option><option value="backup_waiting_authorization" data-i18n="notif.evtWaitingAuth">{{t $.Locale "notif.evtWaitingAuth"}}</option><option value="backup_success" data-i18n="notif.evtSuccess">{{t $.Locale "notif.evtSuccess"}}</option><option value="backup_failed" data-i18n="notif.evtFailed">{{t $.Locale "notif.evtFailed"}}</option><option value="backup_check_attention" data-i18n="notif.evtCheck">{{t $.Locale "notif.evtCheck"}}</option><option value="backup_history_attention" data-i18n="notif.evtHistory">{{t $.Locale "notif.evtHistory"}}</option><option value="device_online" data-i18n="notif.evtOnline">{{t $.Locale "notif.evtOnline"}}</option><option value="device_offline" data-i18n="notif.evtOffline">{{t $.Locale "notif.evtOffline"}}</option><option value="system_error" data-i18n="notif.evtError">{{t $.Locale "notif.evtError"}}</option></select>
         <button id="notifTestBtn" type="button" disabled aria-describedby="notifTestHint" onclick="testNotification()" class="iosbk-btn iosbk-btn-success"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-send"></use></svg><span data-i18n="notif.test">{{t $.Locale "notif.test"}}</span></button>
       </div>
     </div>
@@ -281,6 +281,7 @@ const CHANNELS = [
 
 const RULE_DEFS = [
   { rk:'backup_start', lbl:'notif.evtStart', icon:'play', color:'var(--iosbk-ink-muted)' },
+  { rk:'backup_waiting_authorization', lbl:'notif.evtWaitingAuth', icon:'alert', color:'var(--iosbk-warning)' },
   { rk:'backup_success', lbl:'notif.evtSuccess', icon:'check-circle', color:'var(--iosbk-success)' },
   { rk:'backup_failed', lbl:'notif.evtFailed', icon:'x-circle', color:'var(--iosbk-danger-ink)' },
   { rk:'backup_check_attention', lbl:'notif.evtCheck', icon:'info', color:'var(--iosbk-warning)' },

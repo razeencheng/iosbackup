@@ -34,8 +34,9 @@ func newNotificationConfigStore(path string, secrets secretStore) *notificationC
 
 func defaultNotificationRules() map[string][]string {
 	return map[string][]string{
-		string(notificationBackupStart): {}, string(notificationBackupSuccess): {},
-		string(notificationBackupFailed): {}, string(notificationDeviceOnline): {},
+		string(notificationBackupStart): {}, string(notificationBackupWaitingAuthorization): {},
+		string(notificationBackupSuccess): {},
+		string(notificationBackupFailed):  {}, string(notificationDeviceOnline): {},
 		string(notificationDeviceOffline): {}, string(notificationSystemError): {},
 		string(notificationpkg.BackupCheckAttention): {}, string(notificationpkg.BackupHistoryAttention): {},
 	}
@@ -378,6 +379,7 @@ func (s *notificationConfigStore) loadAndMigrateLocked() (*notificationConfig, e
 		_, checkPresent := envelope.Config.NotificationRules[string(notificationpkg.BackupCheckAttention)]
 		_, historyPresent := envelope.Config.NotificationRules[string(notificationpkg.BackupHistoryAttention)]
 		normalizeNotificationConfig(&envelope.Config)
+		// 不因新增 backup_waiting_authorization 键而静默改写磁盘配置，保证升级后直接回滚 v1.6.1 时原有通知继续生效。
 		if !checkPresent || !historyPresent {
 			if err := s.writeLocked(&envelope.Config); err != nil {
 				return nil, err

@@ -304,7 +304,8 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			return backupProgressUpdate{}, true
 		}
 		a.native = true
-		if a.phase != parts[2] {
+		phaseChanged := a.phase != parts[2]
+		if phaseChanged {
 			a.phaseStarted = at
 		}
 		a.phase = parts[2]
@@ -312,6 +313,10 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		if seq > a.sequence {
 			a.sequence = seq
 			a.last = at
+			update.LastActivityAt = at
+		} else if phaseChanged {
+			// 仅刷新对外展示活动时间与 phaseStarted（由 timeout() 取 max(a.last, a.phaseStarted)），
+			// 不推进 a.last，避免零字节阶段反复切换绕过停滞超时。
 			update.LastActivityAt = at
 		}
 		return update, true
@@ -468,6 +473,7 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 	activity := &backupActivity{last: time.Now(), phase: "preparing"}
 	handshake := newBackupHandshakeDiagnostics()
 	var stdoutDamaged atomic.Bool
+	var authNotified atomic.Bool
 	var readers sync.WaitGroup
 	var writers []*io.PipeWriter
 	for _, stream := range []string{"STDOUT", "STDERR"} {
@@ -488,6 +494,9 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 				at := time.Now()
 				app.observeBackupMode(udid, sessionID, line, kind)
 				update, internal := activity.observe(line, kind, at)
+				if update.Phase == "waiting_authorization" && authNotified.CompareAndSwap(false, true) {
+					app.sendBackupWaitingAuthorization(device)
+				}
 				if update.Phase != "" || update.OverallPercent != nil || update.CurrentBytes != nil || !update.LastActivityAt.IsZero() {
 					app.applyBackupProgressUpdate(udid, update, at, sessionID)
 					app.recordBackupActivity(sessionID, update)

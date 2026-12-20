@@ -1,6 +1,7 @@
 {
   "zh-CN": {
     "title.backup_start": "✅ 设备备份开始",
+    "title.backup_waiting_authorization": "🔐 等待设备解锁授权",
     "title.backup_success": "✅ 设备备份完成",
     "title.backup_failed": "❌ 设备备份失败",
     "title.device_online": "✅ 设备上线",
@@ -9,6 +10,7 @@
     "title.pairing_required": "⚠️ 设备需要重新配对: ${device_name}",
     "title.connection_service_unavailable": "⚠️ 连接服务持续不可用",
     "body.backup_start": "设备 ${device_name} 开始备份",
+    "body.backup_waiting_authorization": "设备 ${device_name} 已弹出锁屏密码框，请在 ${timeout} 内输入密码以继续备份。",
     "body.backup_success": "设备 ${device_name} 备份成功完成",
     "body.backup_failed": "设备 ${device_name} 备份失败\n原因: ${reason}",
     "body.device_online": "设备 ${device_name} 已连接",
@@ -72,6 +74,7 @@
   },
   "en": {
     "title.backup_start": "✅ Backup started",
+    "title.backup_waiting_authorization": "🔐 Passcode authorization required",
     "title.backup_success": "✅ Backup completed",
     "title.backup_failed": "❌ Backup failed",
     "title.device_online": "✅ Device connected",
@@ -80,6 +83,7 @@
     "title.pairing_required": "⚠️ Device needs pairing: ${device_name}",
     "title.connection_service_unavailable": "⚠️ Connection service unavailable",
     "body.backup_start": "Backup started for device ${device_name}",
+    "body.backup_waiting_authorization": "Device ${device_name} is prompting for its passcode. Enter it within ${timeout} to continue the backup.",
     "body.backup_success": "Device ${device_name} was backed up successfully",
     "body.backup_failed": "Backup failed for device ${device_name}\nReason: ${reason}",
     "body.device_online": "Device ${device_name} connected",

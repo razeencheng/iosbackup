@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -364,6 +365,33 @@ func (manager *Manager) SendBackupStart(deviceName, deviceUDID string) {
 	manager.Send(&Message{Type: BackupStart, Level: LevelInfo, EventCode: string(BackupStart), DeviceName: deviceName, DeviceUDID: deviceUDID})
 }
 
+func (manager *Manager) SendBackupWaitingAuthorization(deviceName, deviceUDID string, timeout time.Duration) {
+	manager.SendBackupWaitingAuthorizationMode(deviceName, deviceUDID, timeout, false)
+}
+
+// SendBackupWaitingAuthorizationMode 根据触发方式选择 Bark 级别：
+// 手动备份用 timeSensitive 即时穿透提醒，夜间/定时自动备份用 active 避免未经允许穿透睡眠专注模式。
+func (manager *Manager) SendBackupWaitingAuthorizationMode(deviceName, deviceUDID string, timeout time.Duration, automatic bool) {
+	secs := int64(timeout / time.Second)
+	if timeout > 0 && secs == 0 {
+		secs = 1
+	}
+	barkLevel := "timeSensitive"
+	if automatic {
+		barkLevel = "active"
+	}
+	manager.Send(&Message{
+		Type:       BackupWaitingAuthorization,
+		Level:      LevelWarning,
+		EventCode:  string(BackupWaitingAuthorization),
+		DeviceName: deviceName,
+		DeviceUDID: deviceUDID,
+		BarkLevel:  barkLevel,
+		BarkGroup:  "iosbackup-auth",
+		Params:     map[string]string{"timeout_seconds": strconv.FormatInt(secs, 10)},
+	})
+}
+
 func (manager *Manager) SendBackupSuccess(deviceName, deviceUDID string) {
 	manager.Send(&Message{Type: BackupSuccess, Level: LevelInfo, EventCode: string(BackupSuccess), DeviceName: deviceName, DeviceUDID: deviceUDID})
 }
@@ -403,12 +431,13 @@ func MergeTemplates(templates map[string]string) map[string]string {
 
 func ValidateTemplates(templates map[string]string) error {
 	knownTypes := map[string]bool{
-		string(BackupStart): true, string(BackupSuccess): true, string(BackupFailed): true,
+		string(BackupStart): true, string(BackupWaitingAuthorization): true,
+		string(BackupSuccess): true, string(BackupFailed): true,
 		string(BackupCheckAttention): true, string(BackupHistoryAttention): true,
 		string(DeviceOnline): true, string(DeviceOffline): true, string(SystemError): true,
 	}
 	knownVariables := map[string]bool{
-		"type": true, "level": true, "title": true, "content": true,
+		"type": true, "level": true, "title": true, "content": true, "timeout": true,
 		"execution_result": true, "check_result": true, "history_result": true,
 		"device_name": true, "device_udid": true, "timestamp": true, "reason": true, "diagnostics": true,
 	}
@@ -453,7 +482,8 @@ func renderTemplate(message Message, templates map[string]string) string {
 // ValidateRules 校验规则只引用已启用并已注册的通知器。
 func ValidateRules(rules map[string][]string, notifiers []map[string]interface{}) error {
 	knownTypes := map[string]bool{
-		string(BackupStart): true, string(BackupSuccess): true, string(BackupFailed): true,
+		string(BackupStart): true, string(BackupWaitingAuthorization): true,
+		string(BackupSuccess): true, string(BackupFailed): true,
 		string(BackupCheckAttention): true, string(BackupHistoryAttention): true,
 		string(DeviceOnline): true, string(DeviceOffline): true, string(SystemError): true,
 	}

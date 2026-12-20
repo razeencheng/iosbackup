@@ -26,17 +26,43 @@ type barkConfig = notificationpkg.BarkConfig
 type webhookConfig = notificationpkg.WebhookConfig
 
 const (
-	notificationBackupStart   = notificationpkg.BackupStart
-	notificationBackupSuccess = notificationpkg.BackupSuccess
-	notificationBackupFailed  = notificationpkg.BackupFailed
-	notificationDeviceOnline  = notificationpkg.DeviceOnline
-	notificationDeviceOffline = notificationpkg.DeviceOffline
-	notificationSystemError   = notificationpkg.SystemError
+	notificationBackupStart                = notificationpkg.BackupStart
+	notificationBackupWaitingAuthorization = notificationpkg.BackupWaitingAuthorization
+	notificationBackupSuccess              = notificationpkg.BackupSuccess
+	notificationBackupFailed               = notificationpkg.BackupFailed
+	notificationDeviceOnline               = notificationpkg.DeviceOnline
+	notificationDeviceOffline              = notificationpkg.DeviceOffline
+	notificationSystemError                = notificationpkg.SystemError
 
 	notificationLevelInfo    = notificationpkg.LevelInfo
 	notificationLevelWarning = notificationpkg.LevelWarning
 	notificationLevelError   = notificationpkg.LevelError
 )
+
+func (app *application) sendBackupWaitingAuthorization(dev *device) {
+	if dev == nil {
+		return
+	}
+	manager := app.notificationManagerSnapshot()
+	if manager == nil {
+		return
+	}
+	name := dev.Name
+	automatic := false
+	app.mu.RLock()
+	if current := app.devices[dev.UDID]; current != nil && current.Name != "" {
+		name = current.Name
+	}
+	if job := app.backupJobs[dev.UDID]; job != nil {
+		automatic = job.automatic
+	}
+	timeout := app.runtimeConfig.BackupAuthorizationTimeout
+	app.mu.RUnlock()
+	if name == "" {
+		name = dev.UDID
+	}
+	manager.SendBackupWaitingAuthorizationMode(name, dev.UDID, timeout, automatic)
+}
 
 // 业务调用方明确决定是否告警，日志级别本身不再触发外部通知。
 func (app *application) notifySystemError(title, content string) {

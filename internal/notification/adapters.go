@@ -349,7 +349,14 @@ func (notifier *BarkNotifier) endpoint() string {
 }
 
 func (notifier *BarkNotifier) Send(message *Message) error {
-	data, err := json.Marshal(map[string]string{"title": message.Title, "body": message.Content})
+	payload := map[string]string{"title": message.Title, "body": message.Content}
+	if message.BarkLevel != "" {
+		payload["level"] = message.BarkLevel
+	}
+	if message.BarkGroup != "" {
+		payload["group"] = message.BarkGroup
+	}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encode Bark request: %v", err)
 	}

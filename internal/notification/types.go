@@ -9,14 +9,15 @@ import (
 type Type string
 
 const (
-	BackupStart            Type = "backup_start"
-	BackupSuccess          Type = "backup_success"
-	BackupFailed           Type = "backup_failed"
-	BackupCheckAttention   Type = "backup_check_attention"
-	BackupHistoryAttention Type = "backup_history_attention"
-	DeviceOnline           Type = "device_online"
-	DeviceOffline          Type = "device_offline"
-	SystemError            Type = "system_error"
+	BackupStart                Type = "backup_start"
+	BackupWaitingAuthorization Type = "backup_waiting_authorization"
+	BackupSuccess              Type = "backup_success"
+	BackupFailed               Type = "backup_failed"
+	BackupCheckAttention       Type = "backup_check_attention"
+	BackupHistoryAttention     Type = "backup_history_attention"
+	DeviceOnline               Type = "device_online"
+	DeviceOffline              Type = "device_offline"
+	SystemError                Type = "system_error"
 )
 
 // Level 是通知级别。
@@ -37,6 +38,8 @@ type Message struct {
 	ReasonMessageCode   string            `json:"-"`
 	ReasonMessageParams map[string]any    `json:"-"`
 	Params              map[string]string `json:"-"`
+	BarkLevel           string            `json:"-"`
+	BarkGroup           string            `json:"-"`
 	Test                bool              `json:"-"`
 	Type                Type              `json:"type"`
 	Level               Level             `json:"level"`
