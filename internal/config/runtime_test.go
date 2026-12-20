@@ -466,6 +466,39 @@ func TestConnectorRuntimeConfig(t *testing.T) {
 	}
 }
 
+func TestCopyConcurrencyConfig(t *testing.T) {
+	def, err := config.Load(mapEnv(nil))
+	if err != nil {
+		t.Fatalf("default config: %v", err)
+	}
+	if def.CopyConcurrency != 0 {
+		t.Fatalf("default CopyConcurrency = %d, want 0 (auto)", def.CopyConcurrency)
+	}
+	custom, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_COPY_CONCURRENCY": "3",
+	}))
+	if err != nil {
+		t.Fatalf("custom config: %v", err)
+	}
+	if custom.CopyConcurrency != 3 {
+		t.Fatalf("CopyConcurrency = %d, want 3", custom.CopyConcurrency)
+	}
+	autoCfg, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_COPY_CONCURRENCY": " AUTO ",
+	}))
+	if err != nil {
+		t.Fatalf("auto config: %v", err)
+	}
+	if autoCfg.CopyConcurrency != 0 {
+		t.Fatalf("auto CopyConcurrency = %d, want 0", autoCfg.CopyConcurrency)
+	}
+	for _, bad := range []string{"0", "5", "fast"} {
+		if _, err := config.Load(mapEnv(map[string]string{"IOSBK_COPY_CONCURRENCY": bad})); err == nil {
+			t.Fatalf("expected error for invalid IOSBK_COPY_CONCURRENCY=%q", bad)
+		}
+	}
+}
+
 func TestExplicitSecretFileWhitespaceIsNotUnset(t *testing.T) {
 	for _, name := range []string{"IOSBK_ADMIN_PASSWORD_FILE", "IOSBK_SECRET_KEY_FILE"} {
 		t.Run(name, func(t *testing.T) {

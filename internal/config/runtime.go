@@ -69,6 +69,7 @@ type Runtime struct {
 	WiFiBackend                  string
 	WiFiPowerAssertion           bool
 	MinFreeBytes                 uint64
+	CopyConcurrency              int
 	WebhookAllowCIDRs            []netip.Prefix
 	ConnectorEnabled             bool
 	ConnectorDownloadBaseURL     string
@@ -278,6 +279,12 @@ func Load(getenv func(string) string) (Runtime, error) {
 		cfg.MinFreeBytes, err = strconv.ParseUint(value, 10, 64)
 		if err != nil {
 			return Runtime{}, fmt.Errorf("IOSBK_MIN_FREE_BYTES: %w", err)
+		}
+	}
+	if value := strings.ToLower(strings.TrimSpace(getenv("IOSBK_COPY_CONCURRENCY"))); value != "" && value != "auto" {
+		cfg.CopyConcurrency, err = parseIntRange("IOSBK_COPY_CONCURRENCY", value, 1, 4)
+		if err != nil {
+			return Runtime{}, err
 		}
 	}
 	if value := strings.TrimSpace(getenv("IOSBK_CONNECTOR_ENABLED")); value != "" {

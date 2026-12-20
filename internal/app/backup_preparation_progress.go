@@ -116,6 +116,7 @@ func (app *application) historyCopyOptions(job *backupJob) backupstore.CopyOptio
 	tracker := &copyETATracker{}
 	return backupstore.CopyOptions{
 		PreferClone: true,
+		Concurrency: app.runtimeConfig.CopyConcurrency,
 		Progress: func(report backupstore.CopyReport) {
 			// 使用保留单调时钟的 time.Now() 计算速率，展示时间戳仍由 reportHistoryPreparationWithMeta 按部署时区记录。
 			app.reportHistoryPreparationWithMeta(job, report, "cold", tracker.estimate(time.Now(), report))

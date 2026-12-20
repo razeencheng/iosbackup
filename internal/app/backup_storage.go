@@ -408,6 +408,7 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		return backupstore.Work{}, report, backupstore.ErrInvalid
 	}
 	var source *backupstore.Lease
+	var baselinePoint backupstore.Point
 	if baseline != "" {
 		sourceStore, err := m.store(sourceID)
 		if err != nil {
@@ -417,7 +418,8 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		if err != nil {
 			return backupstore.Work{}, report, err
 		}
-		if catalog.Points[baseline].State != "normal" {
+		baselinePoint = catalog.Points[baseline]
+		if baselinePoint.State != "normal" {
 			return backupstore.Work{}, report, backupstore.ErrInvalid
 		}
 		source, err = sourceStore.Acquire(baseline)
@@ -444,6 +446,9 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 			err = os.Mkdir(work.Directory, 0700)
 		}
 	} else {
+		if options.ImmutableSource == nil && baselinePoint.BytesKnown {
+			options.ImmutableSource = &backupstore.ImmutableSourceHint{Bytes: baselinePoint.Bytes, BytesKnown: true}
+		}
 		report, err = backupstore.CopyTree(ctx, source.Directory, work.Directory, options)
 	}
 	if err != nil {
