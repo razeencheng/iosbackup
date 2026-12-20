@@ -208,8 +208,10 @@ func TestCloneProbeClosesBeforeRemoval(t *testing.T) {
 	}
 	defer root.Close()
 	var cloned *os.File
+	checked := 0
 	ok, err := probeCloneWith(root, func(dst, src *os.File) error { cloned = dst; return simulatedClone(dst, src) }, func(path string) error {
-		if strings.HasPrefix(path, ".clone-copy-") && cloned != nil {
+		if strings.HasPrefix(path, ".atomic-clone-copy-") && cloned != nil {
+			checked++
 			if _, e := cloned.Stat(); !errors.Is(e, os.ErrClosed) {
 				return errors.New("target still open during removal")
 			}
@@ -218,6 +220,9 @@ func TestCloneProbeClosesBeforeRemoval(t *testing.T) {
 	})
 	if err != nil || !ok {
 		t.Fatal("probe rejected a close-before-delete filesystem", err)
+	}
+	if checked == 0 {
+		t.Fatal("expected probe removal hook to verify closed target file at least once")
 	}
 }
 

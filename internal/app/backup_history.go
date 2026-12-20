@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"iosbackup/internal/backupstore"
@@ -368,39 +369,65 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	}
 	// 仅当存在待删点且对应库所在卷剩余空间/inode 低于安全水位时才在备前同步 GC；
 	// 空间充足时交由封存发布后的后台 collectBackupHistory 统一清理，避免阻塞弹窗。
-	if err = app.collectBackupHistoryIfUrgent(ctx, job.udid, st, gen, baselineHint, false); err != nil {
+	gcDeferred, err := app.collectBackupHistoryIfUrgent(ctx, job.udid, st, gen, baselineHint, false)
+	if err != nil {
 		return nil, err
 	}
-	baseline, sourceStore := "", ""
-	if !st.CurrentDeleted && job.request.Mode != "full" && st.LatestPoint != "" {
-		source, err := m.store(st.LatestStore)
-		if err != nil {
-			return nil, err
-		}
-		catalog, err := source.Snapshot()
-		if err != nil {
-			return nil, err
-		}
-		point, ok := catalog.Points[st.LatestPoint]
-		if ok && sameBackupGeneration(point.Generation, gen) && point.State == "normal" && gen.Kind != "unknown" {
-			state, err := app.generationRegistry().load(job.udid)
-			if err != nil {
-				return nil, err
-			}
-			if state.compatibleBaseline(point, true) {
-				metadataOK := app.plistLimit().historyBaselineMetadata(ctx, source, point, gen)
-				if metadataOK {
-					baseline, sourceStore = point.ID, point.StoreID
-				}
-			}
-		}
+	baseline, sourceStore, err := app.selectHistoryBaseline(ctx, m, job.udid, st, gen, job.request.Mode)
+	if err != nil {
+		return nil, err
 	}
-	work, _, err := m.prepareFrom(ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+	work, _, err := prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+	if err != nil && gcDeferred && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
+		app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_prepare_capacity_retry error=%v", err))
+		if gcErr := app.collectBackupHistory(ctx, job.udid, st, gen); gcErr != nil {
+			return nil, gcErr
+		}
+		baseline, sourceStore, err = app.selectHistoryBaseline(ctx, m, job.udid, st, gen, job.request.Mode)
+		if err != nil {
+			return nil, err
+		}
+		work, _, err = prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true, forceFull: baseline == ""}, nil
 }
+
+func (app *application) selectHistoryBaseline(ctx context.Context, m *backupStorage, udid string, st historyDeviceState, gen backupstore.Generation, mode string) (string, string, error) {
+	if st.CurrentDeleted || mode == "full" || st.LatestPoint == "" {
+		return "", "", nil
+	}
+	source, err := m.store(st.LatestStore)
+	if err != nil {
+		return "", "", err
+	}
+	catalog, err := source.Snapshot()
+	if err != nil {
+		return "", "", err
+	}
+	point, ok := catalog.Points[st.LatestPoint]
+	if ok && sameBackupGeneration(point.Generation, gen) && point.State == "normal" && gen.Kind != "unknown" {
+		state, err := app.generationRegistry().load(udid)
+		if err != nil {
+			return "", "", err
+		}
+		if state.compatibleBaseline(point, true) && app.plistLimit().historyBaselineMetadata(ctx, source, point, gen) {
+			return point.ID, point.StoreID, nil
+		}
+	}
+	return "", "", nil
+}
+
+func isHistoryCapacityError(err error) bool {
+	return errors.Is(err, backupstore.ErrCapacity) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+}
+
+var prepareBackupHistoryFrom = func(m *backupStorage, ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions) (backupstore.Work, backupstore.CopyReport, error) {
+	return m.prepareFrom(ctx, id, job, sourceID, baseline, options)
+}
+
 func (limit plistReadLimit) historyBaselineMetadata(ctx context.Context, store *backupstore.Store, p backupstore.Point, g backupstore.Generation) bool {
 	if !sameBackupGeneration(p.Generation, g) {
 		return false
@@ -432,90 +459,95 @@ const (
 var preBackupStorageCapacity = backupstore.StorageCapacity
 
 // collectBackupHistoryIfUrgent 仅在存在待删点且对应库所在卷剩余空间或 inode 低于含传输余量的安全水位时同步 GC。
-func (app *application) collectBackupHistoryIfUrgent(ctx context.Context, udid string, st historyDeviceState, gen backupstore.Generation, baseline backupstore.Point, warmReady bool) error {
+// 返回 deferred=true 表示存在待删点且因余量充足暂缓到了封存后清理；对动态分配 inode 的卷（如 Linux Btrfs 返回 InodesKnown=false）
+// 依据字节余量判断，并在准备阶段遇容量错误时通过单次补 GC 重试兜底。
+func (app *application) collectBackupHistoryIfUrgent(ctx context.Context, udid string, st historyDeviceState, gen backupstore.Generation, baseline backupstore.Point, warmReady bool) (bool, error) {
 	stores, err := app.backupStorage.deviceStores(udid)
 	if err != nil {
-		return err
+		return false, err
 	}
 	type deletableStore struct {
 		storeID string
 		path    string
 	}
 	var targets []deletableStore
+	urgent := false
 	for _, store := range stores {
 		if err = ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		req := backupstore.RetentionRequest{Policy: backupstore.Policy{Enabled: st.Phase == "active", Count: st.Count}, EpochID: st.EpochID, GenerationID: gen.ID, Now: app.nowTime()}
 		plan, err := store.PlanGC(req)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if len(plan.Delete) > 0 {
 			snap, sErr := store.ReadSnapshot()
-			storeID := ""
-			path := st.Root
-			if sErr == nil {
-				storeID = snap.StoreID
-				if p, ok := app.backupStorage.storePath(storeID); ok {
-					path = p
-				}
-			}
-			targets = append(targets, deletableStore{storeID: storeID, path: path})
-		}
-	}
-	if len(targets) == 0 {
-		return nil
-	}
-	capFn := preBackupStorageCapacity
-	if capFn == nil {
-		capFn = backupstore.StorageCapacity
-	}
-	floor := preBackupGCHeadroomFloor
-	if app.runtimeConfig.MinFreeBytes > floor {
-		floor = app.runtimeConfig.MinFreeBytes
-	}
-	urgent := false
-	for _, target := range targets {
-		capInfo, capErr := capFn(target.path)
-		if capErr != nil || !capInfo.BytesKnown {
-			urgent = true
-			break
-		}
-		if capInfo.InodesKnown && capInfo.Inodes < preBackupGCMinFreeInodes {
-			urgent = true
-			break
-		}
-		need := floor
-		if !warmReady {
-			if !baseline.BytesKnown || baseline.Bytes < 0 {
+			if sErr != nil {
 				urgent = true
 				break
 			}
-			baseBytes := uint64(baseline.Bytes)
-			if baseBytes > math.MaxUint64/2 {
-				need = math.MaxUint64
-			} else {
-				if twice := baseBytes * 2; twice > need {
-					need = twice
+			path, ok := app.backupStorage.storePath(snap.StoreID)
+			if !ok {
+				urgent = true
+				break
+			}
+			targets = append(targets, deletableStore{storeID: snap.StoreID, path: path})
+		}
+	}
+	if !urgent && len(targets) == 0 {
+		return false, nil
+	}
+	if !urgent {
+		capFn := preBackupStorageCapacity
+		if capFn == nil {
+			capFn = backupstore.StorageCapacity
+		}
+		floor := preBackupGCHeadroomFloor
+		if app.runtimeConfig.MinFreeBytes > floor {
+			floor = app.runtimeConfig.MinFreeBytes
+		}
+		for _, target := range targets {
+			capInfo, capErr := capFn(target.path)
+			if capErr != nil || !capInfo.BytesKnown {
+				urgent = true
+				break
+			}
+			if capInfo.InodesKnown && capInfo.Inodes < preBackupGCMinFreeInodes {
+				urgent = true
+				break
+			}
+			need := floor
+			if !warmReady {
+				if !baseline.BytesKnown || baseline.Bytes < 0 {
+					urgent = true
+					break
 				}
-				if baseBytes > math.MaxUint64-floor {
+				baseBytes := uint64(baseline.Bytes)
+				if baseBytes > math.MaxUint64/2 {
 					need = math.MaxUint64
-				} else if withFloor := baseBytes + floor; withFloor > need {
-					need = withFloor
+				} else {
+					if twice := baseBytes * 2; twice > need {
+						need = twice
+					}
+					if baseBytes > math.MaxUint64-floor {
+						need = math.MaxUint64
+					} else if withFloor := baseBytes + floor; withFloor > need {
+						need = withFloor
+					}
 				}
 			}
-		}
-		if capInfo.Bytes < need {
-			urgent = true
-			break
+			if capInfo.Bytes < need {
+				urgent = true
+				break
+			}
 		}
 	}
 	if !urgent {
 		app.addInfoLog(udid, "event=backup.history_gc_deferred reason=headroom_sufficient")
-		return nil
+		return true, nil
 	}
-	return app.collectBackupHistory(ctx, udid, st, gen)
+	return false, app.collectBackupHistory(ctx, udid, st, gen)
 }
 
 func (app *application) collectBackupHistory(ctx context.Context, udid string, st historyDeviceState, gen backupstore.Generation) error {
@@ -1141,7 +1173,10 @@ func (app *application) prepareHistoryRestore(ctx context.Context, udid, configu
 		cleanup()
 		return "", nil, ctx.Err()
 	}
-	_, err = backupstore.CopyTree(ctx, filepath.Join(sourceRoot, udid), work.Directory, backupstore.CopyOptions{PreferClone: true})
+	_, err = backupstore.CopyTree(ctx, filepath.Join(sourceRoot, udid), work.Directory, backupstore.CopyOptions{
+		PreferClone: true,
+		Concurrency: app.runtimeConfig.CopyConcurrency,
+	})
 	<-m.slot
 	if err != nil {
 		cleanup()

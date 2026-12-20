@@ -295,34 +295,40 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 	var reportMu sync.Mutex
 	var progressMu sync.Mutex
 	var fallbackMu sync.Mutex
+	var emitSeq uint64
+	var lastEmittedSeq uint64
 	copiedFallback := false
 	lastAt, lastBytes := time.Time{}, int64(0)
-	// 在释放 reportMu 后再在独立 progressMu 下执行外部回调，避免 SSE 广播/app.mu 阻塞其他拷贝 worker。
-	notifyProgress := func(snap CopyReport) {
+	// 在释放 reportMu 后再在独立 progressMu 下按递增序号执行外部回调，既避免阻塞其他 worker，又保证并发回调单调不乱序。
+	notifyProgress := func(snap CopyReport, seq uint64) {
 		if options.Progress == nil {
 			return
 		}
 		progressMu.Lock()
-		options.Progress(snap)
+		if seq > lastEmittedSeq {
+			lastEmittedSeq = seq
+			options.Progress(snap)
+		}
 		progressMu.Unlock()
 	}
-	snapshotForEmitLocked := func(force bool) (CopyReport, bool) {
+	snapshotForEmitLocked := func(force bool) (CopyReport, uint64, bool) {
 		if options.Progress == nil {
-			return CopyReport{}, false
+			return CopyReport{}, 0, false
 		}
 		now := time.Now()
 		if !force && now.Sub(lastAt) < 250*time.Millisecond && report.Bytes-lastBytes < 16<<20 {
-			return CopyReport{}, false
+			return CopyReport{}, 0, false
 		}
 		lastAt, lastBytes = now, report.Bytes
-		return report, true
+		emitSeq++
+		return report, emitSeq, true
 	}
 	emit := func(force bool) {
 		reportMu.Lock()
-		snap, ok := snapshotForEmitLocked(force)
+		snap, seq, ok := snapshotForEmitLocked(force)
 		reportMu.Unlock()
 		if ok {
-			notifyProgress(snap)
+			notifyProgress(snap, seq)
 		}
 	}
 	defer func() {
@@ -334,10 +340,10 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 				report.Phase = "cancelled"
 			}
 		}
-		snap, ok := snapshotForEmitLocked(true)
+		snap, seq, ok := snapshotForEmitLocked(true)
 		reportMu.Unlock()
 		if ok {
-			notifyProgress(snap)
+			notifyProgress(snap, seq)
 		}
 	}()
 	emit(true)
@@ -378,8 +384,10 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 	if err != nil {
 		return report, err
 	}
-	immutableFast := options.ImmutableSource != nil && options.ImmutableSource.BytesKnown && options.ImmutableSource.Bytes >= 0
-	// 若卷剩余 inode 偏紧（如固定 inode 表的 ext4），自动回退到精确计数扫描路径，避免拷贝中途耗尽 inode。
+	knownSourceBytes := options.ImmutableSource != nil && options.ImmutableSource.BytesKnown && options.ImmutableSource.Bytes >= 0
+	immutableFast := knownSourceBytes
+	// 若卷剩余 inode 偏紧（如固定 inode 表的 ext4），自动回退到精确计数扫描路径，避免拷贝中途耗尽 inode；
+	// 动态分配 inode 的卷（如 Linux Btrfs 返回 InodesKnown=false）保持快路径，容量不足由备前延后 GC 兜底重试。
 	if immutableFast && cap.InodesKnown && cap.Inodes < immutableFastMinFreeInodes {
 		immutableFast = false
 	}
@@ -393,14 +401,17 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 		before, err = copyStampTreeProgress(ctx, src, func(st treeStamp) {
 			reportMu.Lock()
 			report.ScannedFiles = st.Files
-			snap, ok := snapshotForEmitLocked(false)
+			snap, seq, ok := snapshotForEmitLocked(false)
 			reportMu.Unlock()
 			if ok {
-				notifyProgress(snap)
+				notifyProgress(snap, seq)
 			}
 		})
 		if err != nil {
 			return report, err
+		}
+		if knownSourceBytes && before.Bytes != options.ImmutableSource.Bytes {
+			return report, ErrChanged
 		}
 		reportMu.Lock()
 		report.TotalBytes, report.TotalFiles, report.TotalsKnown = before.Bytes, before.Files, true
@@ -538,10 +549,10 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 				} else {
 					report.Mode = "copy"
 				}
-				snap, ok := snapshotForEmitLocked(false)
+				snap, seq, ok := snapshotForEmitLocked(false)
 				reportMu.Unlock()
 				if ok {
-					notifyProgress(snap)
+					notifyProgress(snap, seq)
 				}
 			}}
 			if err = copyBytes(wctx, writer, in, buffer); err != nil {
@@ -594,10 +605,10 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 		} else {
 			report.Mode = "copy"
 		}
-		snap, ok := snapshotForEmitLocked(false)
+		snap, seq, ok := snapshotForEmitLocked(false)
 		reportMu.Unlock()
 		if ok {
-			notifyProgress(snap)
+			notifyProgress(snap, seq)
 		}
 		return nil
 	}
@@ -845,26 +856,24 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 	if err != nil {
 		return report, err
 	}
-	if immutableFast {
-		// 租约快路径跳过双遍扫描，仍在拷贝完成时做 O(1) 逻辑总字节数核对，拦截底层对象缺失或截断。
-		if report.Bytes != options.ImmutableSource.Bytes {
-			return report, ErrChanged
-		}
-	} else {
+	if knownSourceBytes && report.Bytes != options.ImmutableSource.Bytes {
+		return report, ErrChanged
+	}
+	if !immutableFast {
 		reportMu.Lock()
 		report.Phase, report.ScannedFiles = "verifying", 0
-		snap, ok := snapshotForEmitLocked(true)
+		snap, seq, ok := snapshotForEmitLocked(true)
 		reportMu.Unlock()
 		if ok {
-			notifyProgress(snap)
+			notifyProgress(snap, seq)
 		}
 		after, err := copyStampTreeProgress(ctx, src, func(st treeStamp) {
 			reportMu.Lock()
 			report.ScannedFiles = st.Files
-			snap, ok := snapshotForEmitLocked(false)
+			snap, seq, ok := snapshotForEmitLocked(false)
 			reportMu.Unlock()
 			if ok {
-				notifyProgress(snap)
+				notifyProgress(snap, seq)
 			}
 		})
 		if err != nil {

@@ -152,6 +152,55 @@ func TestCopyTreeImmutableFastPathRejectsByteMismatchAndLowInodes(t *testing.T) 
 	if !sawVerifying.Load() {
 		t.Fatal("expected low-inode fallback to disable immutableFast and run verifying walk")
 	}
+
+	// Low-inode counting fallback must ALSO reject a truncated/mismatched baseline against ImmutableSource.Bytes.
+	dstLowInodeMismatch := filepath.Join(t.TempDir(), "dst-low-inode-mismatch")
+	_, err = copyTreeWith(context.Background(), src, dstLowInodeMismatch, CopyOptions{
+		ImmutableSource: &ImmutableSourceHint{Bytes: 999, BytesKnown: true},
+	}, lowInodeCap, cloneFile)
+	if !errors.Is(err, ErrChanged) {
+		t.Fatalf("expected ErrChanged on low-inode fallback byte mismatch, got %v", err)
+	}
+}
+
+func TestCopyTreeConcurrentProgressMonotonic(t *testing.T) {
+	src := t.TempDir()
+	var totalBytes int64
+	for b := 0; b < 8; b++ {
+		dir := filepath.Join(src, fmt.Sprintf("%02x", b))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for f := 0; f < 8; f++ {
+			payload := make([]byte, 32<<10)
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f-%d.bin", f)), payload, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			totalBytes += int64(len(payload))
+		}
+	}
+	var lastBytes int64
+	var callbacks int
+	dst := filepath.Join(t.TempDir(), "out-monotonic")
+	_, err := copyTreeWith(context.Background(), src, dst, CopyOptions{
+		Concurrency:     4,
+		ImmutableSource: &ImmutableSourceHint{Bytes: totalBytes, BytesKnown: true},
+		Progress: func(r CopyReport) {
+			callbacks++
+			if r.Bytes < lastBytes {
+				t.Errorf("progress bytes regressed: %d -> %d (phase=%s)", lastBytes, r.Bytes, r.Phase)
+			}
+			lastBytes = r.Bytes
+		},
+	}, func(string) (Capacity, error) {
+		return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+	}, cloneFile)
+	if err != nil {
+		t.Fatalf("concurrent copy failed: %v", err)
+	}
+	if callbacks == 0 || lastBytes != totalBytes {
+		t.Fatalf("unexpected progress callbacks=%d lastBytes=%d want=%d", callbacks, lastBytes, totalBytes)
+	}
 }
 
 func TestCopyTreeRequireCloneAndConcurrentFallbackCapacityAndReadOnlyDir(t *testing.T) {
