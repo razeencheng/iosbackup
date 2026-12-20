@@ -421,16 +421,21 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	}
 	defer releaseAllWarm()
 	work, _, err := prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
-	if err != nil && (gcDeferred || warmReady) && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
-		app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_prepare_capacity_retry error=%v", err))
-		if gcErr := app.collectBackupHistory(ctx, job.udid, st, gen); gcErr != nil {
-			return nil, gcErr
+	if err != nil && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
+		evicted := app.evictReadyWarmWorkdirs(ctx)
+		if gcDeferred || warmReady || evicted > 0 {
+			app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_prepare_capacity_retry evicted_warm=%d error=%v", evicted, err))
+			if gcDeferred || warmReady {
+				if gcErr := app.collectBackupHistory(ctx, job.udid, st, gen); gcErr != nil {
+					return nil, gcErr
+				}
+			}
+			baseline, sourceStore, err = app.selectHistoryBaseline(ctx, m, job.udid, st, gen, job.request.Mode)
+			if err != nil {
+				return nil, err
+			}
+			work, _, err = prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
 		}
-		baseline, sourceStore, err = app.selectHistoryBaseline(ctx, m, job.udid, st, gen, job.request.Mode)
-		if err != nil {
-			return nil, err
-		}
-		work, _, err = prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
 	}
 	if err != nil {
 		return nil, err

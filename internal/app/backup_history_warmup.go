@@ -171,6 +171,34 @@ func (w *historyWarmCoordinator) popReady(udid string) (warmWorkEntry, bool) {
 	return entry, ok
 }
 
+func (w *historyWarmCoordinator) popAllReady() []warmWorkEntry {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	if len(w.ready) == 0 {
+		w.mu.Unlock()
+		return nil
+	}
+	entries := make([]warmWorkEntry, 0, len(w.ready))
+	for udid, entry := range w.ready {
+		entries = append(entries, entry)
+		delete(w.ready, udid)
+	}
+	w.mu.Unlock()
+	return entries
+}
+
+// evictReadyWarmWorkdirs 回收其他设备可丢弃的就绪热副本，为容量受限的前台正式备份让路。
+func (app *application) evictReadyWarmWorkdirs(ctx context.Context) int {
+	entries := app.warmController().popAllReady()
+	for _, entry := range entries {
+		app.addInfoLog(entry.UDID, fmt.Sprintf("event=backup.history_warm_evicted reason=foreground_capacity work_id=%s", entry.WorkID))
+		app.abortWarmEntry(ctx, entry)
+	}
+	return len(entries)
+}
+
 // blockAndPreempt 阻塞式抢占指定设备（udid=="" 表示全部设备）的在途预热，并在 release() 前阻止新预热启动。
 // 返回 nil 时，保证目标范围的后台预热协程已完全退出、读 Lease 与 m.slot 已释放，杜绝 ENOTEMPTY 与 ErrBusy。
 func (w *historyWarmCoordinator) blockAndPreempt(ctx context.Context, udid string) (func(), error) {
@@ -314,20 +342,24 @@ func (app *application) historyWarmupLoop(ctx context.Context) {
 			return
 		case <-w.wakeCh:
 		}
+		// 单次唤醒内每个设备至多尝试一次：若设备因 checkInProgress 暂缓并重新放回 pending，
+		// 本轮跳过它先服务其余设备，随后回到 select 等待 checkAndBackup defer 唤醒，杜绝满核忙等与饿死。
+		tried := make(map[string]bool)
 		for {
 			if ctx.Err() != nil {
 				return
 			}
-			udid := w.nextPending()
+			udid := w.nextPendingExcept(tried)
 			if udid == "" {
 				break
 			}
+			tried[udid] = true
 			app.prepareWarmWorkForDevice(ctx, udid)
 		}
 	}
 }
 
-func (w *historyWarmCoordinator) nextPending() string {
+func (w *historyWarmCoordinator) nextPendingExcept(skip map[string]bool) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.blockedAll > 0 || len(w.pending) == 0 {
@@ -335,7 +367,7 @@ func (w *historyWarmCoordinator) nextPending() string {
 	}
 	udids := make([]string, 0, len(w.pending))
 	for udid := range w.pending {
-		if w.blocked[udid] > 0 || w.running[udid] != nil {
+		if skip[udid] || w.blocked[udid] > 0 || w.running[udid] != nil {
 			continue
 		}
 		udids = append(udids, udid)
@@ -396,7 +428,7 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 		return
 	}
 	w := app.warmController()
-	runCtx, cancel := context.WithCancel(parentCtx)
+	runCtx, cancel := context.WithTimeout(parentCtx, historyIOTimeout)
 	run := &warmRun{cancel: cancel, done: make(chan struct{})}
 
 	// 严格遵守 app.mu → warm.mu 锁序，原子检查前台忙状态并登记在途预热，消除 TOCTOU 窗口。
@@ -519,14 +551,38 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 	if !ok {
 		return
 	}
-	// 跨库（例如更换备份卷后最新点仍在旧库）无法执行同卷 Reflink 克隆：直接判为非克隆。
+	// 跨库（例如更换备份卷后最新点仍在旧库）无法执行同卷 Reflink 克隆：auto 模式直接跳过，不执行任何写入探针。
+	if point.StoreID != st.StoreID && mode == "auto" {
+		app.addInfoLog(udid, "event=backup.history_warm_skipped reason=cross_store_non_reflink")
+		return
+	}
+
+	// 先做共享最低容量与已知 inode 门禁，再执行写入式 ProbeClone，防止满盘或零 inode 时可选预热把健康历史库标成 ErrUncertain。
+	// 对动态分配 inode 的卷（如 Linux Btrfs 返回 InodesKnown=false）仅按字节门禁放行。
+	capFn := preBackupStorageCapacity
+	if capFn == nil {
+		capFn = backupstore.StorageCapacity
+	}
+	capInfo, capErr := capFn(storePath)
+	if capErr != nil || !capInfo.BytesKnown {
+		app.addInfoLog(udid, "event=backup.history_warm_skipped reason=capacity_unknown")
+		return
+	}
+	if capInfo.InodesKnown && capInfo.Inodes < warmReflinkMinFreeInodes {
+		app.addInfoLog(udid, fmt.Sprintf("event=backup.history_warm_skipped reason=low_inodes available=%d required=%d", capInfo.Inodes, warmReflinkMinFreeInodes))
+		return
+	}
+	need := app.warmReflinkFloor()
+	if app.runtimeConfig.MinFreeBytes > need {
+		need = app.runtimeConfig.MinFreeBytes
+	}
+	if capInfo.Bytes < need {
+		app.addInfoLog(udid, fmt.Sprintf("event=backup.history_warm_skipped reason=low_space available=%d required=%d", capInfo.Bytes, need))
+		return
+	}
+
 	supportsClone := false
-	if point.StoreID != st.StoreID {
-		if mode == "auto" {
-			app.addInfoLog(udid, "event=backup.history_warm_skipped reason=cross_store_non_reflink")
-			return
-		}
-	} else {
+	if point.StoreID == st.StoreID {
 		supportsClone, err = app.warmSupportsClone(runCtx, st.StoreID, targetStore)
 		if err != nil {
 			app.addWarnLog(udid, fmt.Sprintf("event=backup.history_warm_probe_failed error=%v", err))
@@ -538,29 +594,12 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 		}
 	}
 
-	// 容量与 inode 安全门禁（fail-closed：预热是可选优化，无法确认剩余容量/基线大小时保守跳过）。
-	capFn := preBackupStorageCapacity
-	if capFn == nil {
-		capFn = backupstore.StorageCapacity
-	}
-	capInfo, capErr := capFn(storePath)
-	if capErr != nil || !capInfo.BytesKnown {
-		app.addInfoLog(udid, "event=backup.history_warm_skipped reason=capacity_unknown")
-		return
-	}
-	minInodes := warmReflinkMinFreeInodes
+	reserveBytes := app.runtimeConfig.MinFreeBytes
 	if !supportsClone {
-		minInodes = warmCopyMinFreeInodes
-	}
-	if capInfo.InodesKnown && capInfo.Inodes < minInodes {
-		app.addInfoLog(udid, fmt.Sprintf("event=backup.history_warm_skipped reason=low_inodes available=%d required=%d", capInfo.Inodes, minInodes))
-		return
-	}
-	need := app.warmReflinkFloor()
-	if app.runtimeConfig.MinFreeBytes > need {
-		need = app.runtimeConfig.MinFreeBytes
-	}
-	if !supportsClone {
+		if capInfo.InodesKnown && capInfo.Inodes < warmCopyMinFreeInodes {
+			app.addInfoLog(udid, fmt.Sprintf("event=backup.history_warm_skipped reason=low_inodes available=%d required=%d", capInfo.Inodes, warmCopyMinFreeInodes))
+			return
+		}
 		if !point.BytesKnown || point.Bytes < 0 {
 			app.addInfoLog(udid, "event=backup.history_warm_skipped reason=baseline_size_unknown")
 			return
@@ -572,6 +611,7 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 		if app.runtimeConfig.MinFreeBytes > warmReserve {
 			warmReserve = app.runtimeConfig.MinFreeBytes
 		}
+		reserveBytes = warmReserve
 		base := uint64(point.Bytes)
 		if base > math.MaxUint64/2 {
 			need = math.MaxUint64
@@ -585,20 +625,20 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 				need = withReserve
 			}
 		}
-	}
-	if capInfo.Bytes < need {
-		app.addInfoLog(udid, fmt.Sprintf("event=backup.history_warm_skipped reason=low_space available=%d required=%d", capInfo.Bytes, need))
-		return
+		if capInfo.Bytes < need {
+			app.addInfoLog(udid, fmt.Sprintf("event=backup.history_warm_skipped reason=low_space available=%d required=%d", capInfo.Bytes, need))
+			return
+		}
 	}
 
 	// 使用合法的 jobPattern 前缀 "warm-"（不含冒号），被真实任务认领时通过 RebindWorkJob 原子改绑为 bkp-xxx。
-	// auto 模式强制 RequireClone=true，杜绝探针通过但逐文件回退为全量物理拷贝。
+	// auto 模式以及仅按克隆门槛放行的 always 模式均传 RequireClone=true，杜绝探针通过但逐文件回退物理拷贝绕过物理容量门禁。
 	w.setRunningBaseline(udid, run, point.StoreID, point.ID)
 	warmJobID := "warm-" + point.ID
 	work, report, err := m.prepareFrom(runCtx, st.StoreID, warmJobID, point.StoreID, point.ID, backupstore.CopyOptions{
 		PreferClone:  true,
-		RequireClone: mode == "auto",
-		ReserveBytes: app.runtimeConfig.MinFreeBytes,
+		RequireClone: mode == "auto" || supportsClone,
+		ReserveBytes: reserveBytes,
 		Concurrency:  app.runtimeConfig.CopyConcurrency,
 	})
 	w.setRunningBaseline(udid, run, "", "")
@@ -720,7 +760,7 @@ func (app *application) claimWarmWork(ctx context.Context, m *backupStorage, job
 // warmWorkFingerprint 计算热副本的 O(1) 快速指纹：3 个根 plist 合并 SHA-256 + Manifest.db 文件身份。
 // 诚实边界：仅用于快速核对核心元数据未被外力改动或缺失；不承诺防御外部直接原地覆写 .iosbackup-history 内部对象分片。
 func warmWorkFingerprint(dir string, maxPlistBytes int64) (plistsSHA256, manifestID string, err error) {
-	if maxPlistBytes < 64<<20 {
+	if maxPlistBytes <= 0 {
 		maxPlistBytes = 64 << 20
 	}
 	before, err := os.Lstat(dir)

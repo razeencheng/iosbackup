@@ -97,7 +97,7 @@ func (s *Store) NewWork(jobID string) (Work, error) {
 
 // ProbeClone 在独立事务 work/<id> 内检测目标库所在卷是否支持安全 Reflink 克隆。
 // 全程受 transactions/<id>.json 跟踪，任意时刻崩溃或降级回 v1.6.1 均可由 Recover + reclaimHistoryWork 自动清理，绝不留下未跟踪文件。
-func (s *Store) ProbeClone(ctx context.Context) (bool, error) {
+func (s *Store) ProbeClone(ctx context.Context) (supported bool, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -106,7 +106,10 @@ func (s *Store) ProbeClone(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer func() {
-		_ = s.AbortWork(context.WithoutCancel(ctx), work.ID)
+		if abortErr := s.AbortWork(context.WithoutCancel(ctx), work.ID); abortErr != nil {
+			supported = false
+			retErr = errors.Join(retErr, abortErr)
+		}
 	}()
 	return SupportsClone(work.Parent)
 }
