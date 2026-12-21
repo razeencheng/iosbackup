@@ -59,8 +59,10 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_WIFI_BACKEND` | `netmuxd` | `netmuxd` | 仅支持 `netmuxd`（或留空）；Wi-Fi 后端。旧值 `usbmuxd2` 及其他非法值都会在启动阶段快速报错退出（`event=config.invalid_wifi_backend`），在 `restart: unless-stopped` 策略下会持续重启直到删除该变量或改为 `netmuxd`。 |
 | `IOSBK_NETMUXD_LOG_LEVEL` | `warn` | `warn` | error / warn / info / debug / trace；仅 netmuxd 日志。 |
 | `IOSBK_WIFI_POWER_ASSERTION` | `true` | `true` | true / false；程序自动请求 Wi-Fi 防休眠，不要求用户持续亮屏；仍需按手机提示完成授权，不保证所有设备与网络均可无人值守。 |
-| `IOSBK_MIN_FREE_BYTES` | `0` | `0` | 无符号 64 位整数（字节）；作为备前历史 GC 延后判断的叠加最低剩余空间门槛（`max(20 GiB, IOSBK_MIN_FREE_BYTES)` 叠加基线余量）。它不替代文件系统配额，也不对手机端实际写入做硬拦截。 |
+| `IOSBK_MIN_FREE_BYTES` | `0` | `0` | 无符号 64 位整数（字节）；作为备前历史 GC 延后判断（`max(20 GiB, IOSBK_MIN_FREE_BYTES)` 叠加基线余量）与热工作副本预热门禁的叠加最低剩余空间门槛。它不替代文件系统配额，也不对手机端实际写入做硬拦截。 |
 | `IOSBK_COPY_CONCURRENCY` | `auto` | `auto` | `auto` 或整数 `1`–`4`；准备历史备份工作副本或恢复副本时的并发分桶拷贝 worker 数。`auto` 在物理拷贝时使用 `1`（避免机械盘随机寻道抖动），在 Reflink 克隆时使用 `2`。 |
+| `IOSBK_WARM_WORKDIR_MODE` | `auto` | `auto` | `auto` / `always` / `off`；控制备份封存后或闲时启动的纯内存瞬态热工作副本预热策略。`auto` 仅在同卷支持安全 Reflink 克隆（如 Btrfs/XFS）时自动预热；`always` 允许在满足 `IOSBK_WARM_MIN_FREE_BYTES` 余量门禁时执行物理拷贝预热；`off` 彻底关闭预热。 |
+| `IOSBK_WARM_MIN_FREE_BYTES` | `21474836480`（20 GiB） | `21474836480`（20 GiB） | 无符号 64 位整数（字节，范围 `4 GiB`–`1 TiB`）；`IOSBK_WARM_WORKDIR_MODE=always` 执行物理拷贝预热时，在基线大小之外额外要求的最低剩余空间保护垫（要求可用空间达到 `max(2×基线, 基线 + 预留)`）。 |
 | `IOSBK_CONNECTOR_ENABLED` | `true` | `true` | true / false；控制[远程 USB 连接器](connector.zh-CN.md)。默认开启，开放 `/api/connector/exchange`（一次性 8 位配对码）、`/connector/ws`（单次有效 Bearer 令牌）以及页面“添加远程设备”入口；设为 `false` 可彻底关闭。 |
 | `IOSBK_CONNECTOR_DOWNLOAD_BASE_URL` | `—` | `—` | 可选的纯净 `http://` 或 `https://` 下载目录基址（存放五平台 `iosbk-connector` 二进制与 `iosbk-connector-sha256sums.txt`），用于内网或 GitHub 加速兜底；配置后会自动透传到页面生成的一行安装命令中。 |
 | `IOSBK_WEBHOOK_ALLOW_CIDRS` | `—` | `—` | 逗号分隔的私网 CIDR；只放行必要范围，回环/链路本地等仍禁止。 |

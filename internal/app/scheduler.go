@@ -99,12 +99,13 @@ func (app *application) tryBeginAutoBackupCheck(udid string) bool {
 
 // checkAndBackup 检查并执行备份
 func (app *application) checkAndBackup(udid string, config backupConfig, deviceStatus deviceStatus) {
-	// 确保函数结束时清理检查状态
+	// 确保函数结束时清理检查状态，并唤醒在 checkInProgress 期间暂缓的后台预热待办。
 	defer func() {
 		app.mu.Lock()
 		delete(app.checkInProgress, udid)
 		app.mu.Unlock()
 		app.wakeBackupIndex()
+		app.warmController().wakeIfPending()
 	}()
 
 	app.mu.RLock()

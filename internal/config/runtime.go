@@ -27,6 +27,10 @@ const (
 	defaultNetmuxdLogLevel   = "warn"
 	defaultTrustDeviceDays   = 90
 	maxTrustDeviceDays       = 365
+	defaultWarmWorkdirMode   = "auto"
+	defaultWarmMinFreeBytes  = uint64(20 << 30)
+	minWarmMinFreeBytes      = uint64(4 << 30)
+	maxWarmMinFreeBytes      = uint64(1 << 40)
 	// 设备信任属于可选能力：默认关闭，必须由部署者显式开启。
 	// 关闭时登录仍然只签发会话 cookie，行为与未引入该能力前完全一致。
 	defaultTrustDeviceEnabled = false
@@ -70,6 +74,8 @@ type Runtime struct {
 	WiFiPowerAssertion           bool
 	MinFreeBytes                 uint64
 	CopyConcurrency              int
+	WarmWorkdirMode              string
+	WarmMinFreeBytes             uint64
 	WebhookAllowCIDRs            []netip.Prefix
 	ConnectorEnabled             bool
 	ConnectorDownloadBaseURL     string
@@ -101,6 +107,8 @@ func Default() Runtime {
 		WiFiBackend:                  WiFiBackendNetmuxd,
 		WiFiPowerAssertion:           true,
 		ConnectorEnabled:             true,
+		WarmWorkdirMode:              defaultWarmWorkdirMode,
+		WarmMinFreeBytes:             defaultWarmMinFreeBytes,
 	}
 }
 
@@ -286,6 +294,24 @@ func Load(getenv func(string) string) (Runtime, error) {
 		if err != nil {
 			return Runtime{}, err
 		}
+	}
+	if value := strings.ToLower(strings.TrimSpace(getenv("IOSBK_WARM_WORKDIR_MODE"))); value != "" {
+		switch value {
+		case "auto", "always", "off":
+			cfg.WarmWorkdirMode = value
+		default:
+			return Runtime{}, fmt.Errorf("IOSBK_WARM_WORKDIR_MODE must be auto/always/off: %q", value)
+		}
+	}
+	if value := strings.TrimSpace(getenv("IOSBK_WARM_MIN_FREE_BYTES")); value != "" {
+		parsed, parseErr := strconv.ParseUint(value, 10, 64)
+		if parseErr != nil {
+			return Runtime{}, fmt.Errorf("IOSBK_WARM_MIN_FREE_BYTES: %w", parseErr)
+		}
+		if parsed < minWarmMinFreeBytes || parsed > maxWarmMinFreeBytes {
+			return Runtime{}, fmt.Errorf("IOSBK_WARM_MIN_FREE_BYTES must be between %d and %d: %d", minWarmMinFreeBytes, maxWarmMinFreeBytes, parsed)
+		}
+		cfg.WarmMinFreeBytes = parsed
 	}
 	if value := strings.TrimSpace(getenv("IOSBK_CONNECTOR_ENABLED")); value != "" {
 		cfg.ConnectorEnabled, err = parseStrictBool("IOSBK_CONNECTOR_ENABLED", value)

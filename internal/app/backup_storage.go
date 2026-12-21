@@ -35,6 +35,7 @@ type backupStorage struct {
 	unavailable   map[string]error
 	recoverFailed map[string]bool
 	preservedWork map[string]map[string]preservedWorkRecord
+	warmProtected func(udid string, st historyDeviceState, storeID, workID string) bool
 	slot          chan struct{}
 	write         func(string, []byte, os.FileMode) error
 }
@@ -92,6 +93,13 @@ func (m *backupStorage) isPreservedWork(storeID, workID string) bool {
 	defer m.mu.Unlock()
 	_, ok := m.preservedWork[storeID][workID]
 	return ok
+}
+
+func (m *backupStorage) isProtectedWarmWork(udid string, st historyDeviceState, storeID, workID string) bool {
+	if m == nil || m.warmProtected == nil {
+		return false
+	}
+	return m.warmProtected(udid, st, storeID, workID)
 }
 
 func (m *backupStorage) storePath(id string) (string, bool) {
@@ -473,6 +481,13 @@ func (m *backupStorage) close() error {
 }
 
 func (app *application) recoverBackupStorage(ctx context.Context) error {
+	// 运行期重入恢复前必须先全局抢占在途预热，避免旧 Storage 的预热协程与新 Storage 的 reclaimHistoryWork 并发冲突。
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return err
+	}
+	defer releaseAllWarm()
+
 	storage := newBackupStorage(filepath.Join(app.paths.ConfigsRoot, "history-stores.json"), app.plistLimit())
 	if err := storage.load(ctx); err != nil {
 		_ = storage.close()
@@ -496,6 +511,7 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 	}
 	sort.Strings(udids)
 	app.sealingController().reset()
+	app.warmController().reset()
 	for _, udid := range udids {
 		if _, hasDevice := storage.locations.Devices[udid]; hasDevice {
 			if _, err := storage.reconcileHistoryLatest(udid); err != nil {
@@ -515,9 +531,16 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 			app.seedSealingSnapshots(udid, scan.Sealing, scan.PreservedWork)
 		}
 	}
+	storage.warmProtected = app.isProtectedWarmWork
 	app.mu.Lock()
 	app.backupStorage = storage
 	app.mu.Unlock()
+	// 启动或重建恢复完成后，为已具备活跃基线的设备排入闲时重热队列（loop 未启动的单元测试无副作用）。
+	for _, udid := range udids {
+		if st, ok := storage.locations.Devices[udid]; ok && st.Phase == "active" && !st.CurrentDeleted && st.LatestPoint != "" {
+			app.warmController().schedule(udid)
+		}
+	}
 	app.sealingController().wake()
 	for id, err := range storage.unavailable {
 		app.addErrorLog("SYSTEM", fmt.Sprintf("event=backup.history_store_unavailable store_id=%s error=%v", id, err))

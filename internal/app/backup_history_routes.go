@@ -279,7 +279,7 @@ func (app *application) handleBackupHistory(w http.ResponseWriter, r *http.Reque
 			continue
 		}
 		for _, p := range c.Points {
-			used, e := s.InUse(p.ID)
+			used, e := app.historyPointInUse(s, p)
 			if e != nil {
 				continue
 			}
@@ -569,7 +569,7 @@ func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request
 			app.historyReviewStatus(w, p.ID)
 			return
 		}
-		used, e := s.InUse(p.ID)
+		used, e := app.historyPointInUse(s, p)
 		if e != nil {
 			historyError(w, e)
 			return
@@ -688,6 +688,12 @@ func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request
 	}
 	switch action {
 	case "pin":
+		releaseWarm, wErr := app.warmController().blockAndPreempt(r.Context(), p.UDID)
+		if wErr != nil {
+			historyError(w, wErr)
+			return
+		}
+		defer releaseWarm()
 		if !*request.Pinned {
 			service := app.historyService()
 			service.mu.Lock()
@@ -726,6 +732,12 @@ func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request
 			return
 		}
 	case "":
+		releaseWarm, err := app.invalidateAndPreemptWarmWork(r.Context(), p.UDID)
+		if err != nil {
+			historyError(w, err)
+			return
+		}
+		defer releaseWarm()
 		generations, err := app.generationRegistry().load(p.UDID)
 		if err != nil {
 			historyError(w, err)
@@ -754,6 +766,22 @@ func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
+
+// historyPointInUse 忽略仅由可随时抢占的后台预热持有的单一读租约，避免历史抽屉误禁用删除/检查按钮。
+func (app *application) historyPointInUse(s *backupstore.Store, p backupstore.Point) (bool, error) {
+	count, err := s.LeaseCount(p.ID)
+	if err != nil {
+		return false, err
+	}
+	if count <= 0 {
+		return false, nil
+	}
+	if count == 1 && app.warmController().isHoldingLease(p.StoreID, p.ID) {
+		return false, nil
+	}
+	return true, nil
+}
+
 func (app *application) startHistoryReview(s *backupstore.Store, p backupstore.Point, release func()) (string, error) {
 	lease, e := s.Acquire(p.ID)
 	if e != nil {

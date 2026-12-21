@@ -416,17 +416,22 @@ func (app *application) runForegroundHistorySealing(job *backupJob, run *backupH
 		if m == nil {
 			err = backupstore.ErrUncertain
 		} else {
-			select {
-			case m.slot <- struct{}{}:
-				saved, err = run.store.CommitWithOptions(sealCtx, run.work.ID, app.historyPoint(run.state, gen, at, *check), backupstore.CommitOptions{
-					SyncConcurrency: backupstore.DefaultSealSyncConcurrency,
-					Progress: func(p backupstore.CommitProgress) {
-						app.updateSealingProgress(job.udid, attemptID, p)
-					},
-				})
-				<-m.slot
-			case <-sealCtx.Done():
-				err = sealCtx.Err()
+			var releaseAllWarm func()
+			releaseAllWarm, err = app.warmController().blockAndPreempt(sealCtx, "")
+			if err == nil {
+				select {
+				case m.slot <- struct{}{}:
+					saved, err = run.store.CommitWithOptions(sealCtx, run.work.ID, app.historyPoint(run.state, gen, at, *check), backupstore.CommitOptions{
+						SyncConcurrency: backupstore.DefaultSealSyncConcurrency,
+						Progress: func(p backupstore.CommitProgress) {
+							app.updateSealingProgress(job.udid, attemptID, p)
+						},
+					})
+					<-m.slot
+				case <-sealCtx.Done():
+					err = sealCtx.Err()
+				}
+				releaseAllWarm()
 			}
 		}
 	}
@@ -768,6 +773,12 @@ func (app *application) recoverUncertainStoresForDevice(ctx context.Context, m *
 		app.mu.Unlock()
 	}()
 
+	releaseAllWarm, wErr := app.warmController().blockAndPreempt(ctx, "")
+	if wErr != nil {
+		return false, false, wErr
+	}
+	defer releaseAllWarm()
+
 	select {
 	case m.slot <- struct{}{}:
 		defer func() { <-m.slot }()
@@ -849,6 +860,12 @@ func (app *application) finishPendingDiscardsForDevice(ctx context.Context, m *b
 		app.mu.Unlock()
 		app.broadcastStatus()
 	}()
+
+	releaseAllWarm, wErr := app.warmController().blockAndPreempt(ctx, "")
+	if wErr != nil {
+		return false
+	}
+	defer releaseAllWarm()
 
 	select {
 	case m.slot <- struct{}{}:
@@ -1074,6 +1091,12 @@ func (app *application) resumeSingleSealingCandidate(ctx context.Context, cand s
 	m := app.backupStorage
 	app.mu.Unlock()
 
+	scheduleWarm := false
+	defer func() {
+		if scheduleWarm {
+			app.warmController().schedule(cand.UDID)
+		}
+	}()
 	defer func() {
 		app.mu.Lock()
 		delete(app.sealingInProgress, cand.UDID)
@@ -1124,7 +1147,14 @@ func (app *application) resumeSingleSealingCandidate(ctx context.Context, cand s
 		c.mu.Unlock()
 	}()
 
-	// 严格遵守锁序：设备独占 (sealingInProgress) → 可取消获取全局 m.slot → Store.opMu → Store.mu。
+	// 严格遵守锁序：设备独占 (sealingInProgress) → 抢占后台预热 → 可取消获取全局 m.slot → Store.opMu → Store.mu。
+	releaseAllWarm, wErr := app.warmController().blockAndPreempt(sealCtx, "")
+	if wErr != nil {
+		app.handleSealingFailure(cand.UDID, cand.StoreID, cand.WorkID, cand.EpochID, attemptID, wErr, nil)
+		return false
+	}
+	defer releaseAllWarm()
+
 	select {
 	case m.slot <- struct{}{}:
 		defer func() { <-m.slot }()
@@ -1277,13 +1307,15 @@ func (app *application) resumeSingleSealingCandidate(ctx context.Context, cand s
 	c.clearWorkState(cand.UDID, attemptID, cand.WorkID)
 	app.broadcastStatus()
 
-	app.finishResumedSealingPoint(ctx, m, cand.UDID, saved, confirmed, qcResult)
+	if app.finishResumedSealingPoint(ctx, m, cand.UDID, saved, confirmed, qcResult) {
+		scheduleWarm = true
+	}
 	app.refreshDeviceSealingSnapshot(ctx, cand.UDID)
 	app.addInfoLog(cand.UDID, fmt.Sprintf("event=backup.history_sealing_completed store_id=%s work_id=%s point_id=%s state=%s bytes=%d", saved.StoreID, cand.WorkID, saved.ID, saved.State, saved.Bytes))
 	return false
 }
 
-func (app *application) finishResumedSealingPoint(ctx context.Context, m *backupStorage, udid string, saved backupstore.Point, confirmed bool, qc backupCheckResult) {
+func (app *application) finishResumedSealingPoint(ctx context.Context, m *backupStorage, udid string, saved backupstore.Point, confirmed bool, qc backupCheckResult) bool {
 	// 1. 通过 reconcileHistoryLatest 更新 LatestPoint/LatestStore 与迁移完成标记，安全处理多库与旧 Epoch。
 	devState, recErr := m.reconcileHistoryLatest(udid)
 	if recErr != nil {
@@ -1308,12 +1340,14 @@ func (app *application) finishResumedSealingPoint(ctx context.Context, m *backup
 	app.updateJobRecordHistorySaved(saved)
 
 	// 5. 若该点成为当前最新点，刷新检查结果绑定与索引。
-	if recErr == nil && devState.LatestPoint == saved.ID && devState.LatestStore == saved.StoreID {
+	becameLatest := recErr == nil && devState.LatestPoint == saved.ID && devState.LatestStore == saved.StoreID
+	if becameLatest {
 		if storePath, ok := m.storePath(saved.StoreID); ok {
 			app.bindPointCheckResult(ctx, udid, devState.Root, filepath.Join(storePath, "objects", saved.ID), saved, &qc, "current")
 		}
 	}
 	app.wakeBackupIndex()
+	return becameLatest && saved.State == "normal"
 }
 
 func (app *application) advanceLastBackupMonotonic(udid string, completedAt time.Time) {
@@ -1583,6 +1617,12 @@ func (app *application) startSealingDiscard(udid, workID string) (historySealing
 	app.broadcastStatus()
 
 	go func() {
+		scheduleWarm := false
+		defer func() {
+			if scheduleWarm {
+				app.warmController().schedule(udid)
+			}
+		}()
 		defer app.sealingWorkers.Done()
 		defer releaseDevice()
 
@@ -1590,10 +1630,7 @@ func (app *application) startSealingDiscard(udid, workID string) (historySealing
 		if bgCtx == nil {
 			bgCtx = context.Background()
 		}
-		select {
-		case m.slot <- struct{}{}:
-			defer func() { <-m.slot }()
-		case <-bgCtx.Done():
+		restorePrev := func() {
 			c.mu.Lock()
 			if cur := c.devices[udid]; cur != nil && cur.op.AttemptID == attemptID {
 				cur.op.State = prevState
@@ -1604,6 +1641,18 @@ func (app *application) startSealingDiscard(udid, workID string) (historySealing
 				cur.op.UpdatedAt = app.sealingUpdatedAt()
 			}
 			c.mu.Unlock()
+		}
+		releaseAllWarm, wErr := app.warmController().blockAndPreempt(bgCtx, "")
+		if wErr != nil {
+			restorePrev()
+			return
+		}
+		defer releaseAllWarm()
+		select {
+		case m.slot <- struct{}{}:
+			defer func() { <-m.slot }()
+		case <-bgCtx.Done():
+			restorePrev()
 			return
 		}
 
@@ -1648,6 +1697,7 @@ func (app *application) startSealingDiscard(udid, workID string) (historySealing
 		c.clearWorkState(udid, attemptID, workID)
 		app.addInfoLog(udid, fmt.Sprintf("event=backup.history_sealing_discarded store_id=%s work_id=%s", storeID, workID))
 		app.refreshDeviceSealingSnapshot(bgCtx, udid)
+		scheduleWarm = true
 		c.wake()
 	}()
 

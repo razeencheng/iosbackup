@@ -80,7 +80,7 @@ The expected result is a saved configuration and an actual device backup under t
 
 2. Check available bytes and inodes, not just the application's backup-size display. For custom mounts, replace the path with the real host backup location. Inode reporting is not applicable to every filesystem; also use its management tools where needed.
 3. Leave capacity for a full device backup, updates to existing sets, and additional copies. Experimental unpacking creates a second set of files; `_unback_` sits inside the device backup directory and consumes the same volume's space.
-4. If space is low, pause future automatic backups and arrange expansion or cleanup after protecting the data. Do not delete your only known usable copy. Do not rely on `IOSBK_MIN_FREE_BYTES` to prevent exhaustion: that parameter is not currently used for a runtime free-space gate.
+4. If space is low, pause future automatic backups and arrange expansion or cleanup after protecting the data. Do not delete your only known usable copy. `IOSBK_MIN_FREE_BYTES` raises the free-space floor for pre-backup GC deferral and optional warm-workdir preparation, but it does not replace volume quotas or block phone transfer writes from filling the disk.
 5. Use the [experimental deletion procedure](experimental.md) only when you actually intend to delete the current local backup. Deleting the entire device backup directory also deletes unpacked results inside it. Independent copies at other locations must be managed separately.
 
 ## Failure branches

@@ -181,6 +181,15 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 		}
 	}()
 
+	preemptCtx := app.rootCtx
+	if preemptCtx == nil {
+		preemptCtx = context.Background()
+	}
+	releaseWarm, wErr := app.warmController().blockAndPreempt(preemptCtx, udid)
+	if wErr != nil {
+		return nil, wErr
+	}
+	defer releaseWarm()
 	if err := app.checkDeviceSealingAdmission(app.rootCtx, udid, true, !cfg.History.Enabled); err != nil {
 		return nil, err
 	}
@@ -330,6 +339,11 @@ func (app *application) finishBackupJob(job *backupJob, err error) {
 	}
 	app.afterBackupIndexWrite(manager, lease, success)
 	app.broadcastStatus()
+	if finished {
+		// 无论本次备份成功封存，还是在等待授权超时/手动停止后销毁了已认领的热副本，
+		// 均在空闲后重新排入预热队列（若已有匹配热副本会自动幂等跳过）。
+		app.warmController().schedule(job.udid)
+	}
 }
 
 func (app *application) finishBackupOperationUnsafe(udid string, err error, at time.Time) {

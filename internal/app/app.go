@@ -142,56 +142,60 @@ type application struct {
 	enableExperimentalOperations bool
 	paths                        appPaths
 	// usbmuxd / netmuxd 进程监督句柄（均由 superviseMux 管理，单 goroutine + 单 cancel）
-	usbMuxLifecycleMu         sync.Mutex
-	usbMuxState               muxLifecycleState
-	usbMuxGeneration          uint64
-	usbStopTimeout            time.Duration      // 可由测试覆写；默认 8s
-	usbmuxdCancel             context.CancelFunc // usbmuxd supervisor 取消
-	usbmuxdDone               chan struct{}      // usbmuxd supervisor 退出信号
-	usbMuxManaged             bool               // app.mu 保护：已由 StartUSBMuxD 接管本地 USB 守护进程生命周期
-	usbMuxProcessUp           bool               // app.mu 保护：当前受监督的本地 USB 守护进程处于运行态
-	usbMuxChildPID            int                // app.mu 保护：当前受监督（或停止超时残留）的自家 usbmuxd 子进程 PID
-	usbMuxConflict            bool               // app.mu 保护：外部占用 /var/run/usbmuxd 时本地 USB 进入降级
-	usbMuxConflictKind        usbSocketConflictKind
-	netMuxLifecycleMu         sync.Mutex
-	netMuxState               muxLifecycleState
-	netMuxGeneration          uint64
-	netmuxdCancel             context.CancelFunc // netmuxd supervisor 取消
-	netmuxdDone               chan struct{}      // netmuxd supervisor 退出信号
-	muxRestartMu              sync.Mutex
-	connectionClosed          bool
-	connectionRecoveryWorkers sync.WaitGroup
-	connectionRefreshPending  bool
-	connectionRefreshRevision uint64
-	connectionPublishMu       sync.Mutex
-	connectionServices        [3]connectionService
-	connectionFlights         [3]*connectionFlight
-	connectionRevision        uint64
-	connectionRecoveryActive  bool
-	connectionTasks           int
-	detailRefreshMu           sync.Mutex
-	mu                        sync.RWMutex
-	htmlTemplate              *template.Template
-	loginTemplate             *template.Template
-	onboardingTemplate        *template.Template
-	backupInProgress          map[string]bool // 备份及其他互斥操作共用的占用标志
-	sealingInProgress         map[string]bool // 后台历史封存/兜底清理独占标志（不显示为正在连接设备备份）
-	historyReviewInProgress   map[string]bool // 仅用于区分历史检查的界面状态
-	backupStorage             *backupStorage
-	sealing                   *sealingCoordinator
-	sealingWorkers            sync.WaitGroup
-	sealingBusyRetryDelay     time.Duration
-	backupGenerations         *generationStore
-	backupJobRecords          *backupJobStore
-	backupCheckResults        map[string]backupCheckResult
-	backupChecks              map[string]*backupCheckRun
-	backupJobs                map[string]*backupJob
-	backupHolds               map[string]backupHold
-	checkInProgress           map[string]bool // 跟踪正在检查备份条件的设备
-	deviceOperationStates     map[string]deviceOperationState
-	pairingCheckSequence      uint64
-	backupProgress            map[string]backupProgress
-	backupProgressBroadcast   map[string]time.Time
+	usbMuxLifecycleMu          sync.Mutex
+	usbMuxState                muxLifecycleState
+	usbMuxGeneration           uint64
+	usbStopTimeout             time.Duration      // 可由测试覆写；默认 8s
+	usbmuxdCancel              context.CancelFunc // usbmuxd supervisor 取消
+	usbmuxdDone                chan struct{}      // usbmuxd supervisor 退出信号
+	usbMuxManaged              bool               // app.mu 保护：已由 StartUSBMuxD 接管本地 USB 守护进程生命周期
+	usbMuxProcessUp            bool               // app.mu 保护：当前受监督的本地 USB 守护进程处于运行态
+	usbMuxChildPID             int                // app.mu 保护：当前受监督（或停止超时残留）的自家 usbmuxd 子进程 PID
+	usbMuxConflict             bool               // app.mu 保护：外部占用 /var/run/usbmuxd 时本地 USB 进入降级
+	usbMuxConflictKind         usbSocketConflictKind
+	netMuxLifecycleMu          sync.Mutex
+	netMuxState                muxLifecycleState
+	netMuxGeneration           uint64
+	netmuxdCancel              context.CancelFunc // netmuxd supervisor 取消
+	netmuxdDone                chan struct{}      // netmuxd supervisor 退出信号
+	muxRestartMu               sync.Mutex
+	connectionClosed           bool
+	connectionRecoveryWorkers  sync.WaitGroup
+	connectionRefreshPending   bool
+	connectionRefreshRevision  uint64
+	connectionPublishMu        sync.Mutex
+	connectionServices         [3]connectionService
+	connectionFlights          [3]*connectionFlight
+	connectionRevision         uint64
+	connectionRecoveryActive   bool
+	connectionTasks            int
+	detailRefreshMu            sync.Mutex
+	mu                         sync.RWMutex
+	htmlTemplate               *template.Template
+	loginTemplate              *template.Template
+	onboardingTemplate         *template.Template
+	backupInProgress           map[string]bool // 备份及其他互斥操作共用的占用标志
+	sealingInProgress          map[string]bool // 后台历史封存/兜底清理独占标志（不显示为正在连接设备备份）
+	historyReviewInProgress    map[string]bool // 仅用于区分历史检查的界面状态
+	backupStorage              *backupStorage
+	sealing                    *sealingCoordinator
+	sealingWorkers             sync.WaitGroup
+	sealingBusyRetryDelay      time.Duration
+	warmOnce                   sync.Once
+	warm                       *historyWarmCoordinator
+	warmReflinkMinFreeOverride uint64
+	warmCloneProbe             func(context.Context, *backupstore.Store) (bool, error)
+	backupGenerations          *generationStore
+	backupJobRecords           *backupJobStore
+	backupCheckResults         map[string]backupCheckResult
+	backupChecks               map[string]*backupCheckRun
+	backupJobs                 map[string]*backupJob
+	backupHolds                map[string]backupHold
+	checkInProgress            map[string]bool // 跟踪正在检查备份条件的设备
+	deviceOperationStates      map[string]deviceOperationState
+	pairingCheckSequence       uint64
+	backupProgress             map[string]backupProgress
+	backupProgressBroadcast    map[string]time.Time
 	// currentSizes 缓存历史未开启时的当前备份集大小，测量在后台进行（见 backup_current_size.go）。
 	currentSizes            backupCurrentSizeCache
 	notificationManager     *notificationManager // 通知管理器
@@ -278,6 +282,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		sealingInProgress:            make(map[string]bool),
 		historyReviewInProgress:      make(map[string]bool),
 		sealing:                      newSealingCoordinator(),
+		warm:                         newHistoryWarmCoordinator(),
 		backupCheckResults:           make(map[string]backupCheckResult),
 		backupChecks:                 make(map[string]*backupCheckRun),
 		backupJobs:                   make(map[string]*backupJob),
