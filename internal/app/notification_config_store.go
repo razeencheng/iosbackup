@@ -34,8 +34,9 @@ func newNotificationConfigStore(path string, secrets secretStore) *notificationC
 
 func defaultNotificationRules() map[string][]string {
 	return map[string][]string{
-		string(notificationBackupStart): {}, string(notificationBackupSuccess): {},
-		string(notificationBackupFailed): {}, string(notificationDeviceOnline): {},
+		string(notificationBackupStart): {}, string(notificationBackupWaitingAuthorization): {},
+		string(notificationBackupSuccess): {},
+		string(notificationBackupFailed):  {}, string(notificationDeviceOnline): {},
 		string(notificationDeviceOffline): {}, string(notificationSystemError): {},
 		string(notificationpkg.BackupCheckAttention): {}, string(notificationpkg.BackupHistoryAttention): {},
 	}
@@ -378,6 +379,7 @@ func (s *notificationConfigStore) loadAndMigrateLocked() (*notificationConfig, e
 		_, checkPresent := envelope.Config.NotificationRules[string(notificationpkg.BackupCheckAttention)]
 		_, historyPresent := envelope.Config.NotificationRules[string(notificationpkg.BackupHistoryAttention)]
 		normalizeNotificationConfig(&envelope.Config)
+		// 不因新增 backup_waiting_authorization 键而静默改写磁盘配置，保证升级后直接回滚 v1.6.1 时原有通知继续生效。
 		if !checkPresent || !historyPresent {
 			if err := s.writeLocked(&envelope.Config); err != nil {
 				return nil, err
@@ -674,12 +676,52 @@ func (s *notificationConfigStore) getSecret(key string) (string, error) {
 }
 
 func (s *notificationConfigStore) writeLocked(cfg *notificationConfig) error {
-	envelope := notificationConfigEnvelope{SchemaVersion: notificationConfigSchemaVersion, Config: *cfg}
+	diskCfg := stripDefaultWaitingAuthorizationForDisk(cfg)
+	envelope := notificationConfigEnvelope{SchemaVersion: notificationConfigSchemaVersion, Config: diskCfg}
 	data, err := json.MarshalIndent(envelope, "", "  ")
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(s.path, data, 0600)
+}
+
+// stripDefaultWaitingAuthorizationForDisk 在落盘副本中剥离与默认继承等价的 backup_waiting_authorization 键与空模板，
+// 避免未显式定制授权提醒的用户在保存任意设置或触发旧配置迁移后，回滚 v1.6.1 时因未知事件名导致全部通知初始化失败。
+func stripDefaultWaitingAuthorizationForDisk(cfg *notificationConfig) notificationConfig {
+	diskCfg := *cfg
+	authKey := string(notificationBackupWaitingAuthorization)
+	if cfg.NotificationTemplates != nil {
+		diskCfg.NotificationTemplates = notificationpkg.CloneStringMap(cfg.NotificationTemplates)
+		if tmpl, ok := diskCfg.NotificationTemplates[authKey]; ok && tmpl == "" {
+			delete(diskCfg.NotificationTemplates, authKey)
+		}
+	}
+	if cfg.NotificationRules != nil {
+		diskCfg.NotificationRules = notificationpkg.CloneRules(cfg.NotificationRules)
+		if cur, ok := diskCfg.NotificationRules[authKey]; ok {
+			withoutAuth := notificationpkg.CloneRules(diskCfg.NotificationRules)
+			delete(withoutAuth, authKey)
+			inherited := notificationpkg.MigrateBackupOutcomeRules(withoutAuth)[authKey]
+			if sameNotificationRuleTargets(cur, inherited) {
+				delete(diskCfg.NotificationRules, authKey)
+			} else if len(cur) == 0 {
+				diskCfg.NotificationRules[authKey] = []string{}
+			}
+		}
+	}
+	return diskCfg
+}
+
+func sameNotificationRuleTargets(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func notificationSecretKey(kind, name, field string) string {

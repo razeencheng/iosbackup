@@ -958,6 +958,12 @@ func hookStatusEntry(device deviceStatusDTO, locale string) map[string]any {
 		if device.BackupProgress.OverallPercent != nil {
 			progress["percent"] = *device.BackupProgress.OverallPercent
 		}
+		if device.BackupProgress.Local != nil {
+			progress["local"] = device.BackupProgress.Local
+			if device.BackupProgress.Local.ETASeconds != nil {
+				progress["eta_seconds"] = *device.BackupProgress.Local.ETASeconds
+			}
+		}
 		entry["progress"] = progress
 	}
 	if device.LastBackupErrorCode != "" {

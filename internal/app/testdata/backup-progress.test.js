@@ -218,11 +218,59 @@ assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),null);
 assert.equal(guideUI.get('backupProgressValue').hidden,true);
 assert.equal(guideUI.get('backupMotion').hidden,true);
 assert.equal(guideUI.get('backupCurrentFile').hidden,true);
+
+// 9) Waiting authorization takes precedence even when completed local snapshot is retained, and ETA renders in local copying.
+app.api.setLocale('en');
+render({state:'preparing',phase:'local_copying',local:{phase:'copying',mode:'clone',bytes:500000000,total_bytes:1000000000,totals_known:true,eta_seconds:135}},{backup_job_id:'job-eta'});
+assert.ok(ui.get('bkprogress-activity-A').textContent.includes('~2m 15s left'),'local copying shows formatted ETA');
+
+// 9a) Stopping during local copying hides ETA while keeping copied bytes and percentage.
+render({state:'preparing',phase:'local_copying',local:{phase:'copying',mode:'copy',bytes:500000000,total_bytes:1000000000,totals_known:true,eta_seconds:135}},{backup_job_id:'job-eta',backup_state:'stopping'});
+assert.ok(!ui.get('bkprogress-activity-A').textContent.includes('~2m 15s left'),'stopping must hide local copy ETA');
+assert.ok(ui.get('bkprogress-activity-A').textContent.includes('500 MB / 1 GB'),'stopping keeps copied bytes');
+
+// 9b) Slow-path verifying keeps indeterminate progress (no 100% -> 0% drop).
+render({state:'preparing',phase:'local_verifying',local:{phase:'verifying',mode:'copy',scanned_files:10,total_files:100,totals_known:true}},{backup_job_id:'job-eta'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'local-verifying');
+assert.equal(ui.get('bkprogress-value-A').textContent,'','verifying must not drop bar from 100% to 0%');
+
+// 9c) Post-copy connect phase (state=preparing, phase=preparing, local.phase=completed) shows phone preparing, not local-completed.
+render({state:'preparing',phase:'preparing',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backup_job_id:'job-eta'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'preparing');
+
+// 9d) Stopping or failing after local copy completed must NOT attribute failure/stop to local preparation.
+render({state:'running',phase:'waiting_authorization',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backup_job_id:'job-eta',backup_state:'stopping'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'stopping');
+assert.equal(ui.get('bkprogress-subtitle-A').textContent,catalogs.en['progress.overallSubtitle'],'stopping phone auth must use overallSubtitle');
+render({state:'failed',phase:'failed',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backing_up:false,backup_job_id:'job-eta',backup_state:'failed',last_backup_error_code:'backup_stalled'});
+assert.equal(ui.get('bkprogress-subtitle-A').textContent,catalogs.en['progress.endedOverallSubtitle'],'auth timeout failure must use endedOverallSubtitle, not endedLocalSubtitle');
+
+render({state:'running',phase:'waiting_authorization',last_activity_at:'2026-12-19T12:00:00Z',local:{phase:'completed',mode:'clone',bytes:1000000000,total_bytes:1000000000,totals_known:true}},{backup_job_id:'job-eta'});
+assert.equal(ui.get('bkbar-A').getAttribute('data-progress-mode'),'waiting-authorization','running waiting_authorization must take precedence over local-completed');
+assert.ok(ui.get('bkprogress-activity-A').textContent.startsWith(catalogs.en['progress.lastActivity']),'waiting_authorization with timestamp must not fall back to progress.noActivity');
 assert.equal(guideUI.get('backupProgressMeta').hidden,true);
 assert.equal(guideUI.get('backupSuccess').hidden,false);
 
 pushGuide({...guideBase,backup_job_id:'job-2',backup_state:'running',backup_progress:{state:'running',phase:'receiving',overall_percent:12}});
 assert.equal(guideUI.get('backupBox').getAttribute('data-progress-mode'),'overall-only');
+
+// 10) Device-set change deferred by busyUI still updates 🔐 auth window title and survives locale switch.
+app.api.setLocale('en');
+app.context.document.title=catalogs.en['page.console'];
+render({state:'running',phase:'waiting_authorization'},{backup_job_id:'job-auth-title',backup_state:'running',backing_up:true});
+assert.equal(app.context.document.title,'🔐 '+catalogs.en['page.console'],'auth waiting sets 🔐 prefix');
+vm.runInContext('busyUI=function(){return true;};',app.context);
+const deviceADone={...base,udid:'A',backing_up:false,backup_state:'succeeded',backup_progress:{state:'completed',phase:'completed',overall_percent:100}};
+const deviceB={...base,udid:'B',name:'iPad',backing_up:false,backup_state:'idle',backup_progress:null};
+vm.runInContext('applyStatus('+JSON.stringify({devices:[deviceADone,deviceB],backup_in_progress:0,timezone:'Asia/Shanghai'})+')',app.context);
+assert.equal(app.context.document.title,catalogs.en['page.console'],'setChanged clearing auth must remove 🔐 immediately');
+app.api.setLocale('zh-CN');
+assert.equal(app.context.document.title,catalogs['zh-CN']['page.console'],'locale switch during pendingReload keeps cleared title');
+const deviceBAuth={...deviceB,backing_up:true,backup_state:'running',backup_progress:{state:'running',phase:'waiting_authorization'}};
+vm.runInContext('applyStatus('+JSON.stringify({devices:[deviceADone,deviceBAuth],backup_in_progress:1,timezone:'Asia/Shanghai'})+')',app.context);
+assert.equal(app.context.document.title,'🔐 '+catalogs['zh-CN']['page.console'],'setChanged with new device awaiting auth adds 🔐 immediately');
+app.api.setLocale('en');
+assert.equal(app.context.document.title,'🔐 '+catalogs.en['page.console'],'locale switch during pendingReload preserves 🔐 on newly added device');
 assert.equal(guideUI.get('backupCurrentFile').hidden,true,'next backup starts without stale file progress row');
 assert.equal(guideUI.get('backupProgressValue').textContent,'12%');
 console.log('onboarding wizard step 4 displays shared backup progress, current file, activity time, and locale updates');

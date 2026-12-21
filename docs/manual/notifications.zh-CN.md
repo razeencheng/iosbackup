@@ -61,6 +61,7 @@
 | 事件 | 触发范围 |
 |---|---|
 | `backup_start` | 条件检查通过，即将运行备份命令。 |
+| `backup_waiting_authorization` | 设备正在等待输入锁屏密码或确认信任（每次备份任务至多提醒一次）。Bark 渠道中手动备份使用 `timeSensitive`、自动备份使用 `active`（分组 `iosbackup-auth`）。 |
 | `backup_success` | 执行成功且最终检查没有需要关注的异常；不等于真机恢复验证。 |
 | `backup_failed` | 已准入的备份任务失败；用户主动停止不发送失败通知。 |
 | `backup_check_attention` | 执行成功但自动轻量检查发现问题或未完成。 |
@@ -83,7 +84,7 @@
 
 ## 正文模板
 
-每种事件可配置一份正文模板，留空使用内建默认值。支持 `${title}`（内建标题）、`${content}`（原正文）、`${device_name}`、`${device_udid}`、`${timestamp}`（部署时区时间 RFC 3339）、`${type}`、`${level}`、`${reason}`（本地化失败原因）、`${diagnostics}`（可用时提供原始诊断详情）。未知变量会被拒绝；并非所有事件都含设备信息或失败原因。
+每种事件可配置一份正文模板，留空使用内建默认值。支持 `${title}`（内建标题）、`${content}`（原正文）、`${device_name}`、`${device_udid}`、`${timestamp}`（部署时区时间 RFC 3339）、`${type}`、`${level}`、`${timeout}`（`backup_waiting_authorization` 使用的本地化授权超时期限 `IOSBK_BACKUP_AUTHORIZATION_TIMEOUT`）、`${reason}`（本地化失败原因）、`${diagnostics}`（可用时提供原始诊断详情）。未知变量会被拒绝；并非所有事件都含设备信息或失败原因。
 
 ```text
 [${type}] ${device_name}
@@ -142,4 +143,4 @@ docker compose logs --tail=200 iosbackup
 
 开始通知保持独立。备份执行及有时限的自动检查结束后，每个选中渠道只发送一份最终摘要，分别列出执行、检查和历史保存结果。执行成功但检查发现问题或无法完成时使用 `backup_check_attention`；历史发布或清理失败时使用 `backup_history_attention`，任务记录本身不会生成历史恢复点。有异常时按实际异常且已启用的规则选择渠道，关闭异常规则不会退回发送成功通知。规则重叠时按执行失败、检查需关注、历史保存异常的优先级选择该渠道模板，默认正文包含所有结果。通知保持尽力发送，重启后不盲目补发结果不明的发送；手动检查不通知，用户主动停止不发送备份失败通知。
 
-升级时，仅缺失的 `backup_check_attention`、`backup_history_attention` 规则会一次性继承原 `backup_failed` 渠道并保存。明确为空数组的规则仍保持关闭，两项规则可分别编辑。最终结果模板还支持 `${execution_result}`、`${check_result}`、`${history_result}`，模板留空则使用所选通知语言。
+升级时，仅缺失的 `backup_check_attention`、`backup_history_attention` 规则会一次性继承原 `backup_failed` 渠道并保存。缺失的 `backup_waiting_authorization` 仅在内存中继承 `backup_failed`，不会静默改写 `notification_configs.json`（未自定义授权规则时保存其他通知设置仍保持与 v1.6.1 的回滚兼容；若曾显式修改过授权规则，降级前请先恢复默认）。明确为空数组的规则仍保持关闭，各项规则可分别编辑。最终结果模板还支持 `${execution_result}`、`${check_result}`、`${history_result}`，模板留空则使用所选通知语言。

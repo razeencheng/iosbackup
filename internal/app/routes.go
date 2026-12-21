@@ -1334,6 +1334,16 @@ func (app *application) handleNotificationTest(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, i18n.NotificationTypeUnsupported)
 		return
 	}
+	if message.Type == notificationBackupWaitingAuthorization && app.runtimeConfig.BackupAuthorizationTimeout > 0 {
+		secs := int64(app.runtimeConfig.BackupAuthorizationTimeout / time.Second)
+		if secs == 0 {
+			secs = 1
+		}
+		if message.Params == nil {
+			message.Params = map[string]string{}
+		}
+		message.Params["timeout_seconds"] = fmt.Sprintf("%d", secs)
+	}
 
 	// 测试发送必须等待真实结果，不能把“已入队/零通知器”回报成已送达。
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)

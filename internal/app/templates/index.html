@@ -1777,6 +1777,7 @@ function clearDirty(udid){
 /* ============== live updates via SSE (no full reload) ============== */
 let autoRefreshEnabled=true, backingCount=0, es=null, pendingReload=false;
 const latestDeviceStatuses={};
+var latestAuthDevices=null;
 const latestPairingStatuses={};
 function connectSSE(){
   if(!autoRefreshEnabled) return;
@@ -1864,7 +1865,10 @@ function applyStatus(snap){
   var dom=currentCardUdids();
   var udids=(snap.devices||[]).map(function(d){return d.udid;});
   var setChanged = dom.size!==udids.length || udids.some(function(u){return !dom.has(u);});
+  latestAuthDevices=Array.isArray(snap.devices)?snap.devices:[];
+  syncAuthWindowTitle();
   if(setChanged){ pendingReload=true; maybeReload(); return; }
+  latestAuthDevices=null;
   (snap.devices||[]).forEach(patchDevice);
   backingCount = snap.backup_in_progress||0;
   updateAutoText();
@@ -1943,6 +1947,7 @@ function renderBackupProgress(d){
 
   var view=IOSBKBackupProgress.resolve(d,progress,panel);
   var mode=view.mode, copy=view.copy, terminal=view.terminal, overall=view.overall;
+  var prevMode=panel.getAttribute('data-progress-mode');
   panel.classList.toggle('hidden',!running && (d.backing_up || !terminal)); setLiveAttribute(panel,'data-progress-mode',mode);
   setLiveAttribute(panel,'data-progress-terminal',terminal?'true':null);
   if(mode==='stopped'&&d.auto_backup_hold&&overall===null)panel.classList.add('hidden');
@@ -1956,7 +1961,14 @@ function renderBackupProgress(d){
   setLiveAttribute(track,'aria-hidden',hideTrack?'true':null);
   track.classList.toggle('indeterminate',view.indeterminate);
   setLiveAttribute(track,'aria-valuenow',overall===null?null:String(overall));
-  var width=overall===null?(view.indeterminate?'':'0%'):overall+'%';if(fill.style.width!==width)fill.style.width=width;
+  var width=overall===null?(view.indeterminate?'':'0%'):overall+'%';
+  if(fill.style.width!==width){
+    if(overall===null && prevMode && prevMode.indexOf('local-')===0){
+      fill.style.transition='none';fill.style.width=width;void fill.offsetWidth;fill.style.transition='';
+    } else {
+      fill.style.width=width;
+    }
+  }
 
   var current=document.getElementById('bkprogress-current-'+u), currentValue=document.getElementById('bkprogress-current-value-'+u);
   current.classList.toggle('hidden',!view.showFile);
@@ -1971,7 +1983,17 @@ function renderBackupProgress(d){
   activity.classList.toggle('hidden',terminal&&!view.hasActivity);
   setLiveAttribute(statusIcon,'href','/static/ui-icons.svg#icon-'+copy.icon);
 }
-function rerenderBackupProgress(){ Object.keys(latestDeviceStatuses).forEach(function(udid){ renderBackupProgress(latestDeviceStatuses[udid]); }); }
+function rerenderBackupProgress(){ Object.keys(latestDeviceStatuses).forEach(function(udid){ renderBackupProgress(latestDeviceStatuses[udid]); }); syncAuthWindowTitle(); }
+function syncAuthWindowTitle(){
+  if(typeof document==='undefined'||!document.title) return;
+  var baseTitle=(window.IOSBKI18n&&typeof IOSBKI18n.has==='function'&&IOSBKI18n.has('page.console'))?tr('page.console'):document.title.replace(/^🔐\s*/,'');
+  var devices=latestAuthDevices || Object.keys(latestDeviceStatuses).map(function(udid){return latestDeviceStatuses[udid];});
+  var waiting=devices.some(function(dev){
+    return dev && dev.backing_up && dev.backup_state!=='stopping' && dev.backup_state!=='stopped' && dev.backup_progress && IOSBKBackupProgress.mode(dev.backup_progress)==='waiting-authorization';
+  });
+  var want=waiting ? ('🔐 '+baseTitle) : baseTitle;
+  if(document.title!==want) document.title=want;
+}
 function patchDevice(d){
   if(window.IOSBKChecks)window.IOSBKChecks.render(d);
   renderPairingResult(d);
@@ -1989,6 +2011,7 @@ function patchDevice(d){
   var offlineHelp=document.getElementById('offlineHelp-'+u); if(offlineHelp) offlineHelp.classList.toggle('hidden',d.conn!=='offline');
   var lb=document.getElementById('lastbackup-'+u); if(lb){ var lbValue=d.last_backup_at||d.last_backup; if(lbValue){ renderLastBackup(lb,lbValue); } else { setLiveText(lb,tr('device.never'));setLiveAttribute(lb,'data-i18n','device.never'); } }
   renderBackupProgress(d);
+  syncAuthWindowTitle();
   renderBackupControl(d);
   if(window.IOSBKHistory&&window.IOSBKHistory.syncSealing)window.IOSBKHistory.syncSealing(u,d.sealing_operation);
   if(backupStopTarget&&backupStopTarget.udid===u)renderStopBackupDialog();

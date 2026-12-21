@@ -219,7 +219,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 				lastActivityAt = app.inDeploymentTime(progress.LastActivityAt).Format(time.RFC3339)
 			}
 			progressDTO = &backupProgressDTO{
-				Local:              progress.Local,
+				Local:              snapshotLocalProgress(progress.Local, app.nowTime(), operationState.BackupState),
 				LastActivityAt:     lastActivityAt,
 				State:              string(progress.State),
 				Phase:              progress.Phase,
