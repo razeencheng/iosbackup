@@ -214,8 +214,12 @@ func VerifyCBCStream(
 			_, _ = ptHasher.Write(p)
 		}
 		if opts.PlaintextSink != nil {
-			if _, err := opts.PlaintextSink.Write(p); err != nil {
+			n, err := opts.PlaintextSink.Write(p)
+			if err != nil {
 				return err
+			}
+			if n != len(p) {
+				return io.ErrShortWrite
 			}
 		}
 		res.PlaintextBytes += int64(len(p))
@@ -282,11 +286,11 @@ func VerifyCBCStream(
 	if err := ctx.Err(); err != nil {
 		return StreamVerifyResult{}, err
 	}
-	if carryLen != 0 {
-		return StreamVerifyResult{}, fmt.Errorf("%w: trailing %d unaligned bytes", ErrInvalidCiphertextSize, carryLen)
-	}
 	if expectedCipherSize >= 0 && res.CiphertextBytes != expectedCipherSize {
 		return StreamVerifyResult{}, fmt.Errorf("%w: read %d of %d bytes", ErrTruncatedCiphertext, res.CiphertextBytes, expectedCipherSize)
+	}
+	if carryLen != 0 {
+		return StreamVerifyResult{}, fmt.Errorf("%w: trailing %d unaligned bytes", ErrInvalidCiphertextSize, carryLen)
 	}
 
 	if opts.PaddingMode == CBCPaddingPKCS7 {

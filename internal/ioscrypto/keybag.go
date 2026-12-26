@@ -611,6 +611,9 @@ func UnlockKeybag(ctx context.Context, bag *Keybag, password []byte) (*UnlockedK
 	if len(password) == 0 {
 		return nil, ErrEmptyPassword
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	passcodeKey, err := DerivePasscodeKey(ctx, bag, password)
 	if err != nil {
 		return nil, err

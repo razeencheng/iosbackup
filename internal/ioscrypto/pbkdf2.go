@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"strings"
 )
 
 const (
@@ -60,7 +61,19 @@ func PBKDF2Key(ctx context.Context, h func() hash.Hash, password, salt []byte, i
 		return nil, errors.New("ioscrypto: PBKDF2 key length must be positive")
 	}
 
-	prf := hmac.New(h, password)
+	if fips140OnlyEnforced() {
+		if keyLen < 112/8 {
+			return nil, errors.New("ioscrypto: PBKDF2 key length shorter than 112 bits is not allowed in FIPS 140-only mode")
+		}
+		if len(salt) < 128/8 {
+			return nil, errors.New("ioscrypto: PBKDF2 salt shorter than 128 bits is not allowed in FIPS 140-only mode")
+		}
+	}
+
+	prf, err := newHMACSafe(h, password)
+	if err != nil {
+		return nil, err
+	}
 	hashLen := prf.Size()
 	if hashLen <= 0 {
 		return nil, errors.New("ioscrypto: invalid hash output size")
@@ -84,14 +97,14 @@ func PBKDF2Key(ctx context.Context, h func() hash.Hash, password, salt []byte, i
 	}()
 
 	var beBlock [4]byte
-	for block := uint32(1); block <= uint32(numBlocks); block++ {
+	for block := int64(1); block <= numBlocks; block++ {
 		if err := ctx.Err(); err != nil {
 			clear(dk)
 			return nil, err
 		}
 		prf.Reset()
 		_, _ = prf.Write(salt)
-		binary.BigEndian.PutUint32(beBlock[:], block)
+		binary.BigEndian.PutUint32(beBlock[:], uint32(block))
 		_, _ = prf.Write(beBlock[:])
 		u = prf.Sum(u[:0])
 		copy(t, u)
@@ -120,6 +133,22 @@ func PBKDF2Key(ctx context.Context, h func() hash.Hash, password, salt []byte, i
 	// Clear any trailing bytes beyond keyLen before returning the sliced prefix.
 	clear(dk[keyLen:])
 	return dk[:keyLen], nil
+}
+
+// newHMACSafe constructs an HMAC instance and converts Go's FIPS 140-only mode panics
+// (such as SHA-1 or keys shorter than 112 bits under GODEBUG=fips140=only) into an explicit
+// error, matching crypto/pbkdf2.Key's error semantics without panicking.
+func newHMACSafe(h func() hash.Hash, key []byte) (prf hash.Hash, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if msg, ok := r.(string); ok && strings.HasPrefix(msg, "crypto/hmac:") {
+				err = fmt.Errorf("ioscrypto: %s", msg)
+				return
+			}
+			panic(r)
+		}
+	}()
+	return hmac.New(h, key), nil
 }
 
 // DerivePasscodeKey derives the 32-byte keybag passcode key for bag from password.

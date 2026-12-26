@@ -453,9 +453,20 @@ func TestVerifyCBCStreamPrimitives(t *testing.T) {
 		t.Fatalf("OneByteReader 16B empty: res=%+v err=%v", resEmpty, err)
 	}
 
-	// Truncation detection against expectedCipherSize.
+	// Truncation detection against expectedCipherSize (both block-aligned and non-block-aligned).
 	if _, err := VerifyCBCStream(context.Background(), bytes.NewReader(ct[:len(ct)-16]), int64(len(ct)), key, StreamVerifyOptions{}); !errors.Is(err, ErrTruncatedCiphertext) {
-		t.Fatalf("truncated stream err=%v, want ErrTruncatedCiphertext", err)
+		t.Fatalf("block-aligned truncated stream err=%v, want ErrTruncatedCiphertext", err)
+	}
+	if _, err := VerifyCBCStream(context.Background(), bytes.NewReader(ct[:len(ct)-1]), int64(len(ct)), key, StreamVerifyOptions{}); !errors.Is(err, ErrTruncatedCiphertext) {
+		t.Fatalf("non-block-aligned truncated stream err=%v, want ErrTruncatedCiphertext", err)
+	}
+
+	// Short-writing PlaintextSink with nil error MUST return io.ErrShortWrite.
+	shortCT := encryptPKCS7CBC(t, key, bytes.Repeat([]byte{'A'}, 16))
+	if _, err := VerifyCBCStream(context.Background(), bytes.NewReader(shortCT), int64(len(shortCT)), key, StreamVerifyOptions{
+		PlaintextSink: shortWriter{limit: 15},
+	}); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short-writing sink err=%v, want io.ErrShortWrite", err)
 	}
 
 	// Cancellation detection.
@@ -464,4 +475,44 @@ func TestVerifyCBCStreamPrimitives(t *testing.T) {
 	if _, err := VerifyCBCStream(ctx, bytes.NewReader(ct), int64(len(ct)), key, StreamVerifyOptions{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled stream err=%v, want context.Canceled", err)
 	}
+}
+
+type shortWriter struct{ limit int }
+
+func (w shortWriter) Write(p []byte) (int, error) {
+	if len(p) > w.limit {
+		return w.limit, nil
+	}
+	return len(p), nil
+}
+
+func BenchmarkCBCReaderAtSmallReads(b *testing.B) {
+	var key [32]byte
+	key[0] = 0x77
+	plain := make([]byte, 64*1024)
+	ct := encryptPKCS7CBC(b, key, plain)
+	cbc, err := NewCBCReaderAt(bytes.NewReader(ct), int64(len(ct)), key)
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	b.Run("1B", func(b *testing.B) {
+		var dst [1]byte
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if _, err := cbc.ReadAt(dst[:], 31); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("4KiB", func(b *testing.B) {
+		dst := make([]byte, 4096)
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if _, err := cbc.ReadAt(dst, 4096); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // CBCPaddingMode selects how the final AES-256-CBC block is interpreted.
@@ -29,9 +30,19 @@ type CBCOptions struct {
 }
 
 const (
+	cbcTinyReadMaxCipher  = 128
 	cbcSmallReadMaxCipher = 4096
 	cbcChunkCipherBytes   = 32 << 10
 )
+
+// cbcSmallBufPool reuses 4 KiB + 16B scratch buffers for small random reads (such as SQLite
+// 4 KiB pages) so ReadAt avoids repeatedly allocating 4 KiB buffers on the heap. Every buffer
+// is cleared via clear() before being returned to the pool.
+var cbcSmallBufPool = sync.Pool{
+	New: func() any {
+		return new([aes.BlockSize + cbcSmallReadMaxCipher]byte)
+	},
+}
 
 // CBCReaderAt provides O(1) random-access AES-256-CBC decryption (zero 16-byte IV for block 0;
 // ciphertext block k-1 as IV for block k) over an underlying io.ReaderAt.
@@ -180,28 +191,43 @@ func (c *CBCReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	endCipher := (lastBlock + 1) * aes.BlockSize
 	totalCipher := endCipher - startCipher
 
-	// Fast path for small reads (including 4 KiB SQLite pages and Range probes):
-	// single stack-allocated buffer and single underlying ReadAt call.
+	// Fast path for small reads (including 1-byte Range probes and 4 KiB SQLite pages):
+	// tiny reads allocate only the exact required bytes; larger reads up to 4 KiB reuse
+	// a cleared pooled buffer, executing in a single underlying ReadAt call.
 	if totalCipher <= cbcSmallReadMaxCipher {
-		var stackBuf [aes.BlockSize + cbcSmallReadMaxCipher]byte
-		defer clear(stackBuf[:])
+		readLen := int(totalCipher)
+		if firstBlock > 0 {
+			readLen += aes.BlockSize
+		}
+
+		var work []byte
+		if readLen <= cbcTinyReadMaxCipher {
+			work = make([]byte, readLen)
+			defer clear(work)
+		} else {
+			pooled := cbcSmallBufPool.Get().(*[aes.BlockSize + cbcSmallReadMaxCipher]byte)
+			work = pooled[:readLen]
+			defer func() {
+				clear(work)
+				cbcSmallBufPool.Put(pooled)
+			}()
+		}
 
 		var iv [aes.BlockSize]byte
 		defer clear(iv[:])
 
 		var ct []byte
 		if firstBlock == 0 {
-			ct = stackBuf[:int(totalCipher)]
+			ct = work
 			if err := readExactAt(c.r, ct, 0); err != nil {
 				return 0, err
 			}
 		} else {
-			readSlice := stackBuf[:aes.BlockSize+int(totalCipher)]
-			if err := readExactAt(c.r, readSlice, startCipher-aes.BlockSize); err != nil {
+			if err := readExactAt(c.r, work, startCipher-aes.BlockSize); err != nil {
 				return 0, err
 			}
-			copy(iv[:], readSlice[:aes.BlockSize])
-			ct = readSlice[aes.BlockSize:]
+			copy(iv[:], work[:aes.BlockSize])
+			ct = work[aes.BlockSize:]
 		}
 
 		mode := cipher.NewCBCDecrypter(c.block, iv[:])

@@ -503,3 +503,25 @@ func TestStrictKeybagMatchesLegacyIdentityAndFailClosedSemantics(t *testing.T) {
 	}
 	_ = specsB
 }
+
+func TestUnlockKeybagNilContextDoesNotPanic(t *testing.T) {
+	salt := bytes.Repeat([]byte{0x12}, 20)
+	dpsl := bytes.Repeat([]byte{0x34}, 20)
+	raw, _ := buildSyntheticKeybag(t, 1, "pw", salt, dpsl, 2, 2, nil, []testClassSpec{
+		{class: 1, wrap: WrapPasscode, ktyp: KeyTypeAES, plainKey: bytes.Repeat([]byte{0xaa}, 32)},
+	})
+	bag, err := ParseKeybag(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Passing nil context must match VerifyPassword/PBKDF2Key/VerifyCBCStream and never panic.
+	//nolint:staticcheck // intentionally testing nil context handling
+	unlocked, err := UnlockKeybag(nil, bag, []byte("pw"))
+	if err != nil {
+		t.Fatalf("UnlockKeybag(nil, ...) failed: %v", err)
+	}
+	defer unlocked.Zeroize()
+	if len(unlocked.ClassKeys) != 1 {
+		t.Fatalf("expected 1 class key, got %d", len(unlocked.ClassKeys))
+	}
+}
