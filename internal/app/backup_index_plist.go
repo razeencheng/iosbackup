@@ -326,11 +326,18 @@ func normalizeBinaryPlistValue(ctx context.Context, value any, depth int, remain
 	case bool, string, []byte, int64, uint64, float64:
 		return v, nil
 	case time.Time:
-		if y := v.Year(); y < 0 || y > 9999 {
-			return nil, fmt.Errorf("%w: date year %d outside RFC3339 range [0,9999]", bplist.ErrNonFiniteFloat, y)
+		// Require dates to stay within RFC 3339 / JSON-serializable years [0000, 9999]
+		// across all valid IANA timezones (UTC-14..UTC+14, including Asia/Shanghai).
+		if v.Add(-14*time.Hour).Year() < 0 || v.Add(14*time.Hour).Year() > 9999 {
+			return nil, fmt.Errorf("%w: date %v outside RFC3339 timezone-safe year range", bplist.ErrNonFiniteFloat, v)
 		}
 		return v, nil
 	case bplist.UID:
+		// Expanding CF$UID into {"CF$UID": int} adds a child integer node at depth+1;
+		// enforce the same depth <= 32 limit as the XML parser.
+		if depth+1 > 32 {
+			return nil, bplist.ErrDepthLimitExceeded
+		}
 		if *remaining < uidMapAllocCost {
 			return nil, fmt.Errorf("%w: CF$UID normalization exceeds memory budget", bplist.ErrSizeLimitExceeded)
 		}

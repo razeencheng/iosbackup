@@ -232,6 +232,7 @@ type decodeState struct {
 	stringBytes  int64
 	allocBytes   int64
 	visiting     map[objIndex]bool
+	chunkBuf     []byte // Lazily allocated, reused across ASCII and UTF-16BE reads within one decode
 }
 
 func newDecodeState(lim Limits) *decodeState {
@@ -239,6 +240,20 @@ func newDecodeState(lim Limits) *decodeState {
 		limits:   lim,
 		visiting: make(map[objIndex]bool, 16),
 	}
+}
+
+func (s *decodeState) getChunkBuf(need int) ([]byte, error) {
+	if need > utf16ChunkUnits*2 {
+		need = utf16ChunkUnits * 2
+	}
+	if len(s.chunkBuf) < need {
+		delta := uint64(need - len(s.chunkBuf))
+		if err := s.chargeAlloc(delta); err != nil {
+			return nil, err
+		}
+		s.chunkBuf = make([]byte, need)
+	}
+	return s.chunkBuf[:need], nil
 }
 
 func (s *decodeState) stats() DecodeStats {
@@ -288,6 +303,14 @@ func (s *decodeState) chargeBlob(n uint64) error {
 		return err
 	}
 	s.blobBytes += int64(n)
+	return nil
+}
+
+func (s *decodeState) chargeStringBytesOnly(n uint64) error {
+	if n > uint64(s.limits.MaxStringBytes-s.stringBytes) {
+		return fmt.Errorf("%w: string bytes exceeded %d", ErrSizeLimitExceeded, s.limits.MaxStringBytes)
+	}
+	s.stringBytes += int64(n)
 	return nil
 }
 
@@ -577,7 +600,7 @@ func (d *Document) decodeObject(ctx context.Context, state *decodeState, idx obj
 		return d.decodeData(state, length, payloadOff, avail)
 
 	case 0x5:
-		return d.decodeASCIIString(state, length, payloadOff, avail)
+		return d.decodeASCIIString(ctx, state, length, payloadOff, avail)
 
 	case 0x6:
 		return d.decodeUTF16BEString(ctx, state, length, payloadOff, avail)
@@ -740,35 +763,57 @@ func (d *Document) decodeData(state *decodeState, length, payloadOff, avail uint
 	return out, nil
 }
 
-func (d *Document) decodeASCIIString(state *decodeState, length, payloadOff, avail uint64) (string, error) {
+func (d *Document) decodeASCIIString(ctx context.Context, state *decodeState, length, payloadOff, avail uint64) (string, error) {
 	if length > avail {
 		return "", fmt.Errorf("%w: truncated ASCII string (%d > %d)", ErrInvalidPlist, length, avail)
 	}
 	if length > uint64(math.MaxInt) {
 		return "", ErrSizeLimitExceeded
 	}
-	if err := state.chargeString(length); err != nil {
-		return "", err
-	}
 	if length == 0 {
 		return "", nil
 	}
-	buf := make([]byte, int(length))
-	if err := readExactAt(d.r, buf, int64(payloadOff)); err != nil {
+	if err := state.chargeString(length); err != nil {
 		return "", err
 	}
-	for _, b := range buf {
-		if b >= 0x80 {
-			return "", fmt.Errorf("%w: non-ASCII byte 0x%02x in 0x5x ASCII string", ErrInvalidPlist, b)
+	// Stream through state.chunkBuf into a pre-sized strings.Builder so the string is
+	// allocated once without a second []byte->string copy.
+	var out strings.Builder
+	out.Grow(int(length))
+	remaining := length
+	curOff := payloadOff
+	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
+		n := remaining
+		if n > utf16ChunkUnits*2 {
+			n = utf16ChunkUnits * 2
+		}
+		buf, err := state.getChunkBuf(int(n))
+		if err != nil {
+			return "", err
+		}
+		if err := readExactAt(d.r, buf, int64(curOff)); err != nil {
+			return "", err
+		}
+		for _, b := range buf {
+			if b >= 0x80 {
+				return "", fmt.Errorf("%w: non-ASCII byte 0x%02x in 0x5x ASCII string", ErrInvalidPlist, b)
+			}
+		}
+		_, _ = out.Write(buf)
+		curOff += n
+		remaining -= n
 	}
-	return string(buf), nil
+	return out.String(), nil
 }
 
-// decodeUTF16BEString stream-decodes UTF-16BE code units in fixed 4 KiB chunks so that
-// decoded UTF-8 byte growth is charged against MaxStringBytes/MaxAllocBytes BEFORE memory
-// is allocated for subsequent chunks. Valid surrogate pairs (including pairs straddling a
-// chunk boundary) decode to their Unicode scalar value; lone high or low surrogates become U+FFFD.
+// decodeUTF16BEString stream-decodes UTF-16BE code units through state.chunkBuf so short
+// strings reuse one shared read buffer and long strings charge both logical UTF-8 bytes and
+// actual strings.Builder growth allocations BEFORE memory is allocated.
+// Valid surrogate pairs (including pairs straddling a chunk boundary) decode to their Unicode
+// scalar value; lone high or low surrogates become U+FFFD.
 func (d *Document) decodeUTF16BEString(ctx context.Context, state *decodeState, codeUnits, payloadOff, avail uint64) (string, error) {
 	if codeUnits > avail/2 || codeUnits > uint64(math.MaxInt)/3 {
 		return "", fmt.Errorf("%w: UTF-16BE string length %d out of bounds", ErrInvalidPlist, codeUnits)
@@ -782,7 +827,6 @@ func (d *Document) decodeUTF16BEString(ctx context.Context, state *decodeState, 
 		return "", fmt.Errorf("%w: UTF-16BE string minimum length %d exceeds budget", ErrSizeLimitExceeded, codeUnits)
 	}
 
-	var chunkRaw [utf16ChunkUnits * 2]byte
 	var out strings.Builder
 	var pendingHigh uint16
 	hasPendingHigh := false
@@ -797,7 +841,10 @@ func (d *Document) decodeUTF16BEString(ctx context.Context, state *decodeState, 
 		if nUnits > utf16ChunkUnits {
 			nUnits = utf16ChunkUnits
 		}
-		rawSlice := chunkRaw[:nUnits*2]
+		rawSlice, err := state.getChunkBuf(int(nUnits * 2))
+		if err != nil {
+			return "", err
+		}
 		if err := readExactAt(d.r, rawSlice, int64(curOff)); err != nil {
 			return "", err
 		}
@@ -806,12 +853,20 @@ func (d *Document) decodeUTF16BEString(ctx context.Context, state *decodeState, 
 
 		// Pass 1: measure exact UTF-8 byte length of this chunk before growing strings.Builder.
 		chunkUTF8Bytes, nextHasHigh, nextHigh := measureUTF16BEChunk(rawSlice, hasPendingHigh, pendingHigh, remaining == 0)
-		if err := state.chargeString(uint64(chunkUTF8Bytes)); err != nil {
+		if err := state.chargeStringBytesOnly(uint64(chunkUTF8Bytes)); err != nil {
 			return "", err
+		}
+		// Account for the exact backing-slice allocation strings.Builder.Grow will perform
+		// (2*cap + n when growing, or n on initial allocation) BEFORE allocating.
+		if out.Cap()-out.Len() < chunkUTF8Bytes {
+			allocCost := uint64(2*out.Cap() + chunkUTF8Bytes)
+			if err := state.chargeAlloc(allocCost); err != nil {
+				return "", err
+			}
+			out.Grow(chunkUTF8Bytes)
 		}
 
 		// Pass 2: append decoded runes into strings.Builder.
-		out.Grow(chunkUTF8Bytes)
 		appendUTF16BEChunk(&out, rawSlice, hasPendingHigh, pendingHigh, remaining == 0)
 		hasPendingHigh = nextHasHigh
 		pendingHigh = nextHigh
@@ -1059,7 +1114,7 @@ func (d *Document) decodeStringObject(ctx context.Context, state *decodeState, i
 	avail := d.offsetTableOffset - payloadOff
 	switch marker >> 4 {
 	case 0x5:
-		return d.decodeASCIIString(state, length, payloadOff, avail)
+		return d.decodeASCIIString(ctx, state, length, payloadOff, avail)
 	case 0x6:
 		return d.decodeUTF16BEString(ctx, state, length, payloadOff, avail)
 	default:

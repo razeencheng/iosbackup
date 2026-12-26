@@ -25,13 +25,15 @@ const (
 //
 // The root object is always resolved via $top.root and never assumed to be $objects[1].
 type Archiver struct {
-	doc          *Document
-	state        *decodeState
-	rootUID      UID
-	objectsBase  uint64
-	objectsCount uint64
-	zeroIsNull   bool
-	visitingUIDs map[UID]bool
+	doc            *Document
+	state          *decodeState
+	archiveRootRef objIndex
+	objectsArrRef  objIndex
+	rootUID        UID
+	objectsBase    uint64
+	objectsCount   uint64
+	zeroIsNull     bool
+	visitingUIDs   map[UID]bool
 }
 
 // isPassthroughError reports errors whose exact identity must never be masked by
@@ -147,19 +149,33 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	}
 
 	a := &Archiver{
-		doc:          doc,
-		state:        state,
-		rootUID:      rootUID,
-		objectsBase:  objectsBase,
-		objectsCount: objectsCount,
-		visitingUIDs: make(map[UID]bool, 8),
+		doc:            doc,
+		state:          state,
+		archiveRootRef: doc.topObject,
+		objectsArrRef:  objectsRef,
+		rootUID:        rootUID,
+		objectsBase:    objectsBase,
+		objectsCount:   objectsCount,
+		visitingUIDs:   make(map[UID]bool, 8),
 	}
+
+	// Keep outer archive root and $objects array marked as active ancestors so any entry
+	// inside $objects referencing back to them is rejected with ErrCycleDetected.
+	state.visiting[doc.topObject] = true
+	state.visiting[objectsRef] = true
+	defer func() {
+		delete(state.visiting, doc.topObject)
+		delete(state.visiting, objectsRef)
+	}()
 
 	// Check lazily whether $objects[0] is the standard 5-character "$null" placeholder
 	// without materializing large non-null objects at index 0.
 	zeroObjRef, err := a.objectRefForUID(0)
 	if err != nil {
 		return nil, err
+	}
+	if state.visiting[zeroObjRef] {
+		return nil, fmt.Errorf("%w: $objects[0] references archive ancestor %d", ErrCycleDetected, zeroObjRef)
 	}
 	zeroOff, err := doc.readObjectOffset(zeroObjRef)
 	if err != nil {
@@ -252,6 +268,12 @@ func DecodeMBFile(ctx context.Context, blob []byte, lim Limits) (MBFileMeta, err
 
 // DecodeMBFileReaderAt lazily decodes an MBFile NSKeyedArchiver archive from an io.ReaderAt.
 func DecodeMBFileReaderAt(ctx context.Context, r io.ReaderAt, size int64, lim Limits) (MBFileMeta, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return MBFileMeta{}, err
+	}
 	if lim == (Limits{}) {
 		lim = DefaultMBFileLimits()
 	}
@@ -282,6 +304,15 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	}
 	a.visitingUIDs[a.rootUID] = true
 	defer delete(a.visitingUIDs, a.rootUID)
+
+	// Retain outer archive root and $objects array in bplist active-ancestor tracking
+	// so $objects entries pointing back to the envelope fail with ErrCycleDetected.
+	a.state.visiting[a.archiveRootRef] = true
+	a.state.visiting[a.objectsArrRef] = true
+	defer func() {
+		delete(a.state.visiting, a.archiveRootRef)
+		delete(a.state.visiting, a.objectsArrRef)
+	}()
 
 	rootObjRef, err := a.objectRefForUID(a.rootUID)
 	if err != nil {

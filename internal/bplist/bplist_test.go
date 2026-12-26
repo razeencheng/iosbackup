@@ -669,6 +669,48 @@ func TestBplistThreeByteWidthsASCIIValidationUTF16StreamingSkipCycleAndIOErrors(
 			t.Fatalf("IO error was masked: err=%v", err)
 		}
 	})
+
+	t.Run("many short UTF-16BE refs reuse chunk buffer without O(N*4KiB) allocations", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		s := b.add(encUTF16BE("中"))
+		refs := make([]int, 2000)
+		for i := range refs {
+			refs[i] = s
+		}
+		top := b.add(b.encArray(refs...))
+		raw := b.build(top)
+		doc, err := OpenBytes(raw, DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := doc.DecodeRoot(context.Background())
+		if err != nil {
+			t.Fatalf("DecodeRoot failed: %v", err)
+		}
+		if len(got.([]any)) != 2000 {
+			t.Fatalf("len=%d, want 2000", len(got.([]any)))
+		}
+	})
+
+	t.Run("UTF-16BE Builder growth allocations charged against MaxAllocBytes", func(t *testing.T) {
+		// 10,000 CJK units -> 30,000 UTF-8 bytes; strings.Builder growth allocates ~60 KiB cumulative.
+		cjk := make([]uint16, 10_000)
+		for i := range cjk {
+			cjk[i] = 0x4E2D
+		}
+		b := &rawBplistBuilder{}
+		top := b.add(encUTF16BERawUnits(cjk...))
+		lim := DefaultLimits()
+		lim.MaxStringBytes = 100_000
+		lim.MaxAllocBytes = 40_000 // > 30,000 logical string bytes, < cumulative Builder growth
+		doc, err := OpenBytes(b.build(top), lim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc.DecodeRoot(context.Background()); !errors.Is(err, ErrSizeLimitExceeded) {
+			t.Fatalf("Builder growth alloc bound err=%v, want ErrSizeLimitExceeded", err)
+		}
+	})
 }
 
 type failingReaderAt struct{ err error }

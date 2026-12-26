@@ -87,7 +87,13 @@ func (limit plistReadLimit) readPlist(ctx context.Context, root *os.Root, name s
 	if err != nil {
 		return nil, indexReadError(i18n.BackupIndexUnavailable, errBackupIndexUnavailable, err)
 	}
-	// 默认二进制 bplist00 路径通过有界 io.ReaderAt 随机访问解析，避免无条件 io.ReadAll 整文件读入；
+	if info.Size() > int64(limit) {
+		file.Close()
+		return nil, &plistLimitError{file: name, limit: limit}
+	}
+	// 默认二进制 bplist00 路径在遵守 IOSBK_PLIST_MAX_MIB 单文件上限的前提下（与文档、
+	// parseBackupPlist 及 backup_history_warmup.go 保持一致），通过有界 io.ReaderAt 随机访问解析，
+	// 避免无条件 io.ReadAll 整文件读入与 plistutil XML 膨胀；
 	// 显式 converter 注入钩子及 XML plist（含锁定版 idevicebackup2.c:2243 写出的 XML Info.plist）
 	// 保留原有有界读取路径。
 	if converter == nil && info.Size() >= int64(len("bplist00")) {
@@ -111,10 +117,6 @@ func (limit plistReadLimit) readPlist(ctx context.Context, root *os.Root, name s
 			}
 			return values, nil
 		}
-	}
-	if info.Size() > int64(limit) {
-		file.Close()
-		return nil, &plistLimitError{file: name, limit: limit}
 	}
 	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 	closeErr := file.Close()

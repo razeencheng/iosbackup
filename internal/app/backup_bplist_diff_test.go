@@ -84,7 +84,8 @@ func sbFloat(v float64) []byte {
 	return binary.BigEndian.AppendUint64([]byte{0x23}, math.Float64bits(v))
 }
 func sbDate(t time.Time) []byte {
-	return binary.BigEndian.AppendUint64([]byte{0x33}, math.Float64bits(t.Sub(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)).Seconds()))
+	secs := float64(t.Unix()-time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC).Unix()) + float64(t.Nanosecond())/1e9
+	return binary.BigEndian.AppendUint64([]byte{0x33}, math.Float64bits(secs))
 }
 func sbUID1(v uint8) []byte { return []byte{0x80, v} }
 func (b *synthBplist) arr(refs ...int) []byte {
@@ -299,11 +300,12 @@ func TestBackupCheckReadPlistBoundedReaderAtForLargeBinaryAndHonestXML(t *testin
 	}
 	defer root.Close()
 
-	// 1. Large binary Manifest.plist (> 1 MiB testPlistLimit due to 2 MiB Applications placeholder icon)
-	// MUST succeed via bounded ReaderAt without reading the icon payload into memory.
+	// 1. Large binary Manifest.plist within testPlistLimit (850 KiB Applications icon payload,
+	// which would exceed 1 MiB if converted via plistutil base64 XML) MUST succeed via bounded
+	// ReaderAt while reading only a few KiB from disk.
 	b := &synthBplist{refW: 2}
 	top := b.add(nil)
-	bigApps := b.add(sbData(bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 512<<10))) // 2 MiB > 1 MiB testPlistLimit
+	bigApps := b.add(sbData(bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 212<<10))) // ~848 KiB binary (>1.1 MiB as XML!)
 	keybag := []byte("synthetic-keybag")
 	b.objs[top] = b.dict(
 		[2]int{b.add(sbASCII("IsEncrypted")), b.add(sbBool(true))},
@@ -311,8 +313,8 @@ func TestBackupCheckReadPlistBoundedReaderAtForLargeBinaryAndHonestXML(t *testin
 		[2]int{b.add(sbASCII("Applications")), bigApps},
 	)
 	largeManifest := b.build(top)
-	if len(largeManifest) <= int(testPlistLimit) {
-		t.Fatalf("fixture should exceed testPlistLimit: len=%d limit=%d", len(largeManifest), testPlistLimit)
+	if len(largeManifest) >= int(testPlistLimit) || len(largeManifest) < 800<<10 {
+		t.Fatalf("fixture size out of expected window: len=%d limit=%d", len(largeManifest), testPlistLimit)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "Manifest.plist"), largeManifest, 0600); err != nil {
 		t.Fatal(err)
@@ -323,6 +325,23 @@ func TestBackupCheckReadPlistBoundedReaderAtForLargeBinaryAndHonestXML(t *testin
 	}
 	if got["IsEncrypted"] != true || !bytes.Equal(got["BackupKeyBag"].([]byte), keybag) {
 		t.Fatalf("unexpected Manifest.plist values: %+v", got)
+	}
+
+	// 1b. Binary Manifest.plist exceeding IOSBK_PLIST_MAX_MIB input ceiling MUST consistently
+	// return plistLimitError (matching docs/manual/configuration.zh-CN.md and warmWorkFingerprint).
+	bTooBig := &synthBplist{refW: 2}
+	topTooBig := bTooBig.add(nil)
+	bTooBig.objs[topTooBig] = bTooBig.dict(
+		[2]int{bTooBig.add(sbASCII("IsEncrypted")), bTooBig.add(sbBool(true))},
+		[2]int{bTooBig.add(sbASCII("Applications")), bTooBig.add(sbData(bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 300<<10)))},
+	)
+	if err := os.WriteFile(filepath.Join(dir, "Manifest.plist"), bTooBig.build(topTooBig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = testPlistLimit.readPlist(context.Background(), root, "Manifest.plist", nil)
+	var limitErr *plistLimitError
+	if !errors.Is(err, errPlistTooLarge) || !errors.As(err, &limitErr) || limitErr.file != "Manifest.plist" {
+		t.Fatalf("over-limit binary Manifest.plist err=%v, want plistLimitError", err)
 	}
 
 	// 2. Oversized non-Applications payload in binary Status.plist MUST still trigger plistLimitError.
@@ -336,7 +355,7 @@ func TestBackupCheckReadPlistBoundedReaderAtForLargeBinaryAndHonestXML(t *testin
 		t.Fatal(err)
 	}
 	_, err = testPlistLimit.readPlist(context.Background(), root, "Status.plist", nil)
-	var limitErr *plistLimitError
+	limitErr = nil
 	if !errors.Is(err, errPlistTooLarge) || !errors.As(err, &limitErr) || limitErr.file != "Status.plist" {
 		t.Fatalf("oversized binary Status.plist err=%v, want plistLimitError", err)
 	}
@@ -490,12 +509,31 @@ func TestBackupBinaryPlistAdversarialInputs(t *testing.T) {
 		}
 	})
 
-	t.Run("unserializable RFC3339 date year rejected as corrupt", func(t *testing.T) {
+	t.Run("unserializable RFC3339 date year rejected as corrupt (including timezone boundary)", func(t *testing.T) {
+		appleEpochUnix := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+		for _, secs := range []float64{
+			3e11, // year ~11507
+			float64(time.Date(9999, 12, 31, 20, 0, 0, 0, time.UTC).Unix() - appleEpochUnix), // overflows to year 10000 in Asia/Shanghai
+		} {
+			b := &synthBplist{refW: 1}
+			dt := binary.BigEndian.AppendUint64([]byte{0x33}, math.Float64bits(secs))
+			root := b.add(b.dict([2]int{b.add(sbASCII("Date")), b.add(dt)}))
+			if _, err := testPlistLimit.parseBackupPlist(context.Background(), b.build(root), nil); !errors.Is(err, errBackupIndexCorrupt) {
+				t.Fatalf("date secs=%g err=%v, want errBackupIndexCorrupt", secs, err)
+			}
+		}
+	})
+
+	t.Run("CF$UID at depth 32 rejected consistently with XML dict+integer depth 33", func(t *testing.T) {
 		b := &synthBplist{refW: 1}
-		farFuture := binary.BigEndian.AppendUint64([]byte{0x33}, math.Float64bits(3e11)) // year ~11507
-		root := b.add(b.dict([2]int{b.add(sbASCII("Date")), b.add(farFuture)}))
-		if _, err := testPlistLimit.parseBackupPlist(context.Background(), b.build(root), nil); !errors.Is(err, errBackupIndexCorrupt) {
-			t.Fatalf("year > 9999 date err=%v, want errBackupIndexCorrupt", err)
+		cur := b.add(sbUID1(1)) // depth 32 -> expands to dict(32)+integer(33)
+		for i := 0; i < 30; i++ {
+			cur = b.add(b.arr(cur))
+		}
+		root := b.add(b.dict([2]int{b.add(sbASCII("nested")), cur}))
+		_, err := testPlistLimit.parseBackupPlist(context.Background(), b.build(root), nil)
+		if !errors.Is(err, errBackupIndexLimit) || errors.Is(err, errPlistTooLarge) {
+			t.Fatalf("depth-32 CF$UID err=%v, want errBackupIndexLimit (not errPlistTooLarge)", err)
 		}
 	})
 }

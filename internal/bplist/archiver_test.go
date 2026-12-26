@@ -408,4 +408,31 @@ func TestArchiverRejectsInvalidEnvelopeOutOfRangeUIDAndUIDCycles(t *testing.T) {
 			t.Fatalf("limit error was masked: %v", err)
 		}
 	})
+
+	t.Run("$objects entry cycling back to outer archive root rejected as ErrCycleDetected", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		top := b.add(nil)
+		o0 := b.add(encASCII("$null"))
+		// $objects[1] points directly back to the outer archive dictionary (top)!
+		arr := b.add(b.encArray(o0, top))
+		topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+		b.objects[top] = b.encDict(
+			[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+			[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+			[2]int{b.add(encASCII("$top")), topDict},
+			[2]int{b.add(encASCII("$objects")), arr},
+		)
+		if _, err := DecodeMBFile(context.Background(), b.build(top), DefaultMBFileLimits()); !errors.Is(err, ErrCycleDetected) {
+			t.Fatalf("archive root cycle err=%v, want ErrCycleDetected", err)
+		}
+	})
+
+	t.Run("DecodeMBFileReaderAt checks context before calling ReadAt", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		diskErr := errors.New("should not be read")
+		if _, err := DecodeMBFileReaderAt(ctx, failingReaderAt{err: diskErr}, 64, DefaultMBFileLimits()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-cancelled DecodeMBFileReaderAt err=%v, want context.Canceled", err)
+		}
+	})
 }
