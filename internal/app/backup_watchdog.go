@@ -28,6 +28,9 @@ type backupActivity struct {
 	phaseStarted    time.Time
 	native          bool
 	sequence        uint64
+	sampleAt        time.Time
+	sampleSeq       uint64
+	lastOverallLine string
 	lastFile        string
 	lastProgress    backupProgressUpdate
 	success         bool
@@ -275,7 +278,20 @@ func (a *backupActivity) diagnosedDeviceLocked() bool {
 func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgressUpdate, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	line = strings.TrimSpace(ansiRE.ReplaceAllString(line, ""))
+	if strings.ContainsRune(line, '\x1b') {
+		line = ansiRE.ReplaceAllString(line, "")
+	}
+	line = strings.TrimSpace(line)
+	// Native activity on stderr is authoritative. Avoid regex parsing, locks
+	// downstream and logging a private path for every small file.
+	if stream == "STDOUT" && a.native {
+		if strings.HasPrefix(line, "Receiving ") || strings.HasPrefix(line, "Sending ") {
+			return backupProgressUpdate{}, true
+		}
+		if line != "" && line == a.lastOverallLine {
+			return backupProgressUpdate{}, true
+		}
+	}
 	// Keep only a known terminal diagnostic; never persist raw tool output.
 	if line == "ErrorCode 208: Device locked (MBErrorDomain/208)" {
 		a.deviceLocked = true
@@ -304,16 +320,36 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			return backupProgressUpdate{}, true
 		}
 		a.native = true
-		phaseChanged := a.phase != parts[2]
+		prevPhase := a.phase
+		phaseChanged := prevPhase != parts[2]
+		// The native sequence advances for protocol bytes and control events.
+		// Estimate receive throughput only within one continuous receive phase.
+		var rate int64
+		if parts[2] != "receiving" {
+			a.sampleAt = time.Time{}
+		} else if a.sampleAt.IsZero() {
+			a.sampleAt, a.sampleSeq = at, seq
+		} else if at.Sub(a.sampleAt) > backupReceiveRateQuietWindow {
+			rate = -1 // Clear the previous sample after a long quiet period.
+			a.sampleAt, a.sampleSeq = at, seq
+		} else if elapsed := at.Sub(a.sampleAt); elapsed >= 2*time.Second && seq > a.sampleSeq {
+			rate = int64(float64(seq-a.sampleSeq) / elapsed.Seconds())
+			a.sampleAt, a.sampleSeq = at, seq
+		}
 		if phaseChanged {
 			a.phaseStarted = at
 		}
 		a.phase = parts[2]
-		update := backupProgressUpdate{Phase: a.phase}
+		update := backupProgressUpdate{Phase: a.phase, ReceiveRate: rate}
 		if seq > a.sequence {
 			a.sequence = seq
 			a.last = at
 			update.LastActivityAt = at
+			// A short transfer batch completed within one monotonic second flushes its
+			// byte delta on the transition back to waiting_device; pure control frames
+			// advance while already in waiting_device and do not count as transfer.
+			update.NativeTransfer = a.phase == "receiving" || a.phase == "sending" ||
+				(a.phase == "waiting_device" && (prevPhase == "receiving" || prevPhase == "sending"))
 		} else if phaseChanged {
 			// 同阶段重复 seq==0 不会续期；实际发生阶段切换时刷新对外展示活动时间与 phaseStarted（由 timeout() 取 max(a.last, a.phaseStarted)）。
 			update.LastActivityAt = at
@@ -329,7 +365,10 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 	update, ok := parseBackupProgressLine(line)
 	if a.native {
 		update.Phase = "" // stderr 的协议阶段优先；延迟的显示刷新不能覆盖它。
-		return update, false
+		if update.OverallPercent != nil && strings.HasPrefix(line, "Backup ") && len(line) <= 128 {
+			a.lastOverallLine = line
+		}
+		return update, ok
 	}
 	if isAuthorizationPromptLine(line) {
 		a.awaitingAuth = true
@@ -377,7 +416,7 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		a.last = at
 		update.LastActivityAt = at
 	}
-	return update, false
+	return update, backupDirectionRE.MatchString(line)
 }
 
 func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {

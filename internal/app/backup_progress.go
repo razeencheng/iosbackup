@@ -22,6 +22,7 @@ const (
 )
 
 type backupProgress struct {
+	ReceiveRate        int64
 	Local              *backupLocalProgress
 	State              backupProgressState
 	Phase              string
@@ -36,6 +37,8 @@ type backupProgress struct {
 // backupProgressUpdate 只包含一行输出能够确认的事实。文件路径不会进入结构化状态，
 // 避免通过状态接口暴露照片、应用或其他私有目录名称。
 type backupProgressUpdate struct {
+	NativeTransfer     bool
+	ReceiveRate        int64
 	LastActivityAt     time.Time
 	Phase              string
 	OverallPercent     *float64
@@ -44,7 +47,10 @@ type backupProgressUpdate struct {
 	CurrentTotalBytes  *int64
 }
 
-const backupProgressBroadcastInterval = 500 * time.Millisecond
+const (
+	backupProgressBroadcastInterval = 500 * time.Millisecond
+	backupReceiveRateQuietWindow    = 8 * time.Second
+)
 
 var (
 	backupOverallProgressRE = regexp.MustCompile(`\bBackup\s+\[[^\]]*\]\s*([0-9]+(?:\.[0-9]+)?)%`)
@@ -55,7 +61,9 @@ var (
 // parseBackupProgressLine 从 idevicebackup2 的规范化输出中提取进度。
 // 不认识或数值越界的行直接忽略，不能影响实际备份命令。
 func parseBackupProgressLine(line string) (backupProgressUpdate, bool) {
-	line = ansiRE.ReplaceAllString(line, "")
+	if strings.ContainsRune(line, '\x1b') {
+		line = ansiRE.ReplaceAllString(line, "")
+	}
 	if i := strings.LastIndexByte(line, '\r'); i >= 0 {
 		line = line[i+1:]
 	}
@@ -183,6 +191,28 @@ func (app *application) applyBackupProgressUpdate(udid string, update backupProg
 	}
 
 	changed := false
+	if update.ReceiveRate > 0 && update.Phase == "receiving" {
+		progress.ReceiveRate = update.ReceiveRate
+		changed = true
+	} else if (update.ReceiveRate < 0 || (update.Phase != "" && update.Phase != "receiving")) && progress.ReceiveRate != 0 {
+		progress.ReceiveRate = 0
+		changed = true
+	}
+	if update.NativeTransfer {
+		// A real data transfer is stronger evidence than a missing discovery
+		// entry. Never extend the grace period on a UI repaint or heartbeat.
+		if cmd := app.activeDeviceCommands[udid]; cmd != nil && !cmd.cancelled && cmd.connection == connectTypeNetwork {
+			transferAt := update.LastActivityAt
+			if transferAt.IsZero() {
+				transferAt = at
+			}
+			if transferAt.After(cmd.lastTransferAt) {
+				cmd.lastTransferAt = transferAt
+			}
+			delete(app.deviceOfflineSince, udid)
+			delete(app.devicePresenceMissingSince, udid)
+		}
+	}
 	if !update.LastActivityAt.IsZero() && update.LastActivityAt.After(progress.LastActivityAt) {
 		progress.LastActivityAt = app.inDeploymentTime(update.LastActivityAt)
 		changed = true
@@ -256,6 +286,7 @@ func (app *application) finishBackupProgressUnsafe(udid string, err error, at ti
 		return
 	}
 
+	progress.ReceiveRate = 0
 	progress.CurrentFilePercent = nil
 	progress.CurrentBytes = nil
 	progress.CurrentTotalBytes = nil
@@ -277,6 +308,17 @@ func (app *application) finishBackupProgressUnsafe(udid string, err error, at ti
 		progress.Phase = "failed"
 	}
 	app.backupProgress[udid] = progress
+}
+
+// snapshotReceiveRate 返回带停滞/停止过滤的近期接收速率，避免停传或停止中继续展示旧速率。
+func snapshotReceiveRate(progress backupProgress, now time.Time, backupState string) int64 {
+	if progress.ReceiveRate <= 0 || backupState == backupStateStopping || progress.State != backupProgressRunning || progress.Phase != "receiving" {
+		return 0
+	}
+	if !progress.LastActivityAt.IsZero() && now.Sub(progress.LastActivityAt) > backupReceiveRateQuietWindow {
+		return 0
+	}
+	return progress.ReceiveRate
 }
 
 // setBackupProgressConnectionUnsafe 记录 Wi-Fi 任务处于断线宽限期或已恢复。

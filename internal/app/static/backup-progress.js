@@ -154,6 +154,8 @@
       overall = null;
       if (local.totals_known && local.phase === 'copying' && local.total_bytes > 0) overall = Math.min(100, 100 * local.bytes / local.total_bytes);
     }
+    // During authorization and device preparation, 0% is not a transfer estimate.
+    if ((currentMode === 'waiting-device' || currentMode === 'waiting-authorization') && overall === 0) overall = null;
     var indeterminate = !terminal && currentMode !== 'stopping' && currentMode !== 'waiting-authorization' && currentMode !== 'reconnecting' && currentMode !== 'local-cancelled' && currentMode !== 'local-failed' && overall === null;
     var subtitleKey = terminal && currentMode !== 'completed'
       ? (local ? 'progress.endedLocalSubtitle' : 'progress.endedOverallSubtitle')
@@ -173,6 +175,10 @@
       ? formatCurrentFile(progress)
       : (showFile ? tr(terminal ? 'progress.fileFinished' : 'progress.fileWaiting') : '');
     var activity = formatActivity(progress);
+    var rate = progress.receive_bytes_per_second;
+    if (!terminal && currentMode !== 'stopping' && progress.state === 'running' && progress.phase === 'receiving' && isNumber(rate) && rate > 0) {
+      activity.text += ' · ' + tr('progress.receiveRate') + formatBytes(rate) + '/s';
+    }
     return {
       mode: currentMode,
       terminal: terminal,

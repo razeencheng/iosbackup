@@ -109,3 +109,80 @@ func TestNetworkBackupStaysHealthyWhenUSBAlsoAppears(t *testing.T) {
 	default:
 	}
 }
+
+func TestWiFiDiscoveryGapWhileReceiving(t *testing.T) {
+	cfg := defaultRuntimeConfig()
+	cfg.DeviceDisconnectGrace = 30 * time.Second
+	app := newApplicationWithRuntime(context.Background(), cfg)
+	const id = "wifi-test"
+	app.devices[id] = &device{UDID: id, IsOnline: true, Connection: connectionTypeDesc(connectTypeNetwork)}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	defer app.registerActiveDeviceCommand(id, connectTypeNetwork, cancel)()
+	t0 := time.Now()
+	app.startBackupProgress(id, t0)
+	a := &backupActivity{}
+	missing := func(sec int) { app.applyPresenceSnapshot(map[string]*device{}, t0.Add(time.Duration(sec)*time.Second)) }
+	event := func(sec int, s string) {
+		at := t0.Add(time.Duration(sec) * time.Second)
+		u, _ := a.observe(s, "STDERR", at)
+		app.applyBackupProgressUpdate(id, u, at)
+	}
+	missing(0)
+	event(28, "IOSBK_ACTIVITY 12000 receiving")
+	missing(30)
+	if ctx.Err() != nil || !app.devices[id].IsOnline {
+		t.Fatal("active transfer cancelled by discovery gap")
+	}
+	if got := app.backupProgress[id].State; got != backupProgressRunning {
+		t.Fatalf("active transfer flapped to %q during discovery gap", got)
+	}
+	missing(38)
+	if got := app.backupProgress[id].State; got != backupProgressReconnecting {
+		t.Fatalf("silent transfer did not enter reconnecting: got %q", got)
+	}
+	event(45, "IOSBK_ACTIVITY 12000 receiving")
+	event(46, "IOSBK_ACTIVITY 12000 waiting_device")
+	event(56, "IOSBK_ACTIVITY 12001 waiting_device")
+	missing(60)
+	if !errors.Is(context.Cause(ctx), errDeviceDisconnected) {
+		t.Fatal("duplicate or control event hid real disconnect")
+	}
+}
+
+func TestWiFiDiscoveryGapShortBatchFlushedOnPhaseSwitch(t *testing.T) {
+	cfg := defaultRuntimeConfig()
+	cfg.DeviceDisconnectGrace = 30 * time.Second
+	app := newApplicationWithRuntime(context.Background(), cfg)
+	const id = "wifi-short-batch"
+	app.devices[id] = &device{UDID: id, IsOnline: true, Connection: connectionTypeDesc(connectTypeNetwork)}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	defer app.registerActiveDeviceCommand(id, connectTypeNetwork, cancel)()
+	t0 := time.Now()
+	app.startBackupProgress(id, t0)
+	a := &backupActivity{}
+	missing := func(sec int) { app.applyPresenceSnapshot(map[string]*device{}, t0.Add(time.Duration(sec)*time.Second)) }
+	event := func(sec int, s string) {
+		at := t0.Add(time.Duration(sec) * time.Second)
+		u, _ := a.observe(s, "STDERR", at)
+		app.applyBackupProgressUpdate(id, u, at)
+	}
+	missing(0)
+	// Sub-second batch in the C patch: receiving enters with bytes=0, accumulates
+	// bytes in the same second, and flushes the delta on transition to waiting_device.
+	event(28, "IOSBK_ACTIVITY 101 waiting_device")
+	event(28, "IOSBK_ACTIVITY 101 receiving")
+	event(28, "IOSBK_ACTIVITY 4197 waiting_device")
+	missing(30)
+	if ctx.Err() != nil || !app.devices[id].IsOnline {
+		t.Fatal("sub-second receive batch was cancelled by discovery gap")
+	}
+	if got := app.backupProgress[id].State; got != backupProgressRunning {
+		t.Fatalf("sub-second receive batch flapped to %q", got)
+	}
+	missing(60)
+	if !errors.Is(context.Cause(ctx), errDeviceDisconnected) {
+		t.Fatal("silence after short batch did not cancel on disconnect grace")
+	}
+}
