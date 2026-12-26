@@ -312,23 +312,19 @@ func TestWarmWorkdirCheckInProgressPreservesPendingAndHistoryPointInUse(t *testi
 		t.Fatalf("expected in_use=true for non-warm lease, got used=%v err=%v", used, err)
 	}
 
-	// Register matching warmRun holding that single lease -> in_use must be false so UI buttons stay usable.
-	fakeRun := &warmRun{cancel: func() {}, done: make(chan struct{})}
-	w.mu.Lock()
-	w.running["CONTROL"] = fakeRun
-	w.mu.Unlock()
-	w.setRunningBaseline("CONTROL", fakeRun, latest.StoreID, latest.ID)
-	defer func() {
-		w.mu.Lock()
-		delete(w.running, "CONTROL")
-		w.mu.Unlock()
-	}()
+	// Preemptible warmup lease alone -> in_use must be false so UI buttons stay usable.
+	lease.Close()
+	warmLease, err := store.AcquirePreemptible(latest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer warmLease.Close()
 	used, err = app.historyPointInUse(store, latest)
 	if err != nil || used {
 		t.Fatalf("expected in_use=false when single lease belongs to preemptible warmup, got used=%v err=%v", used, err)
 	}
 
-	// Second real lease concurrently held -> in_use must return true again.
+	// Concurrent external lease + preemptible warmup lease -> atomic ExternalInUse must return true.
 	lease2, err := store.Acquire(latest.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -486,6 +482,7 @@ func TestWarmWorkdirLoopNoBusySpinAndServesOtherDevicesDuringCheckInProgress(t *
 func TestWarmWorkdirCapacityCheckedBeforeProbeCloneAndAlwaysEnforcesRequireClone(t *testing.T) {
 	oldCap := preBackupStorageCapacity
 	defer func() { preBackupStorageCapacity = oldCap }()
+	preBackupStorageCapacity = abundantWarmCapacity
 
 	app := historyTestApp(t)
 	app.runtimeConfig.WarmWorkdirMode = "auto"
@@ -1101,4 +1098,166 @@ func TestBeginBackupJobDoesNotBlockOnWarmCleanupAndStopCancelsPreemptWait(t *tes
 		t.Fatal("stopping backup job did not unblock preemption wait")
 	}
 	close(releaseWarmDone)
+}
+
+func TestWarmWorkdirReclaimBlockedPersistsAcrossFailedFinishBackupJob(t *testing.T) {
+	oldCap := preBackupStorageCapacity
+	defer func() { preBackupStorageCapacity = oldCap }()
+	preBackupStorageCapacity = abundantWarmCapacity
+
+	app := historyTestApp(t)
+	app.runtimeConfig.WarmWorkdirMode = "always"
+	app.warmCloneProbe = func(context.Context, *backupstore.Store) (bool, error) { return false, nil }
+
+	historyCommand(t, app, "finished", "v1", 0, nil)
+	job1, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.runBackupJob(job1); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := app.backupStorage.deviceState("CONTROL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := app.backupStorage.store(st.StoreID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create a locked uncommitted workdir simulating a surviving external writer across restart.
+	lockedWork, err := store.NewWork("surviving-writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockFD, err := store.HoldWorkWriter(lockedWork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockFD.Close()
+
+	// Next foreground backup fails in reclaimHistoryWork (ErrBusy); finishBackupJob must NOT schedule or permit warmup.
+	job2, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.runBackupJob(job2); !errors.Is(err, backupstore.ErrBusy) {
+		t.Fatalf("expected ErrBusy from locked work reclaim, got %v", err)
+	}
+	app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
+	if _, ready := app.warmController().peekReady("CONTROL"); ready {
+		t.Fatal("device with failed reclaim must remain blocked from warming up")
+	}
+	uncommitted, err := store.UncommittedWork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uncommitted) != 1 {
+		t.Fatalf("UncommittedWork = %d, want 1", len(uncommitted))
+	}
+}
+
+func TestDisableHistoryEvictsOtherDeviceWarmWorkdirOnCapacityError(t *testing.T) {
+	oldCap := preBackupStorageCapacity
+	defer func() { preBackupStorageCapacity = oldCap }()
+	preBackupStorageCapacity = abundantWarmCapacity
+
+	app := historyTestApp(t)
+	app.runtimeConfig.WarmWorkdirMode = "always"
+	app.warmCloneProbe = func(context.Context, *backupstore.Store) (bool, error) { return false, nil }
+
+	app.mu.Lock()
+	app.devices["DEV2"] = &device{UDID: "DEV2", Name: "Phone 2", IsOnline: true, BatteryLevel: 90, IsCharging: true, Connection: "USB"}
+	app.configs["DEV2"] = &backupConfig{
+		UDID:              "DEV2",
+		BackupDirectory:   app.paths.BackupsRoot,
+		AutoBackupEnabled: false,
+		History:           backupstore.Policy{Enabled: true, Count: 2},
+	}
+	app.mu.Unlock()
+
+	for _, udid := range []string{"CONTROL", "DEV2"} {
+		targetUDID := udid
+		app.backupCommand = func(ctx context.Context, _ string, args ...string) *execCmd {
+			dest := args[len(args)-1]
+			writeHistoryBackup(t, filepath.Join(dest, targetUDID), "finished", "v1")
+			return newExecCmd(ctx, "/bin/sh", "-c", "printf 'Backup Successful.\\n'")
+		}
+		job, err := app.beginBackupJob(udid, "", "", false, backupRequest{Mode: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.runBackupJob(job); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Warm CONTROL on the shared volume.
+	app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
+	if _, ok := app.warmController().peekReady("CONTROL"); !ok {
+		t.Fatal("expected CONTROL warm workdir")
+	}
+
+	// Simulate shared volume having enough headroom for metadata writes (>16 MiB) only after CONTROL warm is evicted,
+	// or below threshold until CONTROL warm is evicted during DEV2 history disable transition.
+	preBackupStorageCapacity = func(string) (backupstore.Capacity, error) {
+		if _, hasWarm := app.warmController().peekReady("CONTROL"); hasWarm {
+			return backupstore.Capacity{Bytes: 1 << 20, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+		}
+		return backupstore.Capacity{Bytes: 200 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+	}
+
+	st2, err := app.backupStorage.deviceState("DEV2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := &backupJob{
+		id:     "bkp-disable-dev2",
+		udid:   "DEV2",
+		ctx:    context.Background(),
+		config: cloneBackupConfig(app.configs["DEV2"]),
+	}
+	if _, err := app.disableBackupHistory(context.Background(), job, app.paths.BackupsRoot, st2); err != nil {
+		t.Fatalf("disableBackupHistory should evict CONTROL warm workdir and succeed, got %v", err)
+	}
+	if _, stillHasWarm := app.warmController().peekReady("CONTROL"); stillHasWarm {
+		t.Fatal("expected CONTROL warm workdir to be evicted during DEV2 history disable")
+	}
+}
+
+func TestWarmWorkdirClaimRejectsUnknownBytesCapacity(t *testing.T) {
+	oldCap := preBackupStorageCapacity
+	defer func() { preBackupStorageCapacity = oldCap }()
+	preBackupStorageCapacity = abundantWarmCapacity
+
+	app := historyTestApp(t)
+	app.runtimeConfig.WarmWorkdirMode = "always"
+	app.warmCloneProbe = func(context.Context, *backupstore.Store) (bool, error) { return false, nil }
+
+	historyCommand(t, app, "finished", "v1", 0, nil)
+	job1, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.runBackupJob(job1); err != nil {
+		t.Fatal(err)
+	}
+	app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
+	if _, ok := app.warmController().peekReady("CONTROL"); !ok {
+		t.Fatal("expected ready warm workdir")
+	}
+
+	preBackupStorageCapacity = func(string) (backupstore.Capacity, error) {
+		return backupstore.Capacity{Bytes: 0, BytesKnown: false, Inodes: 1_000_000, InodesKnown: true}, nil
+	}
+	historyCommand(t, app, "finished", "v2", 0, nil)
+	job2, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = app.runBackupJob(job2)
+	if !errors.Is(err, backupstore.ErrCapacity) {
+		t.Fatalf("expected ErrCapacity when BytesKnown=false on warm claim, got %v", err)
+	}
 }

@@ -409,3 +409,36 @@ func TestCopyTreeRequireClonePreservesTransientENOSPC(t *testing.T) {
 		t.Fatalf("transient ENOSPC must not be misclassified as ErrCloneRequired: %v", err)
 	}
 }
+
+func TestCopyTreeImmutableFastRechecksCriticalInodeDrain(t *testing.T) {
+	src := t.TempDir()
+	var totalBytes int64
+	for i := 0; i < 1100; i++ {
+		name := fmt.Sprintf("f-%04d.bin", i)
+		payload := []byte("x")
+		if err := os.WriteFile(filepath.Join(src, name), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		totalBytes += int64(len(payload))
+	}
+	var calls atomic.Int32
+	capFn := func(string) (Capacity, error) {
+		n := calls.Add(1)
+		switch {
+		case n <= 2:
+			return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: immutableFastMinFreeInodes, InodesKnown: true}, nil
+		case n == 3:
+			// After 1024 entries: 96 free inodes -> budget=64 (critical zone).
+			return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: 96, InodesKnown: true}, nil
+		default:
+			// Simulate concurrent external writer draining free inodes below 32.
+			return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: 24, InodesKnown: true}, nil
+		}
+	}
+	_, err := copyTreeWith(context.Background(), src, filepath.Join(t.TempDir(), "dst-drain"), CopyOptions{
+		ImmutableSource: &ImmutableSourceHint{Bytes: totalBytes, BytesKnown: true},
+	}, capFn, cloneFile)
+	if !errors.Is(err, ErrCapacity) {
+		t.Fatalf("expected ErrCapacity when concurrent writer drains critical inode reserve, got %v", err)
+	}
+}

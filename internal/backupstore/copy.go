@@ -491,7 +491,13 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 		if inodeBudget == 0 {
 			return ErrCapacity
 		}
-		if inodeSinceRefresh >= 1024 || (inodeBudget <= 1024 && inodeSinceRefresh >= 64) {
+		refreshEvery := uint64(1024)
+		if inodeBudget <= 128 {
+			refreshEvery = 1
+		} else if inodeBudget <= 1024 {
+			refreshEvery = 16
+		}
+		if inodeSinceRefresh >= refreshEvery {
 			fresh, capErr := capacity(parent)
 			if capErr != nil {
 				return capErr
@@ -919,6 +925,15 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 	}
 	if knownSourceBytes && report.Bytes != options.ImmutableSource.Bytes {
 		return report, ErrChanged
+	}
+	if trackInodes {
+		finalCap, capErr := capacity(parent)
+		if capErr != nil {
+			return report, capErr
+		}
+		if finalCap.InodesKnown && finalCap.Inodes < inodeSafetyReserve {
+			return report, ErrCapacity
+		}
 	}
 	if !immutableFast {
 		reportMu.Lock()

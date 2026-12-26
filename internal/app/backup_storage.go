@@ -388,10 +388,10 @@ func (m *backupStorage) prepare(ctx context.Context, id, job, baseline string, o
 	return m.prepareFrom(ctx, id, job, id, baseline, options)
 }
 func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions) (backupstore.Work, backupstore.CopyReport, error) {
-	return m.prepareFromWithLeaseHook(ctx, id, job, sourceID, baseline, options, nil)
+	return m.prepareFromWithPreemptibleLease(ctx, id, job, sourceID, baseline, options, false)
 }
 
-func (m *backupStorage) prepareFromWithLeaseHook(ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions, onAcquire func(storeID, pointID string) func()) (backupstore.Work, backupstore.CopyReport, error) {
+func (m *backupStorage) prepareFromWithPreemptibleLease(ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions, preemptibleLease bool) (backupstore.Work, backupstore.CopyReport, error) {
 	var report backupstore.CopyReport
 	if options.Capacity == nil && preBackupStorageCapacity != nil {
 		options.Capacity = preBackupStorageCapacity
@@ -437,20 +437,32 @@ func (m *backupStorage) prepareFromWithLeaseHook(ctx context.Context, id, job, s
 		if baselinePoint.State != "normal" {
 			return backupstore.Work{}, report, backupstore.ErrInvalid
 		}
-		source, err = sourceStore.Acquire(baseline)
+		if preemptibleLease {
+			source, err = sourceStore.AcquirePreemptible(baseline)
+		} else {
+			source, err = sourceStore.Acquire(baseline)
+		}
 		if err != nil {
 			return backupstore.Work{}, report, err
 		}
-		var releaseLeaseHook func()
-		if onAcquire != nil {
-			releaseLeaseHook = onAcquire(sourceID, baseline)
+		defer source.Close()
+	}
+	// 在持久化创建 transactions/<id>.json 和 work/<id> 前先校验最低事务余量，
+	// 防止满盘/零 inode 时 NewWork 遭遇 ENOSPC 将健康历史库标成 ErrUncertain。
+	if storePath, ok := m.storePath(id); ok {
+		capFn := options.Capacity
+		if capFn == nil {
+			capFn = backupstore.StorageCapacity
 		}
-		defer func() {
-			if releaseLeaseHook != nil {
-				releaseLeaseHook()
-			}
-			source.Close()
-		}()
+		minBytes := options.ReserveBytes
+		if minBytes == 0 {
+			minBytes = 16 << 20
+		}
+		if capInfo, capErr := capFn(storePath); capErr != nil {
+			return backupstore.Work{}, report, capErr
+		} else if (capInfo.BytesKnown && capInfo.Bytes < minBytes) || (capInfo.InodesKnown && capInfo.Inodes < 33) {
+			return backupstore.Work{}, report, backupstore.ErrCapacity
+		}
 	}
 	work, err := store.NewWork(job)
 	if err != nil {
@@ -540,10 +552,13 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 					_ = storage.close()
 					return err
 				}
+				app.warmController().setReclaimBlocked(udid, true)
 				app.addErrorLog(udid, fmt.Sprintf("event=backup.history_reconcile_unavailable error=%v", err))
 			} else if err := storage.reclaimHistoryWork(ctx, udid); err != nil {
+				app.warmController().setReclaimBlocked(udid, true)
 				app.addErrorLog(udid, fmt.Sprintf("event=backup.history_cleanup_unavailable error=%v", err))
 			} else {
+				app.warmController().setReclaimBlocked(udid, false)
 				warmEligible[udid] = true
 			}
 		}

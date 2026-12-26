@@ -22,18 +22,19 @@ type Store struct {
 	// opMu 串行化事务、工作目录操作与关闭；顺序始终是 opMu → mu。
 	// 只读事务探测（ScanWork / TryScanWork）使用读锁共享，避免并发只读探测之间误报 ErrBusy。
 	// 物理回收可临时释放 mu，让目录读取和其他点的读租约继续工作。
-	opMu      sync.RWMutex
-	mu        sync.Mutex
-	path      string
-	root      *os.Root
-	lock      *os.File
-	identity  Identity
-	catalog   Catalog
-	view      atomic.Pointer[Catalog]
-	uncertain bool
-	closed    bool
-	leases    map[string]int
-	step      func(string) error
+	opMu       sync.RWMutex
+	mu         sync.Mutex
+	path       string
+	root       *os.Root
+	lock       *os.File
+	identity   Identity
+	catalog    Catalog
+	view       atomic.Pointer[Catalog]
+	uncertain  bool
+	closed     bool
+	leases     map[string]int
+	warmLeases map[string]int
+	step       func(string) error
 }
 type Work struct {
 	ID        string
@@ -60,7 +61,7 @@ func Create(path, udid, id string, now time.Time) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{path: path, root: root, identity: identity, catalog: catalog, leases: map[string]int{}}
+	s := &Store{path: path, root: root, identity: identity, catalog: catalog, leases: map[string]int{}, warmLeases: map[string]int{}}
 	ok := false
 	defer func() {
 		if !ok {
@@ -112,7 +113,7 @@ func Open(path, udid, id string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{path: path, root: root, uncertain: true, leases: map[string]int{}}
+	s := &Store{path: path, root: root, uncertain: true, leases: map[string]int{}, warmLeases: map[string]int{}}
 	ok := false
 	defer func() {
 		if !ok {

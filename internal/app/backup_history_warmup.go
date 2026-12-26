@@ -43,33 +43,33 @@ type warmWorkEntry struct {
 }
 
 type warmRun struct {
-	cancel        context.CancelFunc
-	done          chan struct{}
-	baselineStore string
-	baselinePoint string
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // historyWarmCoordinator 管理纯内存瞬态热工作副本。
 // 锁序铁律：app.mu → warm.mu（纯内存叶子锁，绝不持 warm.mu 等待 backupStorage.slot、调用 Store.* 或阻塞等待 <-done）。
 type historyWarmCoordinator struct {
-	mu           sync.Mutex
-	ready        map[string]warmWorkEntry
-	running      map[string]*warmRun
-	pending      map[string]bool
-	blocked      map[string]int
-	blockedAll   int
-	cloneSupport map[string]bool
-	wakeCh       chan struct{}
+	mu             sync.Mutex
+	ready          map[string]warmWorkEntry
+	running        map[string]*warmRun
+	pending        map[string]bool
+	blocked        map[string]int
+	reclaimBlocked map[string]bool
+	blockedAll     int
+	cloneSupport   map[string]bool
+	wakeCh         chan struct{}
 }
 
 func newHistoryWarmCoordinator() *historyWarmCoordinator {
 	return &historyWarmCoordinator{
-		ready:        make(map[string]warmWorkEntry),
-		running:      make(map[string]*warmRun),
-		pending:      make(map[string]bool),
-		blocked:      make(map[string]int),
-		cloneSupport: make(map[string]bool),
-		wakeCh:       make(chan struct{}, 1),
+		ready:          make(map[string]warmWorkEntry),
+		running:        make(map[string]*warmRun),
+		pending:        make(map[string]bool),
+		blocked:        make(map[string]int),
+		reclaimBlocked: make(map[string]bool),
+		cloneSupport:   make(map[string]bool),
+		wakeCh:         make(chan struct{}, 1),
 	}
 }
 
@@ -98,30 +98,18 @@ func (w *historyWarmCoordinator) wakeIfPending() {
 	}
 }
 
-func (w *historyWarmCoordinator) setRunningBaseline(udid string, run *warmRun, storeID, pointID string) {
-	if w == nil || run == nil {
+func (w *historyWarmCoordinator) setReclaimBlocked(udid string, blocked bool) {
+	if w == nil || udid == "" {
 		return
 	}
 	w.mu.Lock()
-	if w.running[udid] == run {
-		run.baselineStore = storeID
-		run.baselinePoint = pointID
+	if blocked {
+		w.reclaimBlocked[udid] = true
+		delete(w.pending, udid)
+	} else {
+		delete(w.reclaimBlocked, udid)
 	}
 	w.mu.Unlock()
-}
-
-func (w *historyWarmCoordinator) isHoldingLease(storeID, pointID string) bool {
-	if w == nil || storeID == "" || pointID == "" {
-		return false
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, r := range w.running {
-		if r != nil && r.baselineStore == storeID && r.baselinePoint == pointID {
-			return true
-		}
-	}
-	return false
 }
 
 func (w *historyWarmCoordinator) reset() {
@@ -131,6 +119,7 @@ func (w *historyWarmCoordinator) reset() {
 	w.mu.Lock()
 	w.ready = make(map[string]warmWorkEntry)
 	w.pending = make(map[string]bool)
+	w.reclaimBlocked = make(map[string]bool)
 	w.cloneSupport = make(map[string]bool)
 	w.mu.Unlock()
 }
@@ -140,6 +129,10 @@ func (w *historyWarmCoordinator) schedule(udid string) {
 		return
 	}
 	w.mu.Lock()
+	if w.reclaimBlocked[udid] {
+		w.mu.Unlock()
+		return
+	}
 	w.pending[udid] = true
 	w.mu.Unlock()
 	select {
@@ -374,7 +367,7 @@ func (w *historyWarmCoordinator) nextPendingExcept(skip map[string]bool) string 
 	}
 	udids := make([]string, 0, len(w.pending))
 	for udid := range w.pending {
-		if skip[udid] || w.blocked[udid] > 0 || w.running[udid] != nil {
+		if skip[udid] || w.blocked[udid] > 0 || w.reclaimBlocked[udid] || w.running[udid] != nil {
 			continue
 		}
 		udids = append(udids, udid)
@@ -457,7 +450,10 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 	m = app.backupStorage
 	if m != nil && !hardBusy {
 		w.mu.Lock()
-		if checkBusy || otherBackupBusy {
+		if w.reclaimBlocked[udid] {
+			delete(w.pending, udid)
+			busy = true
+		} else if checkBusy || otherBackupBusy {
 			// 自动备份收尾阶段 checkInProgress 尚未释放，或其他设备正在前台传输时保留待办，待结束后唤醒。
 			if w.blocked[udid] == 0 {
 				w.pending[udid] = true
@@ -650,19 +646,14 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 	// auto 模式以及仅按克隆门槛放行的 always 模式均传 RequireClone=true，杜绝探针通过但逐文件回退物理拷贝绕过物理容量门禁。
 	// EnsureWritableDirs=true 确保自有工作副本内只读子目录对属主可写，保证非特权回收及回滚 v1.6.1 均可安全删除而不改动已发布来源。
 	warmJobID := "warm-" + point.ID
-	work, report, err := m.prepareFromWithLeaseHook(runCtx, st.StoreID, warmJobID, point.StoreID, point.ID, backupstore.CopyOptions{
+	work, report, err := m.prepareFromWithPreemptibleLease(runCtx, st.StoreID, warmJobID, point.StoreID, point.ID, backupstore.CopyOptions{
 		PreferClone:        true,
 		RequireClone:       mode == "auto" || supportsClone,
 		EnsureWritableDirs: true,
 		ReserveBytes:       reserveBytes,
 		Concurrency:        app.runtimeConfig.CopyConcurrency,
 		Capacity:           capFn,
-	}, func(storeID, pointID string) func() {
-		w.setRunningBaseline(udid, run, storeID, pointID)
-		return func() {
-			w.setRunningBaseline(udid, run, "", "")
-		}
-	})
+	}, true)
 	if err != nil {
 		if errors.Is(err, backupstore.ErrCloneRequired) {
 			w.mu.Lock()

@@ -196,7 +196,7 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 	if admitCtx == nil {
 		admitCtx = context.Background()
 	}
-	if err := app.checkDeviceSealingAdmission(admitCtx, udid, true, !cfg.History.Enabled); err != nil {
+	if err := app.checkDeviceSealingAdmissionNonBlocking(admitCtx, udid, true, !cfg.History.Enabled); err != nil {
 		return nil, err
 	}
 
