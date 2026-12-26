@@ -4,6 +4,7 @@
 package i18n
 
 const (
+	AuthRateLimited                       = "api.auth_rate_limited"
 	BackupAutoHeld                        = "api.backup_auto_held"
 	BackupAutoResumed                     = "api.backup_auto_resumed"
 	BackupBusy                            = "api.backup_busy"
