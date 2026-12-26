@@ -12,7 +12,10 @@ import (
 
 const backupConfigSchemaVersion = 1
 
-var errUnsupportedBackupConfigSchema = errors.New("unsupported backup configuration schema_version")
+var (
+	errUnsupportedBackupConfigSchema = errors.New("unsupported backup configuration schema_version")
+	errBackupConfigCorrupt           = errors.New("backup configuration is missing primary or corrupted")
+)
 
 type backupConfigEnvelope struct {
 	SchemaVersion int                     `json:"schema_version"`
@@ -43,8 +46,17 @@ func (s *backupConfigStore) Load() (map[string]backupConfig, error) {
 
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		s.configs = make(map[string]backupConfig)
-		return cloneBackupConfigs(s.configs), nil
+		// 仅当主文件与 .last-good 双双 ENOENT 时才是合法首次空卷；
+		// 若主文件缺失但 .last-good 仍存在（或 .last-good 不可检），必须 Fail-Closed 且绝不包装 os.ErrNotExist。
+		_, lastGoodErr := os.Lstat(s.lastGoodPath)
+		if errors.Is(lastGoodErr, os.ErrNotExist) {
+			s.configs = make(map[string]backupConfig)
+			return cloneBackupConfigs(s.configs), nil
+		}
+		if lastGoodErr == nil {
+			return nil, fmt.Errorf("%w: primary configuration %s is missing while last-good backup %s exists", errBackupConfigCorrupt, s.path, s.lastGoodPath)
+		}
+		return nil, fmt.Errorf("inspect last-good configuration %s: %w", s.lastGoodPath, lastGoodErr)
 	}
 	if err != nil {
 		return nil, err
@@ -57,11 +69,12 @@ func (s *backupConfigStore) Load() (map[string]backupConfig, error) {
 		}
 		fallback, fallbackErr := os.ReadFile(s.lastGoodPath)
 		if fallbackErr != nil {
-			return nil, fmt.Errorf("read backup configuration: %v; last-good unavailable: %w", err, fallbackErr)
+			// 切忌 %w 包装可能为 os.ErrNotExist 的 fallbackErr，避免误导外层把损坏配置判为空卷。
+			return nil, fmt.Errorf("%w: primary invalid (%v); last-good unavailable (%v)", errBackupConfigCorrupt, err, fallbackErr)
 		}
 		configs, _, fallbackErr = s.decode(fallback)
 		if fallbackErr != nil {
-			return nil, fmt.Errorf("read backup configuration: %v; last-good invalid: %w", err, fallbackErr)
+			return nil, fmt.Errorf("%w: primary invalid (%v); last-good invalid (%v)", errBackupConfigCorrupt, err, fallbackErr)
 		}
 	}
 
@@ -101,7 +114,13 @@ func (s *backupConfigStore) Replace(configs map[string]backupConfig) error {
 		if cfg.History.Count == 0 {
 			cfg.History.Count = 2
 		}
-		if err := validateBackupConfig(cfg, s.allowedRoots); err != nil {
+		validate := validateBackupConfig
+		if prev, existed := s.configs[key]; existed && prev.BackupDirectory == cfg.BackupDirectory {
+			// 允许原样保留已加载且目录未变更的降级设备配置，避免单设备目录不可遍历阻断其他健康设备的持久化保存；
+			// 新增设备或修改 BackupDirectory 仍必须走严格的 validateBackupConfig。
+			validate = validateBackupConfigForLoad
+		}
+		if err := validate(cfg, s.allowedRoots); err != nil {
 			return fmt.Errorf("configuration %s: %w", key, err)
 		}
 		next[key] = cfg
@@ -155,7 +174,7 @@ func (s *backupConfigStore) validateMap(configs map[string]backupConfig) error {
 			cfg.History.Count = 2
 		}
 		configs[key] = cfg
-		if err := validateBackupConfig(cfg, s.allowedRoots); err != nil {
+		if err := validateBackupConfigForLoad(cfg, s.allowedRoots); err != nil {
 			return fmt.Errorf("configuration %s: %w", key, err)
 		}
 	}

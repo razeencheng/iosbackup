@@ -355,7 +355,7 @@ func (app *application) prepareUSBMuxDWithProbe(ctx context.Context, socketPath 
 	parentDir := filepath.Dir(socketPath)
 	if socketPath == defaultUSBMuxdSocketPath {
 		parentDir = dirRun
-		if err := os.MkdirAll(dirLockdown, 0755); err != nil {
+		if err := os.MkdirAll(dirLockdown, 0700); err != nil {
 			app.addWarnLog("SYSTEM", fmt.Sprintf("event=usb.lockdown_dir_prepare_failed error=%v", err))
 		}
 	}

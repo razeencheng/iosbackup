@@ -170,3 +170,125 @@ func TestReadPrivateFileRestrictsModeButExternalFileRemainsReadOnly(t *testing.T
 		t.Fatal("默认秘密文件必须收紧权限")
 	}
 }
+
+func TestEnsurePrivateDirectoryRejectsForeignStickyAndSkipsChmodWhenAlready0700(t *testing.T) {
+	parent := t.TempDir()
+	stickyDir := filepath.Join(parent, "sticky")
+	if err := os.Mkdir(stickyDir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stickyDir, os.ModeSticky|0o770); err != nil {
+		t.Fatal(err)
+	}
+
+	origEUID := currentEUID
+	t.Cleanup(func() { currentEUID = origEUID })
+	// 模拟运行 UID 与目录属主不同（如 10001 访问 root 属主的 1770 sticky 目录）。
+	currentEUID = func() int { return os.Geteuid() + 1 }
+	if err := EnsurePrivateDirectory(stickyDir); err == nil {
+		t.Fatal("EnsurePrivateDirectory must reject foreign-owner sticky directory")
+	}
+
+	// 恢复同属主并设为 0700：再次调用应跳过 chmod 并成功。
+	currentEUID = origEUID
+	privateDir := filepath.Join(parent, "private")
+	if err := os.Mkdir(privateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsurePrivateDirectory(privateDir); err != nil {
+		t.Fatalf("EnsurePrivateDirectory on already-0700 dir failed: %v", err)
+	}
+	info, err := os.Stat(privateDir)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("privateDir mode = %v err=%v, want 0700", info, err)
+	}
+}
+
+func TestAuditFunctionsArePurelyReadOnlyAndRespectExternalROFiles(t *testing.T) {
+	parent := t.TempDir()
+
+	// 1. 不存在的目录不会在只读审计阶段被悄悄创建。
+	missingDir := filepath.Join(parent, "not-created-yet")
+	audit, err := AuditPrivateDirectory(missingDir)
+	if err != nil || audit.Exists {
+		t.Fatalf("AuditPrivateDirectory(missing) = %+v err=%v", audit, err)
+	}
+	if _, statErr := os.Lstat(missingDir); !os.IsNotExist(statErr) {
+		t.Fatalf("AuditPrivateDirectory must never mkdir missing directory: %v", statErr)
+	}
+
+	// 2. 0755 目录在只读审计阶段不会被悄悄 chmod 成 0700。
+	looseDir := filepath.Join(parent, "loose")
+	if err := os.Mkdir(looseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	audit, err = AuditPrivateDirectory(looseDir)
+	if err != nil || !audit.Exists || audit.Mode.Perm() != 0o755 {
+		t.Fatalf("AuditPrivateDirectory(loose) = %+v err=%v", audit, err)
+	}
+	if info, _ := os.Stat(looseDir); info.Mode().Perm() != 0o755 {
+		t.Fatalf("AuditPrivateDirectory must not chmod directory, got %#o", info.Mode().Perm())
+	}
+
+	// 3. 异主 0755 目录（非 root 视角）必须拒绝。
+	origEUID := currentEUID
+	t.Cleanup(func() { currentEUID = origEUID })
+	currentEUID = func() int { return os.Geteuid() + 1 }
+	if _, err := AuditPrivateDirectory(looseDir); err == nil {
+		t.Fatal("AuditPrivateDirectory must reject foreign-owner directory under non-root")
+	}
+
+	// 4. 外部只读 0444 文件（即使属主不同）经 AuditReadableFile 必须放行且不改权限；
+	//    但托管内部文件经 AuditPrivateFile 在非 root 异主时必须拒绝。
+	roFile := filepath.Join(parent, "external-secret")
+	if err := os.WriteFile(roFile, []byte("secret-material"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	roAudit, err := AuditReadableFile(roFile)
+	if err != nil || !roAudit.Exists {
+		t.Fatalf("AuditReadableFile must allow external 0444 read-only file: %+v err=%v", roAudit, err)
+	}
+	if info, _ := os.Stat(roFile); info.Mode().Perm() != 0o444 {
+		t.Fatalf("AuditReadableFile must not chmod 0444 file, got %#o", info.Mode().Perm())
+	}
+	if _, err := AuditPrivateFile(roFile); err == nil {
+		t.Fatal("AuditPrivateFile must reject foreign-owner managed file under non-root")
+	}
+	currentEUID = origEUID
+
+	// 5. PrepareConfigsRoot 收紧权限并验证写探针，且不遗留临时文件。
+	if err := PrepareConfigsRoot(looseDir); err != nil {
+		t.Fatalf("PrepareConfigsRoot(loose) failed: %v", err)
+	}
+	if info, _ := os.Stat(looseDir); info.Mode().Perm() != 0o700 {
+		t.Fatalf("PrepareConfigsRoot must tighten dir to 0700, got %#o", info.Mode().Perm())
+	}
+	if entries, err := os.ReadDir(looseDir); err != nil || len(entries) != 0 {
+		t.Fatalf("PrepareConfigsRoot left probe artifacts: entries=%v err=%v", entries, err)
+	}
+}
+
+func TestPrepareConfigsRootFailsOnReadOnlyDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses DAC write restrictions")
+	}
+	dir := filepath.Join(t.TempDir(), "ro-configs")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	// 只读目录在 0500 下 PrepareConfigsRoot 必须先 chmod 或写探针失败？
+	// 注：同属主时 f.Chmod(0700) 会恢复 0700；为测试只读目录写探针失败，验证无法在不可写父目录下创建新目录。
+	unwritableParent := filepath.Join(t.TempDir(), "ro-parent")
+	if err := os.Mkdir(unwritableParent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(unwritableParent, 0o700) })
+	if err := PrepareConfigsRoot(filepath.Join(unwritableParent, "configs")); err == nil {
+		t.Fatal("PrepareConfigsRoot must fail when configs root cannot be created/written")
+	}
+}

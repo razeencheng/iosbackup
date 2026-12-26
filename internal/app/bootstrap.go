@@ -16,13 +16,10 @@ import (
 	"iosbackup/internal/persistence"
 )
 
-// loadConfigs 加载配置
+// loadConfigs 仅负责专用配置根目录与 backup_configs.json 读取（严格 Fail-Closed）；
+// BackupsRoot 的创建与可写性降级由 ensureBackupsRootDir 独立处理，不与核心配置加载混为一谈。
 func (app *application) loadConfigs() error {
-	// 创建必要的目录
 	if err := persistence.EnsurePrivateDirectory(app.paths.ConfigsRoot); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(app.paths.BackupsRoot, 0755); err != nil {
 		return err
 	}
 	configs, err := app.configStore.Load()
@@ -37,6 +34,12 @@ func (app *application) loadConfigs() error {
 		app.configs[udid] = &cfgCopy
 	}
 	return nil
+}
+
+func (app *application) ensureBackupsRootDir() {
+	if err := os.MkdirAll(app.paths.BackupsRoot, 0o755); err != nil {
+		log.Printf("event=preflight.backups_root_unavailable path=%s error=%v", app.paths.BackupsRoot, err)
+	}
 }
 
 // saveConfigs 保存配置
@@ -111,6 +114,10 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 	initLogLevel()
 	paths := applyRuntimeConfig(cfg)
 
+	if err := app.runStartupStoragePreflight(); err != nil {
+		return fmt.Errorf("startup preflight blocked: %w", err)
+	}
+
 	if err := app.initializeSecurity(); err != nil {
 		return err
 	}
@@ -128,10 +135,12 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 	// 先发布事件总线，再启动任何可能广播状态的后台任务。
 	app.hub = newEventHub()
 
-	// 加载配置
+	// 加载配置：任何非“双文件皆不存在（合法首次空卷）”的错误均必须 Fail-Closed 终止启动，
+	// 严禁吞错后以空配置覆写原有 backup_configs.json 与 .last-good。
 	if err := app.loadConfigs(); err != nil {
-		log.Printf("event=config.load_failed error=%v", err)
+		return fmt.Errorf("load backup configuration: %w", err)
 	}
+	app.ensureBackupsRootDir()
 	if err := app.cleanupBackupIndexTmpDir(); err != nil {
 		log.Printf("event=backup.index_tmp_cleanup_failed error=%v", err)
 	}

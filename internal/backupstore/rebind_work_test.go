@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -211,5 +212,108 @@ func TestSupportsCloneLeavesNoTempFiles(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("SupportsClone left stray files in %s: %v", dir, entries)
+	}
+}
+
+func TestStoreProbeClonePermissionDeniedDoesNotMarkUncertain(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses DAC directory write restrictions")
+	}
+	cases := []struct {
+		name string
+		sub  string
+		mode os.FileMode
+	}{
+		{name: "readonly_work_0500", sub: "work", mode: 0o500},
+		{name: "readonly_transactions_0500", sub: "transactions", mode: 0o500},
+		{name: "noexec_work_0600", sub: "work", mode: 0o600},
+		{name: "noexec_transactions_0600", sub: "transactions", mode: 0o600},
+		{name: "noread_work_0300", sub: "work", mode: 0o300},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			storeDir := filepath.Join(t.TempDir(), "store")
+			udid := "TEST-PROBE-RO"
+			storeID, err := NewID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := Create(storeDir, udid, storeID, time.Now().UTC())
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			defer s.Close()
+
+			// 先提交一个可读历史点，确保 ProbeClone 失败后仍可正常读取。
+			work, err := s.NewWork("bkp-seed-01")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(work.Directory, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(work.Directory, "Info.plist"), []byte("seed"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			genID, _ := NewID()
+			epochID, _ := NewID()
+			now := time.Now().UTC()
+			point, err := s.Commit(context.Background(), work.ID, Point{
+				Generation:  Generation{ID: genID, Kind: "unencrypted", CreatedAt: now},
+				EpochID:     epochID,
+				CompletedAt: now,
+				Day:         now.Format("2006-01-02"),
+				Timezone:    "UTC",
+				State:       "normal",
+				Check:       Check{State: "passed", Scope: "quick", CheckedAt: now},
+			})
+			if err != nil {
+				t.Fatalf("Commit: %v", err)
+			}
+
+			// 将 work 或 transactions 设为缺少写/遍历/读权限（0500/0600/0300）：
+			// ProbeClone 必须返回权限错误且绝不落盘事务或触发 ErrUncertain。
+			targetDir := filepath.Join(storeDir, tc.sub)
+			if err := os.Chmod(targetDir, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(targetDir, 0o700) })
+
+			supported, probeErr := s.ProbeClone(context.Background())
+			if probeErr == nil || supported {
+				t.Fatalf("ProbeClone on %#o %s = (%v, %v), want (false, EACCES)", tc.mode, tc.sub, supported, probeErr)
+			}
+			if errors.Is(probeErr, ErrUncertain) {
+				t.Fatalf("ProbeClone permission failure must NOT return ErrUncertain: %v", probeErr)
+			}
+			if !errors.Is(probeErr, syscall.EACCES) && !errors.Is(probeErr, os.ErrPermission) {
+				t.Fatalf("expected EACCES/ErrPermission from ProbeClone, got: %v", probeErr)
+			}
+
+			// 验证历史库仍然健康可读，未被永久标死为 ErrUncertain！
+			snap, snapErr := s.ReadSnapshot()
+			if snapErr != nil {
+				t.Fatalf("ReadSnapshot after ProbeClone EACCES failed (store was poisoned): %v", snapErr)
+			}
+			if _, ok := snap.Points[point.ID]; !ok {
+				t.Fatalf("committed point %s missing from snapshot", point.ID)
+			}
+			lease, leaseErr := s.Acquire(point.ID)
+			if leaseErr != nil {
+				t.Fatalf("Acquire after ProbeClone EACCES failed: %v", leaseErr)
+			}
+			_ = lease.Close()
+
+			// 恢复写权限后确认没有残留事务文件，且 ProbeClone 恢复正常。
+			if err := os.Chmod(targetDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if txEntries, err := os.ReadDir(filepath.Join(storeDir, "transactions")); err != nil || len(txEntries) != 0 {
+				t.Fatalf("ProbeClone left stray transaction entries after pre-check failure: %v %v", txEntries, err)
+			}
+			if _, err := s.ProbeClone(context.Background()); err != nil {
+				t.Fatalf("ProbeClone after restoring permissions failed: %v", err)
+			}
+		})
 	}
 }
