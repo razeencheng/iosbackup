@@ -85,7 +85,10 @@ func (l *authRateLimiter) Allow(rawIP string, now time.Time) (bool, time.Duratio
 	key := normalizeRateLimitIP(rawIP)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.allowLocked(key, now)
+}
 
+func (l *authRateLimiter) allowLocked(key string, now time.Time) (bool, time.Duration) {
 	rec, exists := l.entries[key]
 	if !exists {
 		return true, 0
@@ -100,6 +103,28 @@ func (l *authRateLimiter) Allow(rawIP string, now time.Time) (bool, time.Duratio
 	return true, 0
 }
 
+// Verify 在同一互斥锁区间内原子执行准入判定、纯内存凭据校验与成功/失败记账，
+// 防止同一 IP 的并发请求在 Allow 与 RecordFailure 之间形成 TOCTOU 突发绕过。
+// 调用方传入的 verify 回调必须是纯内存计算（如常量时间 SHA-256 比较），不得获取其他锁或执行 I/O。
+func (l *authRateLimiter) Verify(rawIP string, now time.Time, verify func() bool) (authenticated bool, rateLimited bool, retryAfter time.Duration) {
+	if l == nil {
+		return verify(), false, 0
+	}
+	key := normalizeRateLimitIP(rawIP)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if allowed, wait := l.allowLocked(key, now); !allowed {
+		return false, true, wait
+	}
+	if verify() {
+		delete(l.entries, key)
+		return true, false, 0
+	}
+	l.recordFailureLocked(key, now)
+	return false, false, 0
+}
+
 // RecordFailure 记录一次认证失败并按阶梯规则更新冷却时间。
 // 若该 IP 仍处于冷却期内，作为防御性保护直接返回，绝不顺延 blockedUntil。
 func (l *authRateLimiter) RecordFailure(rawIP string, now time.Time) {
@@ -109,7 +134,10 @@ func (l *authRateLimiter) RecordFailure(rawIP string, now time.Time) {
 	key := normalizeRateLimitIP(rawIP)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.recordFailureLocked(key, now)
+}
 
+func (l *authRateLimiter) recordFailureLocked(key string, now time.Time) {
 	rec, exists := l.entries[key]
 	if exists && !rec.blockedUntil.IsZero() && now.Before(rec.blockedUntil) {
 		return

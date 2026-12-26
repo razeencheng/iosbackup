@@ -107,16 +107,17 @@ func (a *authManager) authenticateRequestForMiddleware(r *http.Request) authChec
 	}
 	now := a.nowTime()
 	clientIP := requestIP(r)
-	if allowed, retryAfter := a.rateLimiter.Allow(clientIP, now); !allowed {
+	authenticated, rateLimited, retryAfter := a.rateLimiter.Verify(clientIP, now, func() bool {
+		return len(username) <= maxAuthCredentialBytes && len(password) <= maxAuthCredentialBytes && a.Authenticate(username, password)
+	})
+	if rateLimited {
 		secs := retryAfterSeconds(retryAfter)
-		log.Printf("event=auth.rate_limited path=%s ip=%s retry_after_s=%d", r.URL.Path, normalizeRateLimitIP(clientIP), secs)
+		log.Printf("event=auth.rate_limited method=basic_auth ip=%s retry_after_s=%d", normalizeRateLimitIP(clientIP), secs)
 		return authCheckResult{method: authMethodNone, rateLimited: true, retryAfter: retryAfter}
 	}
-	if len(username) > maxAuthCredentialBytes || len(password) > maxAuthCredentialBytes || !a.Authenticate(username, password) {
-		a.rateLimiter.RecordFailure(clientIP, now)
+	if !authenticated {
 		return authCheckResult{method: authMethodNone}
 	}
-	a.rateLimiter.RecordSuccess(clientIP)
 	return authCheckResult{method: authMethodBasic}
 }
 

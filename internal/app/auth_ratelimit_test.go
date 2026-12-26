@@ -154,51 +154,99 @@ func TestAuthRateLimiterCapacityEvictionProtectsBlockedEntries(t *testing.T) {
 		t.Fatal("expected oldest unblocked entry 203.0.113.10 to be evicted")
 	}
 
-	// When all entries are blocked, eviction removes the earliest blockedUntil.
+	// When ALL entries are actively blocked, eviction removes the one with the earliest blockedUntil.
 	now2 := now.Add(10 * time.Minute)
 	limiter2 := newAuthRateLimiter(func() time.Time { return now2 })
 	limiter2.maxEntries = 2
+	// 203.0.113.20: 6 failures at now2+1s -> blocked until now2+6s
 	for i := 0; i < 6; i++ {
-		limiter2.RecordFailure("203.0.113.20", now2) // blocked until +5s
+		limiter2.RecordFailure("203.0.113.20", now2.Add(1*time.Second))
 	}
-	for i := 0; i < 7; i++ {
-		tStep := now2
-		if i == 6 {
-			tStep = now2.Add(5 * time.Second)
-		}
-		limiter2.RecordFailure("203.0.113.21", tStep) // blocked until +20s
+	// 203.0.113.21: 6 failures at now2 (blocked until now2+5s), 7th at now2+5s -> blocked until now2+20s
+	for i := 0; i < 6; i++ {
+		limiter2.RecordFailure("203.0.113.21", now2)
 	}
-	limiter2.RecordFailure("203.0.113.22", now2.Add(6*time.Second)) // 203.0.113.20 already expired -> evicted first
+	limiter2.RecordFailure("203.0.113.21", now2.Add(5*time.Second))
+
+	// At now2+5s BOTH 203.0.113.20 (until +6s) and 203.0.113.21 (until +20s) are actively blocked.
+	tEvict := now2.Add(5 * time.Second)
+	if allowed, _ := limiter2.Allow("203.0.113.20", tEvict); allowed {
+		t.Fatal("precondition failed: 203.0.113.20 must be actively blocked at eviction time")
+	}
+	if allowed, _ := limiter2.Allow("203.0.113.21", tEvict); allowed {
+		t.Fatal("precondition failed: 203.0.113.21 must be actively blocked at eviction time")
+	}
+	limiter2.RecordFailure("203.0.113.22", tEvict)
 	if len(limiter2.entries) != 2 {
 		t.Fatalf("len(limiter2.entries) = %d, want 2", len(limiter2.entries))
 	}
-	if allowed, _ := limiter2.Allow("203.0.113.21", now2.Add(6*time.Second)); allowed {
-		t.Fatal("longer-blocked entry should remain protected")
+	if _, stillPresent := limiter2.entries["203.0.113.20"]; stillPresent {
+		t.Fatal("expected earliest-expiring blocked entry 203.0.113.20 to be evicted")
+	}
+	if allowed, _ := limiter2.Allow("203.0.113.21", tEvict); allowed {
+		t.Fatal("longer-blocked entry 203.0.113.21 should remain protected")
 	}
 }
 
-func TestAuthRateLimiterConcurrentRace(t *testing.T) {
-	now := time.Date(2026, 12, 26, 11, 0, 0, 0, time.UTC)
-	limiter := newAuthRateLimiter(func() time.Time { return now })
-	var wg sync.WaitGroup
-	for g := 0; g < 16; g++ {
+func TestAuthRateLimiterConcurrentBurstAtomicity(t *testing.T) {
+	clock := time.Date(2026, 12, 26, 11, 0, 0, 0, time.UTC)
+	_, handler, _ := newAuthRateLimitTestApp(t, &clock)
+	remote := "198.51.100.99:40000"
+
+	const workers = 32
+	start := make(chan struct{})
+	var (
+		wg           sync.WaitGroup
+		mu           sync.Mutex
+		unauthorized int
+		rateLimited  int
+	)
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
-		go func(id int) {
+		go func() {
 			defer wg.Done()
-			ip := fmt.Sprintf("198.51.100.%d", id%8)
-			for i := 0; i < 50; i++ {
-				allowed, _ := limiter.Allow(ip, now)
-				if allowed {
-					if i%7 == 0 {
-						limiter.RecordSuccess(ip)
-					} else {
-						limiter.RecordFailure(ip, now)
-					}
-				}
+			<-start
+			req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+			req.RemoteAddr = remote
+			req.SetBasicAuth("iosbackup", "wrong-password")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			mu.Lock()
+			switch rec.Code {
+			case http.StatusUnauthorized:
+				unauthorized++
+			case http.StatusTooManyRequests:
+				rateLimited++
+			default:
+				t.Errorf("unexpected status %d", rec.Code)
 			}
-		}(g)
+			mu.Unlock()
+		}()
 	}
+	close(start)
 	wg.Wait()
+
+	// Exactly burst+1 (6) concurrent failures reach verification (5 burst + 6th triggers 5s cooldown);
+	// all remaining 26 must immediately receive 429 without TOCTOU burst bypass.
+	if unauthorized != authRateLimitBurst+1 || rateLimited != workers-(authRateLimitBurst+1) {
+		t.Fatalf("concurrent counts: 401=%d, 429=%d; want 401=%d, 429=%d",
+			unauthorized, rateLimited, authRateLimitBurst+1, workers-(authRateLimitBurst+1))
+	}
+}
+
+func TestAuthPasswordFileRejectsOversizedPassword(t *testing.T) {
+	over4096 := strings.Repeat("z", maxAuthCredentialBytes+1)
+	pwPath := filepath.Join(t.TempDir(), "oversized-password")
+	if err := writeFileAtomic(pwPath, []byte(over4096+"\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	cfg := defaultRuntimeConfig()
+	cfg.AuthEnabled = true
+	cfg.ConfigsRoot = t.TempDir()
+	cfg.AdminPasswordFile = pwPath
+	if _, _, err := newAuthManager(cfg, newAppPaths(cfg)); err == nil || !strings.Contains(err.Error(), "4096") {
+		t.Fatalf("expected startup rejection for >4096B password file, got %v", err)
+	}
 }
 
 func newAuthRateLimitTestApp(t *testing.T, clock *time.Time) (*application, http.Handler, string) {

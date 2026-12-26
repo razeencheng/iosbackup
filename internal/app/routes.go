@@ -209,20 +209,21 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	now := app.authManager.nowTime()
 	clientIP := requestIP(r)
-	if allowed, retryAfter := app.authManager.rateLimiter.Allow(clientIP, now); !allowed {
+	password := r.Form.Get("password")
+	authenticated, rateLimited, retryAfter := app.authManager.rateLimiter.Verify(clientIP, now, func() bool {
+		return len(password) <= maxAuthCredentialBytes && app.authManager.AuthenticatePassword(password)
+	})
+	if rateLimited {
 		secs := retryAfterSeconds(retryAfter)
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		log.Printf("event=auth.rate_limited path=/login ip=%s retry_after_s=%d", normalizeRateLimitIP(clientIP), secs)
+		log.Printf("event=auth.rate_limited method=login ip=%s retry_after_s=%d", normalizeRateLimitIP(clientIP), secs)
 		app.renderLogin(w, r, http.StatusTooManyRequests, next, i18n.AuthRateLimited, map[string]any{"seconds": secs})
 		return
 	}
-	password := r.Form.Get("password")
-	if len(password) > maxAuthCredentialBytes || !app.authManager.AuthenticatePassword(password) {
-		app.authManager.rateLimiter.RecordFailure(clientIP, now)
+	if !authenticated {
 		app.renderLogin(w, r, http.StatusUnauthorized, next, i18n.LoginInvalidCredentials, nil)
 		return
 	}
-	app.authManager.rateLimiter.RecordSuccess(clientIP)
 	token, err := app.authManager.createSession(now)
 	if err != nil {
 		log.Printf("event=auth.session_create_failed error=%v", err)

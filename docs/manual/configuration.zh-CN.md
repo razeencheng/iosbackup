@@ -42,7 +42,7 @@ curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --retry-max-time 90 htt
 | `IOSBK_BACKUPS_DIR` | `/backups` | `/backups` | 绝对目录且不能为 /；设备保存位置必须在此目录内。 |
 | `IOSBK_PLIST_MAX_MIB` | `64` | `64` | 检查和浏览时单个 plist 输入及转换输出的解析上限，单位 MiB，整数 1–256。超限文件仍可保存、导入、导出。 |
 | `IOSBK_AUTH_ENABLED` | `false` | `true` | true / false。推荐部署始终开启认证。 |
-| `IOSBK_ADMIN_PASSWORD_FILE` | `未设置` | `未设置` | 可选自定义密码文件的绝对路径，至少 24 字节；默认自动管理密码和摘要，见下文。读取时去掉末尾一组 CR/LF。 |
+| `IOSBK_ADMIN_PASSWORD_FILE` | `未设置` | `未设置` | 可选自定义密码文件的绝对路径，去掉末尾一组 CR/LF 后长度须为 24–4096 字节；默认自动管理密码和摘要，见下文。 |
 | `IOSBK_TRUST_DEVICE_ENABLED` | `false` | `false` | true / false；设备信任的可选开关。保持 `false`（默认）时每次登录都需要密码，且完全不会读写受信设备文件。 |
 | `IOSBK_TRUST_DEVICE_DAYS` | `90` | `90` | 设备信任有效期（天），整数 `1`–`365`；仅在 `IOSBK_TRUST_DEVICE_ENABLED=true` 时生效。 |
 | `IOSBK_SECRET_KEY` | `未设置` | `未设置` | 可选环境主密钥：标准 Base64 编码的恰 32 字节；与密钥文件覆盖互斥。 |

@@ -179,6 +179,9 @@ func readAdminPassword(path string, private bool) (string, error) {
 	if len(password) < 24 {
 		return "", errors.New("administrator password file must provide a high-entropy password of at least 24 characters")
 	}
+	if len(password) > maxAuthCredentialBytes {
+		return "", fmt.Errorf("administrator password file must not exceed %d bytes", maxAuthCredentialBytes)
+	}
 	return password, nil
 }
 
