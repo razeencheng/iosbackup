@@ -361,17 +361,54 @@ func TestKeybagParserRejectsAmbiguousOrUnboundedEvidence(t *testing.T) {
 }
 
 func TestKeybagPasswordProofRejectsPartiallySupportedClasses(t *testing.T) {
+	// 保留原始组合篡改回归用例，并拆补单变量回归，防止有效 WPKY 被忽略或仅因 WPKY 损坏而误通过。
 	for _, tag := range []string{"KTYP", "WRAP"} {
+		t.Run("combined-"+tag+"-and-WPKY", func(t *testing.T) {
+			bag := testBackupKeybag("password", 10, false)
+			start := bytes.Index(bag, []byte("CLAS"))
+			offset := start + bytes.Index(bag[start:], []byte(tag))
+			binary.BigEndian.PutUint32(bag[offset+8:], 0xffffffff)
+			wrapped := start + bytes.Index(bag[start:], []byte("WPKY"))
+			bag[wrapped+8] ^= 1
+			if backupKeybagPasswordMatches(context.Background(), bag, "password") {
+				t.Fatal("partially verifiable bag accepted", tag)
+			}
+		})
+	}
+	for _, ktyp := range []uint32{1, 2, 0xffffffff} {
+		t.Run("only-KTYP", func(t *testing.T) {
+			bag := testBackupKeybag("password", 10, false)
+			start := bytes.Index(bag, []byte("CLAS"))
+			offset := start + bytes.Index(bag[start:], []byte("KTYP"))
+			binary.BigEndian.PutUint32(bag[offset+8:], ktyp)
+			// WPKY 保持完全合法，验证严格模式必须独立拒绝非 AES KTYP。
+			if backupKeybagPasswordMatches(context.Background(), bag, "password") {
+				t.Fatalf("unsupported KTYP=%d accepted with valid WPKY", ktyp)
+			}
+		})
+	}
+	for _, wrap := range []uint32{0, 1, 4, 0xffffffff} {
+		t.Run("only-WRAP", func(t *testing.T) {
+			bag := testBackupKeybag("password", 10, false)
+			start := bytes.Index(bag, []byte("CLAS"))
+			offset := start + bytes.Index(bag[start:], []byte("WRAP"))
+			binary.BigEndian.PutUint32(bag[offset+8:], wrap)
+			// WPKY 保持完全合法，验证严格模式必须独立拒绝非 {2,3} WRAP。
+			if backupKeybagPasswordMatches(context.Background(), bag, "password") {
+				t.Fatalf("unsupported WRAP=%d accepted with valid WPKY", wrap)
+			}
+		})
+	}
+	t.Run("only-WPKY", func(t *testing.T) {
 		bag := testBackupKeybag("password", 10, false)
 		start := bytes.Index(bag, []byte("CLAS"))
-		offset := start + bytes.Index(bag[start:], []byte(tag))
-		binary.BigEndian.PutUint32(bag[offset+8:], 0xffffffff)
 		wrapped := start + bytes.Index(bag[start:], []byte("WPKY"))
 		bag[wrapped+8] ^= 1
+		// KTYP/WRAP 保持完全合法，验证严格模式必须拒绝被篡改的 WPKY。
 		if backupKeybagPasswordMatches(context.Background(), bag, "password") {
-			t.Fatal("partially verifiable bag accepted", tag)
+			t.Fatal("tampered WPKY accepted with valid KTYP and WRAP")
 		}
-	}
+	})
 }
 
 func FuzzBackupKeybag(f *testing.F) {
