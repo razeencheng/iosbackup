@@ -241,6 +241,7 @@ type application struct {
 	deviceRemovalPending       map[string]bool
 	// manifestRows 可注入，生产默认使用 sqlite3 流式读取 Manifest.db。
 	manifestRows               backupManifestRowStreamer
+	backupIndexTmpCapacity     func(string) (backupstore.Capacity, error)
 	connector                  *connector.Manager
 	wifiSyncAttempted          map[string]bool
 	lockdownDir                string

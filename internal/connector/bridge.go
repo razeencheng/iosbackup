@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,11 +28,12 @@ type BridgeMessage struct {
 type Bridge struct {
 	socketPath string
 
-	mu       sync.Mutex
-	listener net.Listener
-	conns    map[uint32]*bridgeConn
-	nextID   uint32
-	closed   bool
+	mu          sync.Mutex
+	listener    net.Listener
+	ownedSocket bool
+	conns       map[uint32]*bridgeConn
+	nextID      uint32
+	closed      bool
 
 	done     chan struct{}
 	outbound chan BridgeMessage
@@ -71,12 +71,16 @@ func (b *Bridge) Start() error {
 	}
 	b.mu.Unlock()
 
-	if err := os.MkdirAll(filepath.Dir(b.socketPath), 0o755); err != nil {
+	if err := prepareBridgeSocketPath(b.socketPath); err != nil {
 		return err
 	}
-	_ = os.Remove(b.socketPath)
 	listener, err := net.Listen("unix", b.socketPath)
 	if err != nil {
+		return err
+	}
+	if err := secureBridgeSocketFile(b.socketPath); err != nil {
+		_ = listener.Close()
+		_ = os.Remove(b.socketPath)
 		return err
 	}
 
@@ -88,6 +92,7 @@ func (b *Bridge) Start() error {
 		return fmt.Errorf("bridge closed")
 	}
 	b.listener = listener
+	b.ownedSocket = true
 	b.mu.Unlock()
 
 	go b.acceptLoop(listener)
@@ -213,6 +218,8 @@ func (b *Bridge) Close() error {
 	close(b.done)
 	listener := b.listener
 	b.listener = nil
+	ownedSocket := b.ownedSocket
+	b.ownedSocket = false
 	conns := make([]*bridgeConn, 0, len(b.conns))
 	for _, bc := range b.conns {
 		conns = append(conns, bc)
@@ -226,6 +233,8 @@ func (b *Bridge) Close() error {
 	for _, bc := range conns {
 		_ = bc.rw.Close()
 	}
-	_ = os.Remove(b.socketPath)
+	if ownedSocket {
+		_ = os.Remove(b.socketPath)
+	}
 	return nil
 }

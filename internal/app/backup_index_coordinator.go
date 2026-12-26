@@ -7,11 +7,43 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"iosbackup/internal/backupstore"
 	"iosbackup/internal/i18n"
+	"iosbackup/internal/persistence"
 )
+
+const (
+	// SQLite 排序暂存目录与 CSV 写入共用 ConfigsRoot 卷：必须保留高于 PR #86 持久化事务门槛
+	// （16 MiB / 33 inode）的联合余量，防止大型 Manifest.db 排序 + CSV 产出挤占持久化事务空间。
+	backupIndexSQLiteTmpBaseHeadroomBytes uint64 = 32 << 20
+	backupIndexSQLiteTmpMinFreeBytes      uint64 = transactionMinFreeBytes + backupIndexSQLiteTmpBaseHeadroomBytes
+	backupIndexSQLiteTmpMinFreeInodes     uint64 = transactionMinFreeInodes + 32
+)
+
+// backupIndexSQLiteRequiredFreeBytes 根据 Manifest.db 实际体积计算配置卷联合空间门槛：
+// 至少保留 PR #86 事务余量（16 MiB）加上 max(32 MiB, 3 * manifestBytes)（覆盖外部排序暂存与 CSV 输出）。
+func backupIndexSQLiteRequiredFreeBytes(manifestBytes int64) uint64 {
+	scratch := backupIndexSQLiteTmpBaseHeadroomBytes
+	if manifestBytes > 0 {
+		// 按 3x Manifest.db 估算外部排序暂存（~2x）+ CSV 输出（~1x），并用 uint64 防止溢出。
+		mb := uint64(manifestBytes)
+		estimated := mb * 3
+		if estimated/3 != mb {
+			estimated = ^uint64(0) - transactionMinFreeBytes
+		}
+		if estimated > scratch {
+			scratch = estimated
+		}
+	}
+	if scratch > ^uint64(0)-transactionMinFreeBytes {
+		return ^uint64(0)
+	}
+	return transactionMinFreeBytes + scratch
+}
 
 type backupIndexBrief struct {
 	SourceKey      string `json:"source_key"`
@@ -114,10 +146,154 @@ func (app *application) backupIndexManager() *backupIndexCoordinator {
 	}
 	return app.backupIndex
 }
+func (app *application) backupIndexSQLiteTmpRoot() string {
+	return filepath.Join(app.paths.ConfigsRoot, "backup-index", ".tmp")
+}
+
+const backupIndexSQLiteTmpPrefix = "sqlite-"
+
+// cleanupBackupIndexTmpDir 在启动时仅清理中断遗留的 sqlite-* 暂存目录，
+// 拒绝符号链接、非 sqlite-* 内容以及与 BackupsRoot 重叠的路径，防止误删持久化备份数据。
+func (app *application) cleanupBackupIndexTmpDir() error {
+	tmpRoot := app.backupIndexSQLiteTmpRoot()
+	info, err := os.Lstat(tmpRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("unsafe backup index temp directory: %s", tmpRoot)
+	}
+	if pathContainsOrEquals(tmpRoot, app.paths.BackupsRoot) {
+		return fmt.Errorf("refusing to clean backup index temp directory %s overlapping backups root %s", tmpRoot, app.paths.BackupsRoot)
+	}
+	root, err := os.OpenRoot(tmpRoot)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := os.ReadDir(tmpRoot)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, backupIndexSQLiteTmpPrefix) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		if err := removeTreeWithinRoot(root, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func pathContainsOrEquals(parent, child string) bool {
+	if strings.TrimSpace(parent) == "" || strings.TrimSpace(child) == "" {
+		return false
+	}
+	check := func(a, b string) bool {
+		aAbs, errA := filepath.Abs(filepath.Clean(a))
+		bAbs, errB := filepath.Abs(filepath.Clean(b))
+		if errA != nil || errB != nil {
+			return false
+		}
+		rel, err := filepath.Rel(aAbs, bAbs)
+		if err != nil {
+			return false
+		}
+		return rel == "." || (rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	}
+	if check(parent, child) {
+		return true
+	}
+	pReal, errP := resolvePathForContainment(parent)
+	cReal, errC := resolvePathForContainment(child)
+	if errP == nil && errC == nil && check(pReal, cReal) {
+		return true
+	}
+	return false
+}
+
+func removeTreeWithinRoot(root *os.Root, rel string) error {
+	info, err := root.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 && info.IsDir() {
+		dir, err := root.Open(rel)
+		if err != nil {
+			return err
+		}
+		names, readErr := dir.Readdirnames(-1)
+		closeErr := dir.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		for _, name := range names {
+			if err := removeTreeWithinRoot(root, filepath.Join(rel, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return root.Remove(rel)
+}
+
+// prepareBackupIndexSQLiteTmpDir 准备位于 ConfigsRoot/backup-index/.tmp 的单次私有暂存目录，
+// 按 Manifest.db 实际体积核查配置卷联合剩余空间与 inode，避免排序暂存与 CSV 输出挤占 PR #86 预留的 16 MiB / 33 inode。
+func (app *application) prepareBackupIndexSQLiteTmpDir(manifestBytes int64) (string, func(), error) {
+	indexBase := filepath.Join(app.paths.ConfigsRoot, "backup-index")
+	tmpRoot := app.backupIndexSQLiteTmpRoot()
+	if err := persistence.EnsurePrivateDirectory(indexBase); err != nil {
+		return "", nil, indexReadError(i18n.BackupIndexRefreshFailed, err, err)
+	}
+	if err := persistence.EnsurePrivateDirectory(tmpRoot); err != nil {
+		return "", nil, indexReadError(i18n.BackupIndexRefreshFailed, err, err)
+	}
+	capFn := app.backupIndexTmpCapacity
+	if capFn == nil {
+		capFn = backupstore.StorageCapacity
+	}
+	requiredBytes := backupIndexSQLiteRequiredFreeBytes(manifestBytes)
+	capInfo, capErr := capFn(tmpRoot)
+	if capErr != nil || !capInfo.BytesKnown || capInfo.Bytes < requiredBytes || (capInfo.InodesKnown && capInfo.Inodes < backupIndexSQLiteTmpMinFreeInodes) {
+		detail := capErr
+		if detail == nil {
+			detail = fmt.Errorf("insufficient headroom on configs volume for backup index temp dir (free_bytes=%d required_bytes=%d manifest_bytes=%d free_inodes=%d min_inodes=%d)", capInfo.Bytes, requiredBytes, manifestBytes, capInfo.Inodes, backupIndexSQLiteTmpMinFreeInodes)
+		}
+		return "", nil, indexReadError(i18n.BackupIndexRefreshFailed, backupstore.ErrCapacity, detail)
+	}
+	runDir, err := os.MkdirTemp(tmpRoot, backupIndexSQLiteTmpPrefix+"*")
+	if err != nil {
+		return "", nil, indexReadError(i18n.BackupIndexRefreshFailed, err, err)
+	}
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		_ = os.RemoveAll(runDir)
+		return "", nil, indexReadError(i18n.BackupIndexRefreshFailed, err, err)
+	}
+	cleanup := func() {
+		_ = os.RemoveAll(runDir)
+	}
+	return runDir, cleanup, nil
+}
+
 func (app *application) readLocalBackupIndex(ctx context.Context, src backupIndexSource) (backupIndexOverview, backupIndexProducer, error) {
 	overview, overviewErr := app.plistLimit().readBackupIndexOverview(ctx, src, nil)
 	produce := func(emit func([]string) error) error {
-		_, err := streamLocalBackupIndex(ctx, src, overview.Encrypted, app.manifestRows, func(r backupIndexRecord) error {
+		// 延迟至确认未加密、来源稳定且 SQLite 头校验通过后才准备暂存目录并检查容量，
+		// 避免低空间时把已加密/损坏/缺失的备份错误归类为 api.backup_index_refresh_failed。
+		_, err := streamLocalBackupIndexWithTmpDir(ctx, src, overview.Encrypted, app.manifestRows, app.prepareBackupIndexSQLiteTmpDir, func(r backupIndexRecord) error {
 			return emit([]string{r.FileID, r.Domain, r.RelativePath, strconv.Itoa(r.Flags)})
 		})
 		return err

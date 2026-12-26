@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -48,9 +49,20 @@ func (app *application) saveConfigs() error {
 	return app.configStore.Replace(configs)
 }
 
+func handleCLIArgs(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 2 && args[1] == "--version" {
+		_, err := fmt.Fprintln(stdout, buildinfo.Version)
+		return true, err
+	}
+	return false, nil
+}
+
 // Run loads the runtime configuration and runs the application until ctx is
 // cancelled or the HTTP server exits.
 func Run(ctx context.Context) error {
+	if handled, err := handleCLIArgs(os.Args, os.Stdout); handled {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -119,6 +131,9 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 	// 加载配置
 	if err := app.loadConfigs(); err != nil {
 		log.Printf("event=config.load_failed error=%v", err)
+	}
+	if err := app.cleanupBackupIndexTmpDir(); err != nil {
+		log.Printf("event=backup.index_tmp_cleanup_failed error=%v", err)
 	}
 
 	// 在设备调度和写入服务启动前核对已登记历史事务；不自动认领未知目录。
