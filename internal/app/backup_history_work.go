@@ -56,6 +56,10 @@ type sealingWorkScan struct {
 // scanSealingWork 在释放 backupStorage.mu 后扫描该设备全部已登记 Store，
 // 遵守锁顺序（禁止 backupStorage.mu → Store.*），单趟原子读取 transactions/ 并区分启动未打开与运行时故障。
 func (m *backupStorage) scanSealingWork(ctx context.Context, udid string, allowRecover bool) (sealingWorkScan, error) {
+	return m.scanSealingWorkWithMode(ctx, udid, allowRecover, false)
+}
+
+func (m *backupStorage) scanSealingWorkWithMode(ctx context.Context, udid string, allowRecover bool, nonBlocking bool) (sealingWorkScan, error) {
 	type target struct {
 		id            string
 		store         *backupstore.Store
@@ -131,10 +135,10 @@ func (m *backupStorage) scanSealingWork(ctx context.Context, udid string, allowR
 		}
 		var workScan backupstore.WorkScan
 		var err error
-		if allowRecover {
+		if allowRecover && !nonBlocking {
 			workScan, err = t.store.ScanWork()
 		} else {
-			// 非独占探测使用非阻塞 TryScanWork，单次加锁扫描 transactions/，避免阻塞写准入与调度器。
+			// 非独占探测及任务登记前准入使用非阻塞 TryScanWork，单次加锁扫描 transactions/，避免阻塞写准入与调度器。
 			workScan, err = t.store.TryScanWork()
 		}
 		if errors.Is(err, backupstore.ErrUncertain) {
@@ -207,6 +211,14 @@ func firstSortedError(errs map[string]error) error {
 // （EpochID == ""）、无已封存或待保副本，且没有已打开 Store 处于待恢复或恢复失败状态时，
 // 仅放行启动时无法打开的初始建库失败记录。
 func (app *application) checkDeviceSealingAdmission(ctx context.Context, udid string, allowRecover bool, allowUnavailableWithoutEpoch bool) error {
+	return app.checkDeviceSealingAdmissionWithMode(ctx, udid, allowRecover, allowUnavailableWithoutEpoch, false)
+}
+
+func (app *application) checkDeviceSealingAdmissionNonBlocking(ctx context.Context, udid string, allowRecover bool, allowUnavailableWithoutEpoch bool) error {
+	return app.checkDeviceSealingAdmissionWithMode(ctx, udid, allowRecover, allowUnavailableWithoutEpoch, true)
+}
+
+func (app *application) checkDeviceSealingAdmissionWithMode(ctx context.Context, udid string, allowRecover bool, allowUnavailableWithoutEpoch bool, nonBlocking bool) error {
 	// 优先读取纯内存封存快照，避免整理持 opMu 期间所有写接口挂起数小时。
 	if app.sealingController().hasPendingOrActive(udid) {
 		return newHistoryAdmissionError(i18n.HistoryPendingWork, errHistoryPendingWork)
@@ -217,7 +229,7 @@ func (app *application) checkDeviceSealingAdmission(ctx context.Context, udid st
 	if m == nil {
 		return nil
 	}
-	scan, err := m.scanSealingWork(ctx, udid, allowRecover)
+	scan, err := m.scanSealingWorkWithMode(ctx, udid, allowRecover, nonBlocking)
 	if err != nil {
 		return newHistoryAdmissionError(i18n.HistoryUnavailable, err)
 	}
@@ -304,8 +316,18 @@ func (app *application) schedulerSealingReady(udid string) bool {
 		app.mu.Lock()
 		delete(app.backupInProgress, udid)
 		app.mu.Unlock()
+		app.warmController().wakeIfPending()
 	}()
-	scan, err = m.scanSealingWork(app.rootCtx, udid, true)
+	recCtx := app.rootCtx
+	if recCtx == nil {
+		recCtx = context.Background()
+	}
+	releaseWarm, wErr := app.warmController().blockAndPreempt(recCtx, udid)
+	if wErr != nil {
+		return false
+	}
+	defer releaseWarm()
+	scan, err = m.scanSealingWork(recCtx, udid, true)
 	if err != nil || len(scan.Sealing) > 0 || len(scan.PreservedWork) > 0 || len(scan.PendingDiscard) > 0 || len(scan.OpenStoreErrors) > 0 {
 		return false
 	}
@@ -452,7 +474,7 @@ func (m *backupStorage) reclaimHistoryWork(ctx context.Context, udid string) err
 			return err
 		}
 		for _, id := range ids {
-			if (catalog.StoreID == st.WritableStore && id == st.WritableID) || m.isPreservedWork(catalog.StoreID, id) {
+			if (catalog.StoreID == st.WritableStore && id == st.WritableID) || m.isPreservedWork(catalog.StoreID, id) || m.isProtectedWarmWork(udid, st, catalog.StoreID, id) {
 				continue
 			}
 			if err = s.AbortWork(ctx, id); err != nil {

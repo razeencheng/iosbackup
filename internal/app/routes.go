@@ -783,6 +783,7 @@ func (app *application) handleBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job, err := app.beginBackupJobWithOptions(udid, "", "", backupJobOptions{
+		ctx:              r.Context(),
 		automatic:        false,
 		source:           "manual",
 		resumeHold:       true,
@@ -888,7 +889,15 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
 			app.broadcastStatus()
+			app.warmController().wakeIfPending()
 		}()
+
+		releaseWarm, wErr := app.invalidateAndPreemptWarmWork(r.Context(), udid)
+		if wErr != nil {
+			writeOperationError(w, http.StatusConflict, wErr, i18n.Busy)
+			return
+		}
+		defer releaseWarm()
 
 		if err := app.checkDeviceSealingAdmission(r.Context(), udid, true, !candidate.History.Enabled); err != nil {
 			status := http.StatusConflict

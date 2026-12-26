@@ -173,6 +173,14 @@ func (app *application) PerformBackup(udid string) error {
 
 // runBackupJob 共用执行、通知和收束，所有资源在终态发布前释放。
 func (app *application) runBackupJob(job *backupJob) (retErr error) {
+	// 整个前台备份生命周期（含本地准备、手机传输与前台封存）持续阻断其他设备后台预热，
+	// 防止共享卷物理预热在传输中途抢占空间引发 ENOSPC；在 finishBackupJob 退出 backupInProgress 后才释放并唤醒续热。
+	var releaseAllWarm func()
+	defer func() {
+		if releaseAllWarm != nil {
+			releaseAllWarm()
+		}
+	}()
 	defer func() { app.finishBackupJob(job, retErr) }()
 	udid, cfg, device := job.udid, job.config, job.device
 	var check *backupCheckResult
@@ -218,6 +226,14 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	}
 	// 先停止旧索引扫描，备份进程才能修改这份备份。
 	app.beginBackupIndexWrite(udid, backupDir, true)
+	var warmErr error
+	releaseAllWarm, warmErr = app.warmController().blockAndPreempt(job.ctx, "")
+	if warmErr != nil {
+		if (errors.Is(warmErr, context.Canceled) || errors.Is(warmErr, context.DeadlineExceeded)) && context.Cause(job.ctx) != nil {
+			return context.Cause(job.ctx)
+		}
+		return warmErr
+	}
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		return err
 	}

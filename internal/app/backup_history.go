@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"iosbackup/internal/backupstore"
@@ -178,6 +180,11 @@ func (app *application) historySourceRoot(udid, root string) (string, error) {
 
 // Called only while the common device admission and index writer are held.
 func (app *application) prepareBackupHistory(job *backupJob, root string) (*backupHistoryRun, error) {
+	releaseWarm, err := app.warmController().blockAndPreempt(job.ctx, job.udid)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWarm()
 	if err := app.checkDeviceSealingAdmission(job.ctx, job.udid, true, !job.config.History.Enabled); err != nil {
 		return nil, err
 	}
@@ -227,14 +234,17 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	}
 	st, err = m.reconcileHistoryLatest(job.udid)
 	if err != nil {
+		app.warmController().setReclaimBlocked(job.udid, true)
 		return nil, err
 	}
 	if err = app.checkDeviceSealingAdmission(job.ctx, job.udid, false, false); err != nil {
 		return nil, err
 	}
 	if err = m.reclaimHistoryWork(job.ctx, job.udid); err != nil {
+		app.warmController().setReclaimBlocked(job.udid, true)
 		return nil, err
 	}
+	app.warmController().setReclaimBlocked(job.udid, false)
 	st, err = m.deviceState(job.udid)
 	if err != nil {
 		return nil, err
@@ -253,6 +263,15 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	if !safeBackupRoot(root) {
 		return nil, backupstore.ErrUnsafe
 	}
+	// 所有后续路径（含稳态封存 saveDevice 与关闭历史后的当前写入状态更新）都会写入配置卷；
+	// 先校验配置卷最低事务余量并在不足时驱逐可丢弃热副本，避免后续 saveDevice 遭遇 ENOSPC 将全局存储标为 ErrUncertain。
+	keepWarmForConfig := job.udid
+	if !policy.Enabled || job.request.Mode == "full" || st.Phase != "active" || st.Root != root {
+		keepWarmForConfig = ""
+	}
+	if !app.ensureWritableHeadroomBeforePersist(ctx, keepWarmForConfig, true, app.paths.ConfigsRoot) {
+		return nil, backupstore.ErrCapacity
+	}
 	if !policy.Enabled {
 		if st.Phase != "disabled" || st.Root != root {
 			st, err = app.disableBackupHistory(ctx, job, root, st)
@@ -268,7 +287,16 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 			if err = store.AbortWork(ctx, st.WritableID); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
+			releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+			if err != nil {
+				return nil, err
+			}
+			if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, root, app.paths.ConfigsRoot) {
+				releaseAllWarm()
+				return nil, backupstore.ErrCapacity
+			}
 			work, _, err := m.prepareFrom(ctx, st.StoreID, job.id, "", "", app.historyCopyOptions(job))
+			releaseAllWarm()
 			if err != nil {
 				return nil, err
 			}
@@ -299,9 +327,25 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 			return nil, err
 		}
 	}
-	id, err := m.create(ctx, root, job.udid)
-	if err != nil {
-		return nil, err
+	// 稳态活跃设备在规范化目标路径、保留数和迁移状态均未变化时无需在容量核查/GC 之前重复写盘 history-stores.json；
+	// 必须按 EvalSymlinks 解析后的规范路径核对已登记 Store，避免根目录符号链接切换后静默写回旧库。
+	needsCreate := !m.matchesStoreRoot(st.StoreID, job.udid, root)
+	needsPersist := needsCreate || st.EpochID == "" || st.Phase != "active" || !st.MigrationDone || st.Root != root || st.Count != policy.Count
+	if needsPersist {
+		keepUDID := job.udid
+		if job.request.Mode == "full" || st.Phase != "active" || st.Root != root || needsCreate {
+			keepUDID = ""
+		}
+		if !app.ensureWritableHeadroomBeforePersist(ctx, keepUDID, true, root, app.paths.ConfigsRoot) {
+			return nil, backupstore.ErrCapacity
+		}
+	}
+	id := st.StoreID
+	if needsCreate {
+		id, err = m.create(ctx, root, job.udid)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if st.EpochID == "" || st.Phase == "disabled" {
 		st.EpochID, err = backupstore.NewID()
@@ -314,9 +358,11 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		}
 		st.MigrationDone = false
 	}
-	st.StoreID, st.Root, st.Count = id, root, policy.Count
-	if err = m.saveDevice(job.udid, st); err != nil {
-		return nil, err
+	if needsPersist {
+		st.StoreID, st.Root, st.Count = id, root, policy.Count
+		if err = m.saveDevice(job.udid, st); err != nil {
+			return nil, err
+		}
 	}
 	gen, err := app.generationRegistry().historyGeneration(job.udid, "")
 	if err != nil {
@@ -328,9 +374,11 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 			return nil, operationError(historyPolicyErrorCode(err, i18n.HistoryImportFailed), fmt.Errorf("%w: %w", errHistoryImport, err), "")
 		}
 	}
-	st.Phase = "active"
-	if err = m.saveDevice(job.udid, st); err != nil {
-		return nil, err
+	if st.Phase != "active" {
+		st.Phase = "active"
+		if err = m.saveDevice(job.udid, st); err != nil {
+			return nil, err
+		}
 	}
 	gen, err = app.generationRegistry().historyGeneration(job.udid, "")
 	if err != nil {
@@ -341,6 +389,18 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		return nil, err
 	}
 	if job.historyPolicyOnly {
+		// 策略调整可能更新了目录/存储根；提前返回前核对并清理不再匹配的旧热副本。
+		if entry, ok := app.warmController().peekReady(job.udid); ok {
+			if entry.StoreID != st.StoreID ||
+				entry.BaselineStore != st.LatestStore ||
+				entry.BaselinePoint != st.LatestPoint ||
+				!sameBackupGeneration(entry.Generation, gen) ||
+				entry.Root != st.Root {
+				if popped, had := app.warmController().popReady(job.udid); had {
+					app.abortWarmEntry(ctx, popped)
+				}
+			}
+		}
 		job.historyCleanup = "running"
 		deferred, err := app.collectBackupHistoryResult(ctx, job.udid, st, gen)
 		if err != nil {
@@ -353,45 +413,236 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		}
 		return &backupHistoryRun{state: st, store: store, generation: gen, active: true}, nil
 	}
-	// Only already-eligible points may be collected before allocating a work copy.
-	if err = app.collectBackupHistory(ctx, job.udid, st, gen); err != nil {
-		return nil, err
-	}
-	baseline, sourceStore := "", ""
+	// 先按快照读取最新点体积与热副本状态用于空间水位评估，并在最终选定基线之前执行紧急 GC，
+	// 保持“先 GC、后选基线”顺序，杜绝已选基线在未持租约窗口内被同步 GC 删掉导致 ErrInvalid。
+	var baselineHint backupstore.Point
+	warmReady := false
 	if !st.CurrentDeleted && job.request.Mode != "full" && st.LatestPoint != "" {
-		source, err := m.store(st.LatestStore)
-		if err != nil {
-			return nil, err
-		}
-		catalog, err := source.Snapshot()
-		if err != nil {
-			return nil, err
-		}
-		point, ok := catalog.Points[st.LatestPoint]
-		if ok && sameBackupGeneration(point.Generation, gen) && point.State == "normal" && gen.Kind != "unknown" {
-			state, err := app.generationRegistry().load(job.udid)
-			if err != nil {
-				return nil, err
-			}
-			if state.compatibleBaseline(point, true) {
-				metadataOK := app.plistLimit().historyBaselineMetadata(ctx, source, point, gen)
-				if metadataOK {
-					baseline, sourceStore = point.ID, point.StoreID
+		if srcStore, sErr := m.store(st.LatestStore); sErr == nil {
+			if snap, cErr := srcStore.Snapshot(); cErr == nil {
+				if pt, ok := snap.Points[st.LatestPoint]; ok {
+					baselineHint = pt
 				}
 			}
 		}
+		if entry, ok := app.warmController().peekReady(job.udid); ok &&
+			entry.StoreID == id &&
+			entry.BaselineStore == st.LatestStore &&
+			entry.BaselinePoint == st.LatestPoint &&
+			sameBackupGeneration(entry.Generation, gen) &&
+			entry.Root == root {
+			warmReady = true
+		}
 	}
-	work, _, err := m.prepareFrom(ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+	// 仅当存在待删点且对应库所在卷剩余空间/inode 低于安全水位时才在备前同步 GC；
+	// 空间充足时交由封存发布后的后台 collectBackupHistory 统一清理，避免阻塞弹窗。
+	gcDeferred, err := app.collectBackupHistoryIfUrgent(ctx, job.udid, st, gen, baselineHint, warmReady)
+	if err != nil {
+		return nil, err
+	}
+	baseline, sourceStore, err := app.selectHistoryBaseline(ctx, m, job.udid, st, gen, job.request.Mode)
+	if err != nil {
+		return nil, err
+	}
+	if baseline != "" && job.request.Mode != "full" {
+		if _, hasWarm := app.warmController().peekReady(job.udid); hasWarm {
+			if err := app.ensureWarmClaimCapacity(ctx, m, job.udid, id, st, gen, gcDeferred); err != nil {
+				return nil, err
+			}
+			if work, _, hit := app.claimWarmWork(ctx, m, job, id, sourceStore, baseline, gen, root); hit {
+				return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true}, nil
+			}
+		}
+	} else if entry, ok := app.warmController().popReady(job.udid); ok {
+		app.abortWarmEntry(ctx, entry)
+	}
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	defer releaseAllWarm()
+	firstOpts, emitDeferredFailed := app.historyCopyOptionsForAttempt(job, true)
+	work, _, err := prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, firstOpts)
+	if err != nil && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
+		evicted := app.evictReadyWarmWorkdirs(ctx)
+		if gcDeferred || warmReady || evicted > 0 {
+			app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_prepare_capacity_retry evicted_warm=%d error=%v", evicted, err))
+			app.reportHistoryPreparationWithMeta(job, backupstore.CopyReport{Phase: "waiting"}, "cold", nil)
+			if gcDeferred || warmReady {
+				if gcErr := app.collectBackupHistory(ctx, job.udid, st, gen); gcErr != nil {
+					emitDeferredFailed()
+					return nil, gcErr
+				}
+			}
+			baseline, sourceStore, err = app.selectHistoryBaseline(ctx, m, job.udid, st, gen, job.request.Mode)
+			if err != nil {
+				emitDeferredFailed()
+				return nil, err
+			}
+			work, _, err = prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+		} else {
+			emitDeferredFailed()
+		}
+	} else if err != nil {
+		emitDeferredFailed()
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true, forceFull: baseline == ""}, nil
 }
+
+const (
+	transactionMinFreeBytes  uint64 = 16 << 20
+	transactionMinFreeInodes uint64 = 33
+)
+
+// ensureWritableHeadroomBeforePersist 在执行持久化事务写入（saveDevice / NewWork / Freeze / GC）前，
+// 仅按实际事务最低可写余量（16 MiB / 33 inodes，与 GC 延后和预热门槛 IOSBK_MIN_FREE_BYTES 分离）检查目标卷，
+// 不足时优先驱逐可丢弃的热工作副本，防止满盘写入将存储标为 ErrUncertain，同时不阻断低空间下缩减保留或恢复。
+func (app *application) ensureWritableHeadroomBeforePersist(ctx context.Context, keepUDID string, evictSelfIfStillLow bool, paths ...string) bool {
+	capFn := preBackupStorageCapacity
+	if capFn == nil {
+		capFn = backupstore.StorageCapacity
+	}
+	allOK := func() bool {
+		for _, p := range paths {
+			if p == "" {
+				continue
+			}
+			c, err := capFn(p)
+			if err != nil || !c.BytesKnown || c.Bytes < transactionMinFreeBytes || (c.InodesKnown && c.Inodes < transactionMinFreeInodes) {
+				return false
+			}
+		}
+		return true
+	}
+	if allOK() {
+		return true
+	}
+	if evicted := app.evictReadyWarmWorkdirsExcept(ctx, keepUDID); evicted > 0 {
+		logTarget := keepUDID
+		if logTarget == "" {
+			logTarget = "SYSTEM"
+		}
+		app.addWarnLog(logTarget, fmt.Sprintf("event=backup.history_warm_evicted_before_persist evicted_warm=%d", evicted))
+		if allOK() {
+			return true
+		}
+	}
+	if evictSelfIfStillLow && keepUDID != "" {
+		if entry, had := app.warmController().popReady(keepUDID); had {
+			app.addInfoLog(entry.UDID, fmt.Sprintf("event=backup.history_warm_evicted reason=persist_capacity work_id=%s", entry.WorkID))
+			app.abortWarmEntry(ctx, entry)
+			return allOK()
+		}
+	}
+	return false
+}
+
+// ensureWarmClaimCapacity 在热工作副本 O(1) 认领前复核最低可写字节与 inode 事务余量（与冷准备一致的 16 MiB / 33 inodes），
+// 防止空间已耗尽或字节余量无法验证时跳过冷准备门禁直接进入手机传输；不足时优先驱逐其他设备热副本并补跑延后 GC。
+func (app *application) ensureWarmClaimCapacity(ctx context.Context, m *backupStorage, udid, storeID string, st historyDeviceState, gen backupstore.Generation, gcDeferred bool) error {
+	storePath, ok := m.storePath(storeID)
+	if !ok {
+		return backupstore.ErrUncertain
+	}
+	capFn := preBackupStorageCapacity
+	if capFn == nil {
+		capFn = backupstore.StorageCapacity
+	}
+	sufficient := func() (bool, error) {
+		c, err := capFn(storePath)
+		if err != nil {
+			return false, err
+		}
+		if !c.BytesKnown || c.Bytes < transactionMinFreeBytes {
+			return false, nil
+		}
+		if c.InodesKnown && c.Inodes < transactionMinFreeInodes {
+			return false, nil
+		}
+		return true, nil
+	}
+	okCap, err := sufficient()
+	if err != nil {
+		return err
+	}
+	if okCap {
+		return nil
+	}
+	evicted := app.evictReadyWarmWorkdirsExcept(ctx, udid)
+	if evicted > 0 || gcDeferred {
+		app.addWarnLog(udid, fmt.Sprintf("event=backup.history_warm_claim_capacity_retry evicted_warm=%d gc_deferred=%t", evicted, gcDeferred))
+		if gcDeferred {
+			if gcErr := app.collectBackupHistory(ctx, udid, st, gen); gcErr != nil {
+				return gcErr
+			}
+		}
+		okCap, err = sufficient()
+		if err != nil {
+			return err
+		}
+		if okCap {
+			return nil
+		}
+	}
+	if entry, had := app.warmController().popReady(udid); had {
+		app.abortWarmEntry(ctx, entry)
+	}
+	return backupstore.ErrCapacity
+}
+
+func (app *application) selectHistoryBaseline(ctx context.Context, m *backupStorage, udid string, st historyDeviceState, gen backupstore.Generation, mode string) (string, string, error) {
+	if st.CurrentDeleted || mode == "full" || st.LatestPoint == "" {
+		return "", "", nil
+	}
+	source, err := m.store(st.LatestStore)
+	if err != nil {
+		return "", "", err
+	}
+	catalog, err := source.Snapshot()
+	if err != nil {
+		return "", "", err
+	}
+	point, ok := catalog.Points[st.LatestPoint]
+	if ok && sameBackupGeneration(point.Generation, gen) && point.State == "normal" && gen.Kind != "unknown" {
+		state, err := app.generationRegistry().load(udid)
+		if err != nil {
+			return "", "", err
+		}
+		if state.compatibleBaseline(point, true) && app.plistLimit().historyBaselineMetadata(ctx, source, point, gen) {
+			return point.ID, point.StoreID, nil
+		}
+	}
+	return "", "", nil
+}
+
+func isHistoryCapacityError(err error) bool {
+	return errors.Is(err, backupstore.ErrCapacity) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+}
+
+var prepareBackupHistoryFrom = func(m *backupStorage, ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions) (backupstore.Work, backupstore.CopyReport, error) {
+	return m.prepareFrom(ctx, id, job, sourceID, baseline, options)
+}
+
 func (limit plistReadLimit) historyBaselineMetadata(ctx context.Context, store *backupstore.Store, p backupstore.Point, g backupstore.Generation) bool {
+	return limit.historyBaselineMetadataWithLease(ctx, store, p, g, false)
+}
+
+func (limit plistReadLimit) historyBaselineMetadataWithLease(ctx context.Context, store *backupstore.Store, p backupstore.Point, g backupstore.Generation, preemptible bool) bool {
 	if !sameBackupGeneration(p.Generation, g) {
 		return false
 	}
-	lease, err := store.Acquire(p.ID)
+	var (
+		lease *backupstore.Lease
+		err   error
+	)
+	if preemptible {
+		lease, err = store.AcquirePreemptible(p.ID)
+	} else {
+		lease, err = store.Acquire(p.ID)
+	}
 	if err != nil {
 		return false
 	}
@@ -409,6 +660,106 @@ func (limit plistReadLimit) historyBaselineMetadata(ctx context.Context, store *
 	}
 	return true
 }
+
+const (
+	preBackupGCHeadroomFloor uint64 = 20 << 30
+	preBackupGCMinFreeInodes uint64 = 262144
+)
+
+var preBackupStorageCapacity = backupstore.StorageCapacity
+
+// collectBackupHistoryIfUrgent 仅在存在待删点且对应库所在卷剩余空间或 inode 低于含传输余量的安全水位时同步 GC。
+// 返回 deferred=true 表示存在待删点且因余量充足暂缓到了封存后清理；对动态分配 inode 的卷（如 Linux Btrfs 返回 InodesKnown=false）
+// 依据字节余量判断，并在准备阶段遇容量错误时通过单次补 GC 重试兜底。
+func (app *application) collectBackupHistoryIfUrgent(ctx context.Context, udid string, st historyDeviceState, gen backupstore.Generation, baseline backupstore.Point, warmReady bool) (bool, error) {
+	stores, err := app.backupStorage.deviceStores(udid)
+	if err != nil {
+		return false, err
+	}
+	type deletableStore struct {
+		storeID string
+		path    string
+	}
+	var targets []deletableStore
+	urgent := false
+	for _, store := range stores {
+		if err = ctx.Err(); err != nil {
+			return false, err
+		}
+		req := backupstore.RetentionRequest{Policy: backupstore.Policy{Enabled: st.Phase == "active", Count: st.Count}, EpochID: st.EpochID, GenerationID: gen.ID, Now: app.nowTime()}
+		plan, err := store.PlanGC(req)
+		if err != nil {
+			return false, err
+		}
+		if len(plan.Delete) > 0 {
+			snap, sErr := store.ReadSnapshot()
+			if sErr != nil {
+				urgent = true
+				break
+			}
+			path, ok := app.backupStorage.storePath(snap.StoreID)
+			if !ok {
+				urgent = true
+				break
+			}
+			targets = append(targets, deletableStore{storeID: snap.StoreID, path: path})
+		}
+	}
+	if !urgent && len(targets) == 0 {
+		return false, nil
+	}
+	if !urgent {
+		capFn := preBackupStorageCapacity
+		if capFn == nil {
+			capFn = backupstore.StorageCapacity
+		}
+		floor := preBackupGCHeadroomFloor
+		if app.runtimeConfig.MinFreeBytes > floor {
+			floor = app.runtimeConfig.MinFreeBytes
+		}
+		for _, target := range targets {
+			capInfo, capErr := capFn(target.path)
+			if capErr != nil || !capInfo.BytesKnown {
+				urgent = true
+				break
+			}
+			if capInfo.InodesKnown && capInfo.Inodes < preBackupGCMinFreeInodes {
+				urgent = true
+				break
+			}
+			need := floor
+			if !warmReady {
+				if !baseline.BytesKnown || baseline.Bytes < 0 {
+					urgent = true
+					break
+				}
+				baseBytes := uint64(baseline.Bytes)
+				if baseBytes > math.MaxUint64/2 {
+					need = math.MaxUint64
+				} else {
+					if twice := baseBytes * 2; twice > need {
+						need = twice
+					}
+					if baseBytes > math.MaxUint64-floor {
+						need = math.MaxUint64
+					} else if withFloor := baseBytes + floor; withFloor > need {
+						need = withFloor
+					}
+				}
+			}
+			if capInfo.Bytes < need {
+				urgent = true
+				break
+			}
+		}
+	}
+	if !urgent {
+		app.addInfoLog(udid, "event=backup.history_gc_deferred reason=headroom_sufficient")
+		return true, nil
+	}
+	return false, app.collectBackupHistory(ctx, udid, st, gen)
+}
+
 func (app *application) collectBackupHistory(ctx context.Context, udid string, st historyDeviceState, gen backupstore.Generation) error {
 	_, err := app.collectBackupHistoryResult(ctx, udid, st, gen)
 	return err
@@ -433,7 +784,20 @@ func (app *application) collectBackupHistoryResult(ctx context.Context, udid str
 			deferred = deferred || reason == "in_use"
 		}
 		if len(plan.Delete) > 0 {
+			if snap, sErr := store.ReadSnapshot(); sErr == nil {
+				if storePath, ok := app.backupStorage.storePath(snap.StoreID); ok {
+					// 同步 GC 需先落盘 recycle-intent 事务；空间已耗尽时先驱逐可丢弃热副本，避免 ENOSPC 将健康库标为 ErrUncertain。
+					if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, storePath) {
+						return deferred, backupstore.ErrCapacity
+					}
+				}
+			}
+			releaseWarm, err := app.warmController().blockAndPreempt(ctx, udid)
+			if err != nil {
+				return deferred, err
+			}
 			removed, err := store.GC(ctx, req, plan.Revision)
+			releaseWarm()
 			if err != nil {
 				return deferred, err
 			}
@@ -443,7 +807,21 @@ func (app *application) collectBackupHistoryResult(ctx context.Context, udid str
 	return deferred, nil
 }
 func (app *application) disableBackupHistory(ctx context.Context, job *backupJob, root string, st historyDeviceState) (historyDeviceState, error) {
+	releaseWarm, err := app.invalidateAndPreemptWarmWork(ctx, job.udid)
+	if err != nil {
+		return st, err
+	}
+	defer releaseWarm()
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return st, err
+	}
+	defer releaseAllWarm()
 	m := app.backupStorage
+	checkPaths := append([]string{root, app.paths.ConfigsRoot}, m.deviceFreezeStorePaths(job.udid, root)...)
+	if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, checkPaths...) {
+		return st, backupstore.ErrCapacity
+	}
 	if st.Phase != "disabling" {
 		st.TransitionSource = "normal"
 		if st.Phase == "enabling" && !st.MigrationDone && st.LatestPoint == "" && st.WritableID == "" {
@@ -484,6 +862,20 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 		legacyMissing = rootErr == nil && errors.Is(legacyErr, os.ErrNotExist)
 	}
 	var work backupstore.Work
+	copyWorkWithEvictRetry := func(copyOnce func(suppressFailed bool) (backupstore.Work, error, func())) (backupstore.Work, error) {
+		w, copyErr, emitDeferred := copyOnce(true)
+		if copyErr != nil && isHistoryCapacityError(copyErr) && !errors.Is(copyErr, backupstore.ErrUncertain) {
+			if evicted := app.evictReadyWarmWorkdirs(ctx); evicted > 0 {
+				app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_transition_capacity_retry evicted_warm=%d error=%v", evicted, copyErr))
+				w, copyErr, _ = copyOnce(false)
+				return w, copyErr
+			}
+		}
+		if copyErr != nil && emitDeferred != nil {
+			emitDeferred()
+		}
+		return w, copyErr
+	}
 	if previous.TransitionSource == "current" && previous.WritableID != "" && !previous.CurrentDeleted {
 		oldStore, e := m.store(previous.WritableStore)
 		if e != nil {
@@ -497,21 +889,27 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 		if e != nil {
 			return st, e
 		}
-		work, e = target.NewWork(job.id)
-		if e != nil {
-			return st, e
-		}
-		options := app.historyCopyOptions(job)
-		select {
-		case m.slot <- struct{}{}:
-		case <-ctx.Done():
-			_ = target.AbortWork(context.Background(), work.ID)
-			return st, ctx.Err()
-		}
-		_, err = backupstore.CopyTree(ctx, oldWork.Directory, work.Directory, options)
-		<-m.slot
+		work, err = copyWorkWithEvictRetry(func(suppressFailed bool) (backupstore.Work, error, func()) {
+			w, wErr := target.NewWork(job.id)
+			if wErr != nil {
+				return backupstore.Work{}, wErr, nil
+			}
+			options, emitDeferred := app.historyCopyOptionsForAttempt(job, suppressFailed)
+			select {
+			case m.slot <- struct{}{}:
+			case <-ctx.Done():
+				_ = target.AbortWork(context.Background(), w.ID)
+				return backupstore.Work{}, ctx.Err(), emitDeferred
+			}
+			_, copyErr := backupstore.CopyTree(ctx, oldWork.Directory, w.Directory, options)
+			<-m.slot
+			if copyErr != nil {
+				_ = target.AbortWork(context.Background(), w.ID)
+				return backupstore.Work{}, copyErr, emitDeferred
+			}
+			return w, nil, emitDeferred
+		})
 		if err != nil {
-			_ = target.AbortWork(context.Background(), work.ID)
 			return st, err
 		}
 	} else if previous.TransitionSource == "legacy" && !legacyMissing {
@@ -520,25 +918,35 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 		if e != nil {
 			return st, e
 		}
-		work, e = target.NewWork(job.id)
-		if e != nil {
-			return st, e
-		}
-		options := app.historyCopyOptions(job)
-		select {
-		case m.slot <- struct{}{}:
-		case <-ctx.Done():
-			_ = target.AbortWork(context.Background(), work.ID)
-			return st, ctx.Err()
-		}
-		_, err = backupstore.CopyTree(ctx, filepath.Join(previous.Root, job.udid), work.Directory, options)
-		<-m.slot
+		work, err = copyWorkWithEvictRetry(func(suppressFailed bool) (backupstore.Work, error, func()) {
+			w, wErr := target.NewWork(job.id)
+			if wErr != nil {
+				return backupstore.Work{}, wErr, nil
+			}
+			options, emitDeferred := app.historyCopyOptionsForAttempt(job, suppressFailed)
+			select {
+			case m.slot <- struct{}{}:
+			case <-ctx.Done():
+				_ = target.AbortWork(context.Background(), w.ID)
+				return backupstore.Work{}, ctx.Err(), emitDeferred
+			}
+			_, copyErr := backupstore.CopyTree(ctx, filepath.Join(previous.Root, job.udid), w.Directory, options)
+			<-m.slot
+			if copyErr != nil {
+				_ = target.AbortWork(context.Background(), w.ID)
+				return backupstore.Work{}, copyErr, emitDeferred
+			}
+			return w, nil, emitDeferred
+		})
 		if err != nil {
-			_ = target.AbortWork(context.Background(), work.ID)
 			return st, err
 		}
 	} else {
-		work, _, err = m.prepareFrom(ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+		work, err = copyWorkWithEvictRetry(func(suppressFailed bool) (backupstore.Work, error, func()) {
+			options, emitDeferred := app.historyCopyOptionsForAttempt(job, suppressFailed)
+			w, _, prepErr := m.prepareFrom(ctx, id, job.id, sourceStore, baseline, options)
+			return w, prepErr, emitDeferred
+		})
 		if err != nil {
 			return st, err
 		}
@@ -640,21 +1048,43 @@ func (app *application) migrateHistorySource(ctx context.Context, job *backupJob
 	if err != nil {
 		return st, err
 	}
-	work, err := store.NewWork(job.id)
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
 	if err != nil {
 		return st, err
 	}
-	options := app.historyCopyOptions(job)
-	select {
-	case m.slot <- struct{}{}:
-	case <-ctx.Done():
-		_ = store.AbortWork(context.Background(), work.ID)
-		return st, ctx.Err()
+	defer releaseAllWarm()
+	copyImportOnce := func(suppressFailed bool) (backupstore.Work, error, func()) {
+		w, wErr := store.NewWork(job.id)
+		if wErr != nil {
+			return backupstore.Work{}, wErr, nil
+		}
+		options, emitDeferred := app.historyCopyOptionsForAttempt(job, suppressFailed)
+		select {
+		case m.slot <- struct{}{}:
+		case <-ctx.Done():
+			_ = store.AbortWork(context.Background(), w.ID)
+			return backupstore.Work{}, ctx.Err(), emitDeferred
+		}
+		_, copyErr := backupstore.CopyTree(ctx, source, w.Directory, options)
+		<-m.slot
+		if copyErr != nil {
+			_ = store.AbortWork(context.Background(), w.ID)
+			return backupstore.Work{}, copyErr, emitDeferred
+		}
+		return w, nil, emitDeferred
 	}
-	_, err = backupstore.CopyTree(ctx, source, work.Directory, options)
-	<-m.slot
+	work, err, emitDeferred := copyImportOnce(true)
+	if err != nil && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
+		if evicted := app.evictReadyWarmWorkdirs(ctx); evicted > 0 {
+			app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_import_capacity_retry evicted_warm=%d error=%v", evicted, err))
+			work, err, _ = copyImportOnce(false)
+		} else if emitDeferred != nil {
+			emitDeferred()
+		}
+	} else if err != nil && emitDeferred != nil {
+		emitDeferred()
+	}
 	if err != nil {
-		_ = store.AbortWork(context.Background(), work.ID)
 		return st, err
 	}
 	gen, err = app.importHistoryGeneration(ctx, job.udid, work.Directory, st)
@@ -1006,6 +1436,11 @@ func (app *application) prepareHistoryRestore(ctx context.Context, udid, configu
 	if st.EpochID == "" || st.Root != filepath.Clean(configuredRoot) {
 		return configuredRoot, func() {}, nil
 	}
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return "", nil, err
+	}
+	defer releaseAllWarm()
 	sourceRoot, release, err := app.acquireHistoryRead(udid, configuredRoot)
 	if err != nil {
 		return "", nil, err
@@ -1014,6 +1449,10 @@ func (app *application) prepareHistoryRestore(ctx context.Context, udid, configu
 	s, err := m.store(st.StoreID)
 	if err != nil {
 		return "", nil, err
+	}
+	storePath, _ := m.storePath(st.StoreID)
+	if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, storePath, app.paths.ConfigsRoot) {
+		return "", nil, backupstore.ErrCapacity
 	}
 	work, err := s.NewWork(newBackupSessionID())
 	if err != nil {
@@ -1026,15 +1465,45 @@ func (app *application) prepareHistoryRestore(ctx context.Context, udid, configu
 			app.addErrorLog(udid, fmt.Sprintf("event=backup.history_cleanup_failed error=%v", err))
 		}
 	}
-	select {
-	case m.slot <- struct{}{}:
-	case <-ctx.Done():
-		cleanup()
-		return "", nil, ctx.Err()
+	copyRestore := func(w backupstore.Work) error {
+		select {
+		case m.slot <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		_, copyErr := backupstore.CopyTree(ctx, filepath.Join(sourceRoot, udid), w.Directory, backupstore.CopyOptions{
+			PreferClone: true,
+			Concurrency: app.runtimeConfig.CopyConcurrency,
+			Capacity:    preBackupStorageCapacity,
+		})
+		<-m.slot
+		return copyErr
 	}
-	_, err = backupstore.CopyTree(ctx, filepath.Join(sourceRoot, udid), work.Directory, backupstore.CopyOptions{PreferClone: true})
-	<-m.slot
-	if err != nil {
+	err = copyRestore(work)
+	if err != nil && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
+		cleanup()
+		if evicted := app.evictReadyWarmWorkdirs(ctx); evicted > 0 {
+			app.addWarnLog(udid, fmt.Sprintf("event=backup.history_restore_capacity_retry evicted_warm=%d error=%v", evicted, err))
+			work, err = s.NewWork(newBackupSessionID())
+			if err != nil {
+				return "", nil, err
+			}
+			cleanup = func() {
+				ctx, cancel := context.WithTimeout(context.Background(), historyIOTimeout)
+				defer cancel()
+				if err := s.AbortWork(ctx, work.ID); err != nil {
+					app.addErrorLog(udid, fmt.Sprintf("event=backup.history_cleanup_failed error=%v", err))
+				}
+			}
+			err = copyRestore(work)
+			if err != nil {
+				cleanup()
+				return "", nil, err
+			}
+		} else {
+			return "", nil, err
+		}
+	} else if err != nil {
 		cleanup()
 		return "", nil, err
 	}

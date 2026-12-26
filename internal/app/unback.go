@@ -173,18 +173,35 @@ func (app *application) acquireLocalBackupOp(udid string, mutates ...bool) (stri
 	}
 	app.backupInProgress[udid] = true
 	app.mu.Unlock()
+	releaseWarm := func() {}
 	if changed {
-		// 占槽后复核待封存准入，杜绝预检与占槽间的并发备份竞态。
-		if err := app.checkDeviceSealingAdmission(app.rootCtx, udid, false, true); err != nil {
+		preemptCtx := app.rootCtx
+		if preemptCtx == nil {
+			preemptCtx = context.Background()
+		}
+		var wErr error
+		releaseWarm, wErr = app.invalidateAndPreemptWarmWork(preemptCtx, udid)
+		if wErr != nil {
 			app.mu.Lock()
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
+			app.warmController().wakeIfPending()
+			return "", nil, wErr
+		}
+		// 占槽后复核待封存准入，杜绝预检与占槽间的并发备份竞态。
+		if err := app.checkDeviceSealingAdmission(app.rootCtx, udid, false, true); err != nil {
+			releaseWarm()
+			app.mu.Lock()
+			delete(app.backupInProgress, udid)
+			app.mu.Unlock()
+			app.warmController().wakeIfPending()
 			return "", nil, err
 		}
 	}
 	app.beginBackupIndexWrite(udid, root, changed)
 	app.broadcastStatus()
 	release := func() {
+		releaseWarm()
 		manager := app.lockBackupIndexFinish()
 		app.mu.Lock()
 		delete(app.backupInProgress, udid)
@@ -194,6 +211,7 @@ func (app *application) acquireLocalBackupOp(udid string, mutates ...bool) (stri
 			manager.mu.Unlock()
 		}
 		app.broadcastStatus()
+		app.warmController().wakeIfPending()
 	}
 	actualRoot, releaseSource, err := app.acquireHistoryRead(udid, root)
 	if err != nil {

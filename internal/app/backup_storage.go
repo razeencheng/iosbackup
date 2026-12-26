@@ -35,6 +35,7 @@ type backupStorage struct {
 	unavailable   map[string]error
 	recoverFailed map[string]bool
 	preservedWork map[string]map[string]preservedWorkRecord
+	warmProtected func(udid string, st historyDeviceState, storeID, workID string) bool
 	slot          chan struct{}
 	write         func(string, []byte, os.FileMode) error
 }
@@ -92,6 +93,13 @@ func (m *backupStorage) isPreservedWork(storeID, workID string) bool {
 	defer m.mu.Unlock()
 	_, ok := m.preservedWork[storeID][workID]
 	return ok
+}
+
+func (m *backupStorage) isProtectedWarmWork(udid string, st historyDeviceState, storeID, workID string) bool {
+	if m == nil || m.warmProtected == nil {
+		return false
+	}
+	return m.warmProtected(udid, st, storeID, workID)
 }
 
 func (m *backupStorage) storePath(id string) (string, bool) {
@@ -376,11 +384,84 @@ func (m *backupStorage) create(ctx context.Context, backupRoot, udid string) (st
 	m.stores[id] = store
 	return id, nil
 }
+func (m *backupStorage) matchesStoreRoot(storeID, udid, dir string) bool {
+	if storeID == "" || udid == "" || dir == "" {
+		return false
+	}
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	want := filepath.Join(canonical, ".iosbackup-history", "v1", udid)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.uncertain || m.unavailable[storeID] != nil || m.stores[storeID] == nil {
+		return false
+	}
+	for _, loc := range m.locations.Stores {
+		if loc.ID == storeID && loc.UDID == udid {
+			return loc.Path == want
+		}
+	}
+	return false
+}
+
+func (m *backupStorage) deviceFreezeStorePaths(udid, targetRoot string) []string {
+	var wantTarget string
+	if targetRoot != "" {
+		if canonical, err := filepath.EvalSymlinks(targetRoot); err == nil {
+			wantTarget = filepath.Join(canonical, ".iosbackup-history", "v1", udid)
+		}
+	}
+	type entry struct {
+		path  string
+		store *backupstore.Store
+	}
+	m.mu.Lock()
+	var list []entry
+	for _, loc := range m.locations.Stores {
+		if loc.UDID == udid && loc.Path != "" && m.stores[loc.ID] != nil && m.unavailable[loc.ID] == nil {
+			list = append(list, entry{path: loc.Path, store: m.stores[loc.ID]})
+		}
+	}
+	m.mu.Unlock()
+	var paths []string
+	for _, item := range list {
+		if wantTarget != "" && item.path == wantTarget {
+			paths = append(paths, item.path)
+			continue
+		}
+		snap, err := item.store.ReadSnapshot()
+		if err != nil {
+			paths = append(paths, item.path)
+			continue
+		}
+		needsFreeze := false
+		for _, pt := range snap.Points {
+			if !pt.Manual {
+				needsFreeze = true
+				break
+			}
+		}
+		if needsFreeze {
+			paths = append(paths, item.path)
+		}
+	}
+	return paths
+}
+
 func (m *backupStorage) prepare(ctx context.Context, id, job, baseline string, options backupstore.CopyOptions) (backupstore.Work, backupstore.CopyReport, error) {
 	return m.prepareFrom(ctx, id, job, id, baseline, options)
 }
 func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions) (backupstore.Work, backupstore.CopyReport, error) {
+	return m.prepareFromWithPreemptibleLease(ctx, id, job, sourceID, baseline, options, false)
+}
+
+func (m *backupStorage) prepareFromWithPreemptibleLease(ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions, preemptibleLease bool) (backupstore.Work, backupstore.CopyReport, error) {
 	var report backupstore.CopyReport
+	if options.Capacity == nil && preBackupStorageCapacity != nil {
+		options.Capacity = preBackupStorageCapacity
+	}
 	// 实例共用一个大 I/O 槽；队列等待期间仍可取消。
 	if options.Progress != nil {
 		options.Progress(backupstore.CopyReport{Phase: "waiting"})
@@ -408,6 +489,7 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		return backupstore.Work{}, report, backupstore.ErrInvalid
 	}
 	var source *backupstore.Lease
+	var baselinePoint backupstore.Point
 	if baseline != "" {
 		sourceStore, err := m.store(sourceID)
 		if err != nil {
@@ -417,14 +499,33 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		if err != nil {
 			return backupstore.Work{}, report, err
 		}
-		if catalog.Points[baseline].State != "normal" {
+		baselinePoint = catalog.Points[baseline]
+		if baselinePoint.State != "normal" {
 			return backupstore.Work{}, report, backupstore.ErrInvalid
 		}
-		source, err = sourceStore.Acquire(baseline)
+		if preemptibleLease {
+			source, err = sourceStore.AcquirePreemptible(baseline)
+		} else {
+			source, err = sourceStore.Acquire(baseline)
+		}
 		if err != nil {
 			return backupstore.Work{}, report, err
 		}
 		defer source.Close()
+	}
+	// 在持久化创建 transactions/<id>.json 和 work/<id> 前先校验最低事务余量（仅按 16 MiB / 33 inodes），
+	// 防止满盘/零 inode 时 NewWork 遭遇 ENOSPC 将健康历史库标成 ErrUncertain，同时不把预热或 GC 延后门槛误加到事务创建上。
+	if storePath, ok := m.storePath(id); ok {
+		capFn := options.Capacity
+		if capFn == nil {
+			capFn = backupstore.StorageCapacity
+		}
+		const minTxBytes uint64 = 16 << 20
+		if capInfo, capErr := capFn(storePath); capErr != nil {
+			return backupstore.Work{}, report, capErr
+		} else if (capInfo.BytesKnown && capInfo.Bytes < minTxBytes) || (capInfo.InodesKnown && capInfo.Inodes < 33) {
+			return backupstore.Work{}, report, backupstore.ErrCapacity
+		}
 	}
 	work, err := store.NewWork(job)
 	if err != nil {
@@ -435,8 +536,12 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		if reserve == 0 {
 			reserve = 16 << 20
 		}
+		capFn := options.Capacity
+		if capFn == nil {
+			capFn = backupstore.StorageCapacity
+		}
 		var capacity backupstore.Capacity
-		capacity, err = backupstore.StorageCapacity(work.Parent)
+		capacity, err = capFn(work.Parent)
 		if err == nil && (capacity.BytesKnown && capacity.Bytes < reserve || capacity.InodesKnown && capacity.Inodes < 33) {
 			err = backupstore.ErrCapacity
 		}
@@ -444,6 +549,9 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 			err = os.Mkdir(work.Directory, 0700)
 		}
 	} else {
+		if options.ImmutableSource == nil && baselinePoint.BytesKnown {
+			options.ImmutableSource = &backupstore.ImmutableSourceHint{Bytes: baselinePoint.Bytes, BytesKnown: true}
+		}
 		report, err = backupstore.CopyTree(ctx, source.Directory, work.Directory, options)
 	}
 	if err != nil {
@@ -468,6 +576,13 @@ func (m *backupStorage) close() error {
 }
 
 func (app *application) recoverBackupStorage(ctx context.Context) error {
+	// 运行期重入恢复前必须先全局抢占在途预热，避免旧 Storage 的预热协程与新 Storage 的 reclaimHistoryWork 并发冲突。
+	releaseAllWarm, err := app.warmController().blockAndPreempt(ctx, "")
+	if err != nil {
+		return err
+	}
+	defer releaseAllWarm()
+
 	storage := newBackupStorage(filepath.Join(app.paths.ConfigsRoot, "history-stores.json"), app.plistLimit())
 	if err := storage.load(ctx); err != nil {
 		_ = storage.close()
@@ -491,6 +606,8 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 	}
 	sort.Strings(udids)
 	app.sealingController().reset()
+	app.warmController().reset()
+	warmEligible := make(map[string]bool, len(udids))
 	for _, udid := range udids {
 		if _, hasDevice := storage.locations.Devices[udid]; hasDevice {
 			if _, err := storage.reconcileHistoryLatest(udid); err != nil {
@@ -498,9 +615,14 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 					_ = storage.close()
 					return err
 				}
+				app.warmController().setReclaimBlocked(udid, true)
 				app.addErrorLog(udid, fmt.Sprintf("event=backup.history_reconcile_unavailable error=%v", err))
 			} else if err := storage.reclaimHistoryWork(ctx, udid); err != nil {
+				app.warmController().setReclaimBlocked(udid, true)
 				app.addErrorLog(udid, fmt.Sprintf("event=backup.history_cleanup_unavailable error=%v", err))
+			} else {
+				app.warmController().setReclaimBlocked(udid, false)
+				warmEligible[udid] = true
 			}
 		}
 		if scan, err := storage.scanSealingWork(ctx, udid, false); err == nil {
@@ -510,9 +632,19 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 			app.seedSealingSnapshots(udid, scan.Sealing, scan.PreservedWork)
 		}
 	}
+	storage.warmProtected = app.isProtectedWarmWork
 	app.mu.Lock()
 	app.backupStorage = storage
 	app.mu.Unlock()
+	// 启动或重建恢复完成后，仅为完成对账与回收且具备活跃基线的设备排入闲时重热队列（loop 未启动的单元测试无副作用）。
+	for _, udid := range udids {
+		if !warmEligible[udid] {
+			continue
+		}
+		if st, ok := storage.locations.Devices[udid]; ok && st.Phase == "active" && !st.CurrentDeleted && st.LatestPoint != "" {
+			app.warmController().schedule(udid)
+		}
+	}
 	app.sealingController().wake()
 	for id, err := range storage.unavailable {
 		app.addErrorLog("SYSTEM", fmt.Sprintf("event=backup.history_store_unavailable store_id=%s error=%v", id, err))

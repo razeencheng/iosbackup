@@ -161,6 +161,7 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
 			app.broadcastStatus()
+			app.warmController().wakeIfPending()
 			return
 		}
 		manager := app.lockBackupIndexFinish()
@@ -174,6 +175,7 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 		}
 		app.afterBackupIndexWrite(manager, lease, false)
 		app.broadcastStatus()
+		app.warmController().wakeIfPending()
 	}
 	defer func() {
 		if retErr != nil {
@@ -182,6 +184,11 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 	}()
 
 	// 锁外完成待提交副本扫描与在线恢复，避免在 configPersistMu 内等待 Store.opMu。
+	releaseWarm, err := app.warmController().blockAndPreempt(ctx, udid)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWarm()
 	if err = app.checkDeviceSealingAdmission(ctx, udid, true, !policy.Enabled); err != nil {
 		return nil, err
 	}
@@ -325,11 +332,16 @@ func (app *application) completeHistoryPolicy(job *backupJob) error {
 }
 
 func (app *application) runHistoryPolicy(work *historyPolicyWork) error {
-	defer work.release()
 	if _, err := app.prepareBackupHistory(work.job, work.root); err != nil {
+		work.release()
 		return err
 	}
-	return app.completeHistoryPolicy(work.job)
+	err := app.completeHistoryPolicy(work.job)
+	work.release()
+	if err == nil && work.job.config != nil && work.job.config.History.Enabled {
+		app.warmController().schedule(work.job.udid)
+	}
+	return err
 }
 
 func (app *application) applyHistoryPolicy(ctx context.Context, udid string, policy backupstore.Policy, confirmed *historyPolicyPreview) error {

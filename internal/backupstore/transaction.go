@@ -94,6 +94,72 @@ func (s *Store) NewWork(jobID string) (Work, error) {
 	parent := filepath.Join(s.path, "work", id)
 	return Work{ID: id, Parent: parent, Directory: filepath.Join(parent, s.identity.UDID)}, nil
 }
+
+// ProbeClone 在独立事务 work/<id> 内检测目标库所在卷是否支持安全 Reflink 克隆。
+// 全程受 transactions/<id>.json 跟踪，任意时刻崩溃或降级回 v1.6.1 均可由 Recover + reclaimHistoryWork 自动清理，绝不留下未跟踪文件。
+func (s *Store) ProbeClone(ctx context.Context) (supported bool, retErr error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	work, err := s.NewWork("warm-probe")
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if abortErr := s.AbortWork(context.WithoutCancel(ctx), work.ID); abortErr != nil {
+			supported = false
+			retErr = errors.Join(retErr, abortErr)
+		}
+	}()
+	return SupportsClone(work.Parent)
+}
+
+// RebindWorkJob 原子改绑仍处于 work 阶段的事务 JobID（例如热工作副本被真实备份任务认领时）。
+// 仅修改合法的 job_id 字段，不改变磁盘 schema，保持与既有版本完全兼容。
+func (s *Store) RebindWorkJob(workID, newJobID string) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkReady(); err != nil {
+		return err
+	}
+	if !ValidID(workID) || !jobPattern.MatchString(newJobID) {
+		return ErrInvalid
+	}
+	tx, err := s.readTransaction(workID)
+	if err != nil {
+		return err
+	}
+	if tx.Phase != "work" || tx.ExplicitDelete {
+		return ErrConflict
+	}
+	if _, ok := s.catalog.Points[workID]; ok {
+		return ErrConflict
+	}
+	if _, err = s.root.Lstat(filepath.Join("objects", workID)); !errors.Is(err, os.ErrNotExist) {
+		return s.uncertainError(err)
+	}
+	if _, err = s.root.Lstat(filepath.Join("descriptors", workID+".json")); !errors.Is(err, os.ErrNotExist) {
+		return s.uncertainError(err)
+	}
+	writer, err := s.lockWork(workID, syscall.LOCK_EX)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if err = s.checkObjectShape(filepath.Join("work", workID)); err != nil {
+		return err
+	}
+	tx.JobID = newJobID
+	if err = s.saveTransaction(tx); err != nil {
+		return s.uncertainError(err)
+	}
+	if err = s.syncDirs("transactions"); err != nil {
+		return s.uncertainError(err)
+	}
+	return nil
+}
 func (s *Store) prepareCommitPoint(workID, jobID string, point Point) Point {
 	point.ID, point.StoreID, point.UDID, point.JobID = workID, s.identity.ID, s.identity.UDID, jobID
 	point.CompletedAt = point.CompletedAt.UTC()

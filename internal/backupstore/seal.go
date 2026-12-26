@@ -763,9 +763,15 @@ func clearDirRootSafe(ctx context.Context, curRoot *os.Root, baseMount string, d
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		dirFile, _, err := openVerifiedDir(curRoot, ".", baseMount, nil)
+		dirFile, dirInfo, err := openVerifiedDir(curRoot, ".", baseMount, nil)
 		if err != nil {
 			return err
+		}
+		if dirInfo.Mode().Perm()&0700 != 0700 {
+			if chmodErr := dirFile.Chmod(dirInfo.Mode().Perm() | 0700); chmodErr != nil {
+				_ = dirFile.Close()
+				return chmodErr
+			}
 		}
 		var subdirs []string
 		sawAny := false

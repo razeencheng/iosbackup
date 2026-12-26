@@ -3,6 +3,7 @@ package app
 import (
 	"iosbackup/internal/backupstore"
 	"math"
+	"sync"
 	"time"
 )
 
@@ -112,15 +113,41 @@ func snapshotLocalProgress(local *backupLocalProgress, now time.Time, backupStat
 }
 
 func (app *application) historyCopyOptions(job *backupJob) backupstore.CopyOptions {
+	opts, _ := app.historyCopyOptionsForAttempt(job, false)
+	return opts
+}
+
+func (app *application) historyCopyOptionsForAttempt(job *backupJob, suppressFailed bool) (backupstore.CopyOptions, func()) {
 	app.reportHistoryPreparationWithMeta(job, backupstore.CopyReport{Phase: "waiting"}, "cold", nil)
 	tracker := &copyETATracker{}
-	return backupstore.CopyOptions{
+	var failedMu sync.Mutex
+	var deferredFailed *backupstore.CopyReport
+	opts := backupstore.CopyOptions{
 		PreferClone: true,
+		Concurrency: app.runtimeConfig.CopyConcurrency,
+		Capacity:    preBackupStorageCapacity,
 		Progress: func(report backupstore.CopyReport) {
+			if suppressFailed && report.Phase == "failed" {
+				cp := report
+				failedMu.Lock()
+				deferredFailed = &cp
+				failedMu.Unlock()
+				return
+			}
 			// 使用保留单调时钟的 time.Now() 计算速率，展示时间戳仍由 reportHistoryPreparationWithMeta 按部署时区记录。
 			app.reportHistoryPreparationWithMeta(job, report, "cold", tracker.estimate(time.Now(), report))
 		},
 	}
+	emitDeferredFailed := func() {
+		failedMu.Lock()
+		rep := deferredFailed
+		deferredFailed = nil
+		failedMu.Unlock()
+		if rep != nil {
+			app.reportHistoryPreparationWithMeta(job, *rep, "cold", nil)
+		}
+	}
+	return opts, emitDeferredFailed
 }
 
 func (app *application) reportHistoryPreparation(job *backupJob, r backupstore.CopyReport) {

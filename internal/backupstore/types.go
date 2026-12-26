@@ -19,6 +19,7 @@ var (
 	ErrChanged       = errors.New("backup source changed")
 	ErrCapacity      = errors.New("insufficient backup storage capacity")
 	ErrSyncWriteback = errors.New("backup data sync writeback failed")
+	ErrCloneRequired = errors.New("backup clone/reflink required")
 )
 
 const (

@@ -55,6 +55,7 @@ func (app *application) acquireDeviceOp(udid string) (device *device, dir string
 		delete(app.backupInProgress, udid)
 		app.mu.Unlock()
 		app.wakeBackupIndex()
+		app.warmController().wakeIfPending()
 	}
 	return &devCopy, dir, release, nil
 }
@@ -78,6 +79,12 @@ func (app *application) SetBackupEncryption(ctx context.Context, udid string, en
 		return err
 	}
 	defer release()
+	// 占槽后即抢占并失效旧代热副本，避免在途预热占租约/opMu 或命令失败后残留不可复用副本。
+	releaseWarm, err := app.invalidateAndPreemptWarmWork(ctx, udid)
+	if err != nil {
+		return operationError(i18n.EncryptionFailed, err, "")
+	}
+	defer releaseWarm()
 	// 占槽后再复核一次待封存准入，消除预检与占槽之间被并发备份插入的 TOCTOU 窗口。
 	if err := app.checkDeviceSealingAdmission(ctx, udid, false, true); err != nil {
 		return err
@@ -133,6 +140,12 @@ func (app *application) ChangeBackupPassword(ctx context.Context, udid, oldPw, n
 		return err
 	}
 	defer release()
+	// 占槽后即抢占并失效旧代热副本，避免在途预热占租约/opMu 或改密失败后残留不可复用副本。
+	releaseWarm, err := app.invalidateAndPreemptWarmWork(ctx, udid)
+	if err != nil {
+		return operationError(i18n.PasswordChangeFailed, err, "")
+	}
+	defer releaseWarm()
 	// 占槽后再复核一次待封存准入，消除预检与占槽之间被并发备份插入的 TOCTOU 窗口。
 	if err := app.checkDeviceSealingAdmission(ctx, udid, false, true); err != nil {
 		return err

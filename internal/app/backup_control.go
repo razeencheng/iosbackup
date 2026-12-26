@@ -50,6 +50,7 @@ func (job *backupJob) storageMode() string {
 }
 
 type backupJobOptions struct {
+	ctx                 context.Context
 	automatic           bool
 	source              string
 	resumeHold          bool
@@ -82,7 +83,12 @@ func (app *application) beginBackupJob(udid, connection, sessionID string, autom
 // beginShortcutBackupJob 以独立来源“shortcut”登记备份任务。
 // 与控制台手动触发不同，它不会解除管理员暂停的自动备份计划，并排斥正在进行的调度检查。
 func (app *application) beginShortcutBackupJob(udid string, request backupRequest) (*backupJob, error) {
+	return app.beginShortcutBackupJobWithContext(nil, udid, request)
+}
+
+func (app *application) beginShortcutBackupJobWithContext(ctx context.Context, udid string, request backupRequest) (*backupJob, error) {
 	return app.beginBackupJobWithOptions(udid, "", "", backupJobOptions{
+		ctx:              ctx,
 		automatic:        false,
 		source:           "shortcut",
 		resumeHold:       false,
@@ -178,10 +184,20 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 			app.mu.Lock()
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
+			app.warmController().wakeIfPending()
 		}
 	}()
 
-	if err := app.checkDeviceSealingAdmission(app.rootCtx, udid, true, !cfg.History.Enabled); err != nil {
+	// 不在登记 backupJob 前同步阻塞等待在途预热 AbortWork，避免 HTTP 启动请求无法返回任务 ID 或阻断 mux 恢复；
+	// backupInProgress[udid] 已阻断新预热启动，runBackupJob 启动后立即在可停止的 job.ctx 下抢占在途预热。
+	admitCtx := opts.ctx
+	if admitCtx == nil {
+		admitCtx = app.rootCtx
+	}
+	if admitCtx == nil {
+		admitCtx = context.Background()
+	}
+	if err := app.checkDeviceSealingAdmissionNonBlocking(admitCtx, udid, true, !cfg.History.Enabled); err != nil {
 		return nil, err
 	}
 
@@ -192,6 +208,9 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 			delete(app.backupInProgress, udid)
 		}
 		app.mu.Unlock()
+		if !accepted {
+			app.warmController().wakeIfPending()
+		}
 	}()
 	if app.connectionClosed || (app.rootCtx != nil && app.rootCtx.Err() != nil) {
 		return nil, errConnectionUnavailable
@@ -330,6 +349,11 @@ func (app *application) finishBackupJob(job *backupJob, err error) {
 	}
 	app.afterBackupIndexWrite(manager, lease, success)
 	app.broadcastStatus()
+	if finished {
+		// 无论本次备份成功封存，还是在等待授权超时/手动停止后销毁了已认领的热副本，
+		// 均在空闲后重新排入预热队列（若已有匹配热副本会自动幂等跳过）。
+		app.warmController().schedule(job.udid)
+	}
 }
 
 func (app *application) finishBackupOperationUnsafe(udid string, err error, at time.Time) {
