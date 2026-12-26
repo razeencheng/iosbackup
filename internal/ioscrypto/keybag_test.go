@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"testing"
+	"time"
 )
 
 func tlv(tag string, val []byte) []byte {
@@ -530,5 +531,106 @@ func TestUnlockKeybagNilContextDoesNotPanic(t *testing.T) {
 		if _, err := ParseStrictKeybag(empty); !errors.Is(err, ErrInvalidKeybag) || errors.Is(err, ErrKeybagTooLarge) {
 			t.Fatalf("ParseStrictKeybag(len=%d) err=%v, want ErrInvalidKeybag", len(empty), err)
 		}
+	}
+}
+
+// TestKeybagIOS2731ClassDistribution validates a fully synthetic keybag matching the observed
+// real iOS 27.3.1 class layout (CLAS 1-11, 17-19; WRAP=2 for 1-4, 6-8, 17-18; WRAP=3 for
+// 5, 9-11, 19; all KTYP=0 and 40-byte WPKY; zero real device key material).
+func TestKeybagIOS2731ClassDistribution(t *testing.T) {
+	salt := bytes.Repeat([]byte{0x27}, 20)
+	dpsl := bytes.Repeat([]byte{0x31}, 20)
+	wrap2Classes := []uint32{1, 2, 3, 4, 6, 7, 8, 17, 18}
+	wrap3Classes := []uint32{5, 9, 10, 11, 19}
+
+	specs := make([]testClassSpec, 0, len(wrap2Classes)+len(wrap3Classes))
+	wantKeys := make(map[uint32][]byte, len(wrap2Classes))
+	for _, c := range wrap2Classes {
+		k := bytes.Repeat([]byte{byte(0x40 + c)}, 32)
+		wantKeys[c] = k
+		specs = append(specs, testClassSpec{class: c, wrap: WrapPasscode, ktyp: KeyTypeAES, plainKey: k})
+	}
+	for _, c := range wrap3Classes {
+		k := bytes.Repeat([]byte{byte(0x80 + c)}, 32)
+		specs = append(specs, testClassSpec{class: c, wrap: WrapBoth, ktyp: KeyTypeAES, plainKey: k})
+	}
+
+	raw, _ := buildSyntheticKeybag(t, 1, "synthetic-ios27-pw", salt, dpsl, 4, 4, nil, specs)
+
+	// 1. Strict mode (sameHistoryEncryption) accepts and verifies all 14 classes.
+	strictBag, err := ParseStrictKeybag(raw)
+	if err != nil {
+		t.Fatalf("ParseStrictKeybag(iOS 27.3.1 layout) failed: %v", err)
+	}
+	if err := strictBag.VerifyPassword(context.Background(), []byte("synthetic-ios27-pw")); err != nil {
+		t.Fatalf("StrictKeybag.VerifyPassword failed: %v", err)
+	}
+
+	// 2. Decrypt-tolerant mode unlocks WRAP=2 classes into ClassKeys and isolates WRAP=3 into DeviceOnlyClasses.
+	bag, err := ParseKeybag(raw)
+	if err != nil {
+		t.Fatalf("ParseKeybag(iOS 27.3.1 layout) failed: %v", err)
+	}
+	unlocked, err := UnlockKeybag(context.Background(), bag, []byte("synthetic-ios27-pw"))
+	if err != nil {
+		t.Fatalf("UnlockKeybag(iOS 27.3.1 layout) failed: %v", err)
+	}
+	defer unlocked.Zeroize()
+
+	if unlocked.VerifiedClassCount != len(wrap2Classes)+len(wrap3Classes) {
+		t.Fatalf("VerifiedClassCount=%d, want %d", unlocked.VerifiedClassCount, len(wrap2Classes)+len(wrap3Classes))
+	}
+	if len(unlocked.ClassKeys) != len(wrap2Classes) {
+		t.Fatalf("len(ClassKeys)=%d, want %d", len(unlocked.ClassKeys), len(wrap2Classes))
+	}
+	for _, c := range wrap2Classes {
+		got, err := unlocked.LookupClassKey(c)
+		if err != nil || !bytes.Equal(got[:], wantKeys[c]) {
+			t.Fatalf("WRAP=2 class %d mismatch: err=%v", c, err)
+		}
+	}
+	for _, c := range wrap3Classes {
+		if _, leaked := unlocked.ClassKeys[c]; leaked {
+			t.Fatalf("WRAP=3 class %d leaked into offline ClassKeys", c)
+		}
+		if _, err := unlocked.LookupClassKey(c); !errors.Is(err, ErrDeviceOnlyClass) {
+			t.Fatalf("WRAP=3 class %d lookup err=%v, want ErrDeviceOnlyClass", c, err)
+		}
+	}
+}
+
+func TestParseKeybagRejectsMissingWrapAndUnlockFastFailsWithoutPasscodeClasses(t *testing.T) {
+	salt := bytes.Repeat([]byte{0x19}, 20)
+	dpsl := bytes.Repeat([]byte{0x29}, 20)
+
+	// Truncated second class missing WRAP must be rejected as ErrInvalidKeybag (not treated as WRAP=0).
+	rawMissingWrap, _ := buildSyntheticKeybag(t, 1, "pw", salt, dpsl, 2, 2, nil, []testClassSpec{
+		{class: 1, wrap: WrapPasscode, ktyp: KeyTypeAES},
+		{class: 2, omitWrap: true, omitKTYP: true, omitWPKY: true},
+	})
+	if _, err := ParseKeybag(rawMissingWrap); !errors.Is(err, ErrInvalidKeybag) {
+		t.Fatalf("class missing WRAP err=%v, want ErrInvalidKeybag", err)
+	}
+
+	// UnlockKeybag with only WRAP=1/WRAP=0 classes and DPIC=20,000,000 must fail BEFORE PBKDF2.
+	bag := &Keybag{
+		Version:             5,
+		Type:                KeybagTypeBackup,
+		Salt:                salt,
+		Iterations:          100_000,
+		HasDoubleProtection: true,
+		DPIC:                MaxDPIC,
+		DPSL:                dpsl,
+		Classes: []KeybagClass{
+			{Class: 4, Wrap: WrapDevice, HasWrap: true},
+			{Class: 6, Wrap: WrapNone, HasWrap: true},
+		},
+	}
+	start := time.Now()
+	if _, err := UnlockKeybag(context.Background(), bag, []byte("pw")); !errors.Is(err, ErrNoPasscodeWrappedClasses) {
+		t.Fatalf("err=%v, want ErrNoPasscodeWrappedClasses", err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("UnlockKeybag ran expensive PBKDF2 despite no passcode-wrapped classes: elapsed=%v", elapsed)
 	}
 }

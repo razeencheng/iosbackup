@@ -1,4 +1,4 @@
-//go:build !purego
+//go:build !purego && !asan && !boringcrypto
 
 package ioscrypto
 

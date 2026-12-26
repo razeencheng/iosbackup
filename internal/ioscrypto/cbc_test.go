@@ -434,10 +434,10 @@ func TestVerifyCBCStreamPrimitives(t *testing.T) {
 	if !res.PaddingValid || res.CiphertextBytes != int64(len(ct)) || res.PlaintextBytes != int64(len(plain)) {
 		t.Fatalf("unexpected result: %+v", res)
 	}
-	if !res.HasCiphertextSHA1 || res.CiphertextSHA1 != wantCTSHA1 {
+	if !res.HasCiphertextSHA1 || res.CiphertextSHA1 != wantCTSHA1 || !res.MatchesCiphertextDigest(wantCTSHA1[:]) || res.MatchesCiphertextDigest(wantPTSHA1[:]) {
 		t.Fatalf("ciphertext SHA-1 mismatch: got=%x want=%x", res.CiphertextSHA1, wantCTSHA1)
 	}
-	if !res.HasPlaintextSHA1 || res.PlaintextSHA1 != wantPTSHA1 {
+	if !res.HasPlaintextSHA1 || res.PlaintextSHA1 != wantPTSHA1 || !res.MatchesPlaintextDigest(wantPTSHA1[:]) || res.MatchesPlaintextDigest(wantCTSHA1[:]) {
 		t.Fatalf("plaintext SHA-1 mismatch: got=%x want=%x", res.PlaintextSHA1, wantPTSHA1)
 	}
 	if !bytes.Equal(sink.Bytes(), plain) {
@@ -500,6 +500,30 @@ func TestVerifyCBCStreamPrimitives(t *testing.T) {
 	if _, err := VerifyCBCStream(context.Background(), zeroProgressReader{}, -1, key, StreamVerifyOptions{}); !errors.Is(err, io.ErrNoProgress) {
 		t.Fatalf("zero-progress reader err=%v, want io.ErrNoProgress", err)
 	}
+
+	// io.ErrUnexpectedEOF from underlying Reader or ReaderAt must wrap ErrTruncatedCiphertext.
+	if _, err := VerifyCBCStream(context.Background(), unexpectedEOFReader{data: ct[:16]}, int64(len(ct)), key, StreamVerifyOptions{}); !errors.Is(err, ErrTruncatedCiphertext) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("VerifyCBCStream UnexpectedEOF err=%v, want ErrTruncatedCiphertext wrapping io.ErrUnexpectedEOF", err)
+	}
+	if _, err := NewCBCReaderAt(unexpectedEOFReaderAt{data: ct[:16]}, int64(len(ct)), key); !errors.Is(err, ErrTruncatedCiphertext) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("NewCBCReaderAt UnexpectedEOF err=%v, want ErrTruncatedCiphertext wrapping io.ErrUnexpectedEOF", err)
+	}
+}
+
+type unexpectedEOFReader struct {
+	data []byte
+	done bool
+}
+
+func (u unexpectedEOFReader) Read(p []byte) (int, error) {
+	n := copy(p, u.data)
+	return n, io.ErrUnexpectedEOF
+}
+
+type unexpectedEOFReaderAt struct{ data []byte }
+
+func (u unexpectedEOFReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	return 0, io.ErrUnexpectedEOF
 }
 
 type cancelOnReadReader struct {

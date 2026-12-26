@@ -498,6 +498,9 @@ func ParseKeybag(data []byte) (*Keybag, error) {
 		if c.Class == 0 || classes[c.Class] {
 			return nil, fmt.Errorf("%w: missing, zero, or duplicate CLAS %d", ErrInvalidKeybag, c.Class)
 		}
+		if !c.HasWrap {
+			return nil, fmt.Errorf("%w: class %d missing required WRAP tag", ErrInvalidKeybag, c.Class)
+		}
 		classes[c.Class] = true
 		if (c.Wrap & WrapPasscode) != 0 {
 			if len(c.WrappedKey) != 40 {
@@ -616,6 +619,23 @@ func UnlockKeybag(ctx context.Context, bag *Keybag, password []byte) (*UnlockedK
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Pre-validate that at least one passcode-wrapped class exists (with 40B WPKY) BEFORE
+	// running potentially expensive PBKDF2 derivation (up to 20M iterations).
+	hasPasscodeClass := false
+	for _, c := range bag.Classes {
+		if (c.Wrap & WrapPasscode) != 0 {
+			if len(c.WrappedKey) != 40 {
+				return nil, fmt.Errorf("%w: passcode-wrapped class %d WPKY length %d != 40", ErrInvalidKeybag, c.Class, len(c.WrappedKey))
+			}
+			hasPasscodeClass = true
+		}
+	}
+	if !hasPasscodeClass {
+		return nil, ErrNoPasscodeWrappedClasses
 	}
 	passcodeKey, err := DerivePasscodeKey(ctx, bag, password)
 	if err != nil {

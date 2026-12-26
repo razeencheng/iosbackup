@@ -4,6 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -338,8 +339,8 @@ func readExactAt(r io.ReaderAt, buf []byte, off int64) error {
 			return err
 		}
 		if err != nil {
-			if err == io.EOF {
-				return fmt.Errorf("%w: short read at offset %d (got %d of %d bytes)", ErrTruncatedCiphertext, off, total, len(buf))
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return fmt.Errorf("%w: short read at offset %d (got %d of %d bytes): %w", ErrTruncatedCiphertext, off, total, len(buf), err)
 			}
 			return err
 		}
