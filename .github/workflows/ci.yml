@@ -34,6 +34,8 @@ jobs:
         run: ./scripts/check_sensitive_content_test.sh
       - name: Release manifest parser self-test
         run: ./scripts/read_release_manifest_test.sh
+      - name: PR check script self-test
+        run: ./scripts/check_pr_test.sh
       - name: Load validated release metadata
         run: ./scripts/read_release_manifest.sh release/manifest.env > "$GITHUB_ENV"
       - name: License verification
