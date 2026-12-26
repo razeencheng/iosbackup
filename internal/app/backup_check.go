@@ -66,6 +66,16 @@ func backupCheckError(err error) (string, string) {
 	}
 }
 
+func binaryPlistSkipKeys(name string) map[string]struct{} {
+	switch name {
+	case "Manifest.plist", "Info.plist":
+		// 跳过嵌入 App 占位图标字典，避免读取数十 MiB 的二进制图标；仍校验根字典、全部顶层键名与重复键。
+		return map[string]struct{}{"Applications": {}}
+	default:
+		return nil
+	}
+}
+
 func (limit plistReadLimit) readPlist(ctx context.Context, root *os.Root, name string, converter backupPlistConverter) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -76,6 +86,31 @@ func (limit plistReadLimit) readPlist(ctx context.Context, root *os.Root, name s
 	}
 	if err != nil {
 		return nil, indexReadError(i18n.BackupIndexUnavailable, errBackupIndexUnavailable, err)
+	}
+	// 默认二进制 bplist00 路径通过有界 io.ReaderAt 随机访问解析，避免无条件 io.ReadAll 整文件读入；
+	// 显式 converter 注入钩子及 XML plist（含锁定版 idevicebackup2.c:2243 写出的 XML Info.plist）
+	// 保留原有有界读取路径。
+	if converter == nil && info.Size() >= int64(len("bplist00")) {
+		var magic [len("bplist00")]byte
+		n, peekErr := file.ReadAt(magic[:], 0)
+		if peekErr != nil && !errors.Is(peekErr, io.EOF) {
+			file.Close()
+			return nil, peekErr
+		}
+		if n == len(magic) && string(magic[:]) == "bplist00" {
+			values, parseErr := limit.parseBackupBinaryPlistReaderAt(ctx, file, info.Size(), binaryPlistSkipKeys(name))
+			closeErr := file.Close()
+			if parseErr != nil {
+				if errors.Is(parseErr, errPlistTooLarge) {
+					return nil, &plistLimitError{file: name, limit: limit}
+				}
+				return nil, parseErr
+			}
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			return values, nil
+		}
 	}
 	if info.Size() > int64(limit) {
 		file.Close()

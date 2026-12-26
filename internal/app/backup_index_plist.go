@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"iosbackup/internal/bplist"
 	"iosbackup/internal/i18n"
 )
 
@@ -49,7 +50,7 @@ func (limit plistReadLimit) parseBackupPlist(ctx context.Context, data []byte, c
 	}
 	if bytes.HasPrefix(data, []byte("bplist00")) {
 		if converter == nil {
-			converter = limit.convertBackupBinaryPlist
+			return limit.parseBackupBinaryPlistReaderAt(ctx, bytes.NewReader(data), int64(len(data)), nil)
 		}
 		var err error
 		data, err = converter(ctx, data)
@@ -249,6 +250,98 @@ func (p *backupPlistXML) value(start xml.StartElement, depth int) (any, error) {
 		default:
 			return nil, errors.New("unsupported plist element")
 		}
+	}
+}
+
+func (limit plistReadLimit) binaryPlistLimits() bplist.Limits {
+	budget := int64(limit)
+	if budget <= 0 {
+		budget = 1 << 20
+	}
+	return bplist.Limits{
+		MaxObjects:      250_000,
+		MaxDepth:        32,
+		MaxVisitedNodes: 250_000,
+		MaxRefEdges:     500_000,
+		MaxBlobBytes:    budget,
+		MaxStringBytes:  budget,
+		MaxAllocBytes:   budget,
+	}
+}
+
+func (limit plistReadLimit) parseBackupBinaryPlistReaderAt(ctx context.Context, r io.ReaderAt, size int64, skipKeys map[string]struct{}) (map[string]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	doc, err := bplist.Open(r, size, limit.binaryPlistLimits())
+	if err != nil {
+		return nil, mapBinaryPlistError(err)
+	}
+	values, err := doc.DecodeRootDict(ctx, skipKeys)
+	if err != nil {
+		return nil, mapBinaryPlistError(err)
+	}
+	normalized, err := normalizeBinaryPlistValue(values, 1)
+	if err != nil {
+		return nil, mapBinaryPlistError(err)
+	}
+	dict, ok := normalized.(map[string]any)
+	if !ok {
+		return nil, plistCorrupt(errors.New("expected plist dictionary"))
+	}
+	return dict, nil
+}
+
+// normalizeBinaryPlistValue aligns bplist00 decoded Go types with the XML plist parser:
+// CF$UID becomes {"CF$UID": int64|uint64} (matching plistutil -f xml), and bplist null (0x00)
+// is rejected because XML property lists cannot represent null.
+func normalizeBinaryPlistValue(value any, depth int) (any, error) {
+	if depth > 32 {
+		return nil, bplist.ErrDepthLimitExceeded
+	}
+	switch v := value.(type) {
+	case nil:
+		return nil, fmt.Errorf("%w: XML-incompatible null object", bplist.ErrInvalidPlist)
+	case bool, string, []byte, int64, uint64, float64, time.Time:
+		return v, nil
+	case bplist.UID:
+		if uint64(v) <= math.MaxInt64 {
+			return map[string]any{"CF$UID": int64(v)}, nil
+		}
+		return map[string]any{"CF$UID": uint64(v)}, nil
+	case []any:
+		for i := range v {
+			elem, err := normalizeBinaryPlistValue(v[i], depth+1)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = elem
+		}
+		return v, nil
+	case map[string]any:
+		for k, elem := range v {
+			norm, err := normalizeBinaryPlistValue(elem, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			v[k] = norm
+		}
+		return v, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported binary plist value type %T", bplist.ErrInvalidPlist, value)
+	}
+}
+
+func mapBinaryPlistError(err error) error {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	case errors.Is(err, bplist.ErrSizeLimitExceeded):
+		return indexReadError(i18n.BackupIndexLimit, errPlistTooLarge, nil)
+	case errors.Is(err, bplist.ErrLimitExceeded):
+		return indexReadError(i18n.BackupIndexLimit, errBackupIndexLimit, nil)
+	default:
+		return plistCorrupt(err)
 	}
 }
 
