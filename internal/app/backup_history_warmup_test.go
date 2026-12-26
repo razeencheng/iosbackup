@@ -691,16 +691,7 @@ func TestWarmWorkdirStartupSkipsRewarmWhenReconcileOrReclaimFails(t *testing.T) 
 func TestWarmWorkdirClaimRechecksCapacityAndFailsClosed(t *testing.T) {
 	oldCap := preBackupStorageCapacity
 	defer func() { preBackupStorageCapacity = oldCap }()
-
-	var lowSpace atomic.Bool
-	var capCalls atomic.Int32
-	preBackupStorageCapacity = func(string) (backupstore.Capacity, error) {
-		capCalls.Add(1)
-		if lowSpace.Load() {
-			return backupstore.Capacity{Bytes: 1 << 20, BytesKnown: true, Inodes: 2, InodesKnown: true}, nil
-		}
-		return backupstore.Capacity{Bytes: 200 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
-	}
+	preBackupStorageCapacity = abundantWarmCapacity
 
 	app := historyTestApp(t)
 	app.runtimeConfig.WarmWorkdirMode = "always"
@@ -715,13 +706,24 @@ func TestWarmWorkdirClaimRechecksCapacityAndFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
-	if _, ok := app.warmController().peekReady("CONTROL"); !ok {
+	entry, ok := app.warmController().peekReady("CONTROL")
+	if !ok {
 		t.Fatal("expected ready warm workdir")
 	}
+	storePath, ok := app.backupStorage.storePath(entry.StoreID)
+	if !ok {
+		t.Fatal("missing store path")
+	}
 
-	// Drop free space to 1 MiB / 2 inodes with zero GC candidates: warm claim MUST check capacity and fail with ErrCapacity.
-	capCalls.Store(0)
-	lowSpace.Store(true)
+	// Keep ConfigsRoot healthy and drop ONLY target storePath to 1 MiB / 2 inodes so execution reaches ensureWarmClaimCapacity.
+	var storeCapCalls atomic.Int32
+	preBackupStorageCapacity = func(path string) (backupstore.Capacity, error) {
+		if path == storePath {
+			storeCapCalls.Add(1)
+			return backupstore.Capacity{Bytes: 1 << 20, BytesKnown: true, Inodes: 2, InodesKnown: true}, nil
+		}
+		return backupstore.Capacity{Bytes: 200 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+	}
 	historyCommand(t, app, "finished", "v2", 0, nil)
 	job2, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
 	if err != nil {
@@ -731,8 +733,8 @@ func TestWarmWorkdirClaimRechecksCapacityAndFailsClosed(t *testing.T) {
 	if !errors.Is(err, backupstore.ErrCapacity) {
 		t.Fatalf("expected ErrCapacity when claiming warm workdir with 1 MiB / 2 inodes free, got %v", err)
 	}
-	if capCalls.Load() == 0 {
-		t.Fatal("expected capacity check before warm workdir claim")
+	if storeCapCalls.Load() == 0 {
+		t.Fatal("expected ensureWarmClaimCapacity to query target storePath")
 	}
 	if _, stillReady := app.warmController().peekReady("CONTROL"); stillReady {
 		t.Fatal("warm workdir should be aborted after failed low-space claim")
@@ -1244,12 +1246,22 @@ func TestWarmWorkdirClaimRejectsUnknownBytesCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
-	if _, ok := app.warmController().peekReady("CONTROL"); !ok {
+	entry, ok := app.warmController().peekReady("CONTROL")
+	if !ok {
 		t.Fatal("expected ready warm workdir")
 	}
+	storePath, ok := app.backupStorage.storePath(entry.StoreID)
+	if !ok {
+		t.Fatal("missing store path")
+	}
 
-	preBackupStorageCapacity = func(string) (backupstore.Capacity, error) {
-		return backupstore.Capacity{Bytes: 0, BytesKnown: false, Inodes: 1_000_000, InodesKnown: true}, nil
+	var storeCapCalls atomic.Int32
+	preBackupStorageCapacity = func(path string) (backupstore.Capacity, error) {
+		if path == storePath {
+			storeCapCalls.Add(1)
+			return backupstore.Capacity{Bytes: 0, BytesKnown: false, Inodes: 1_000_000, InodesKnown: true}, nil
+		}
+		return backupstore.Capacity{Bytes: 200 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
 	}
 	historyCommand(t, app, "finished", "v2", 0, nil)
 	job2, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
@@ -1259,6 +1271,9 @@ func TestWarmWorkdirClaimRejectsUnknownBytesCapacity(t *testing.T) {
 	err = app.runBackupJob(job2)
 	if !errors.Is(err, backupstore.ErrCapacity) {
 		t.Fatalf("expected ErrCapacity when BytesKnown=false on warm claim, got %v", err)
+	}
+	if storeCapCalls.Load() == 0 {
+		t.Fatal("expected ensureWarmClaimCapacity to query target storePath for unknown bytes")
 	}
 }
 
@@ -1452,6 +1467,70 @@ func TestRound3SteadyStateConfigsVolUrgentGCSymlinkAndMinFreeSeparation(t *testi
 		case <-w.wakeCh:
 		default:
 			t.Fatal("expected acquireHistoryMutation release to wake pending warmup queue")
+		}
+	})
+
+	t.Run("disable history ignores already-frozen low-space old store", func(t *testing.T) {
+		preBackupStorageCapacity = abundantWarmCapacity
+		app := historyTestApp(t)
+		app.runtimeConfig.WarmWorkdirMode = "off"
+
+		volA := filepath.Join(app.paths.BackupsRoot, "vol-a")
+		volB := filepath.Join(app.paths.BackupsRoot, "vol-b")
+		if err := os.MkdirAll(volA, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(volB, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		app.mu.Lock()
+		app.configs["CONTROL"].BackupDirectory = volA
+		app.mu.Unlock()
+
+		// 1. Seed backup on volA, then disable history (freezing volA points as Manual).
+		historyCommand(t, app, "finished", "v1", 0, nil)
+		job1, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+		if err != nil || app.runBackupJob(job1) != nil {
+			t.Fatal("seed on volA failed")
+		}
+		stA, err := app.backupStorage.deviceState("CONTROL")
+		if err != nil {
+			t.Fatal(err)
+		}
+		volAStorePath, _ := app.backupStorage.storePath(stA.StoreID)
+		app.mu.Lock()
+		app.configs["CONTROL"].History = backupstore.Policy{Enabled: false}
+		app.mu.Unlock()
+		disJob1 := &backupJob{id: "bkp-dis-a", udid: "CONTROL", ctx: context.Background(), config: cloneBackupConfig(app.configs["CONTROL"]), historyPolicyOnly: true}
+		if _, err := app.prepareBackupHistory(disJob1, volA); err != nil {
+			t.Fatalf("disable on volA failed: %v", err)
+		}
+
+		// 2. Switch to volB and re-enable history.
+		app.mu.Lock()
+		app.configs["CONTROL"].BackupDirectory = volB
+		app.configs["CONTROL"].History = backupstore.Policy{Enabled: true, Count: 2}
+		app.mu.Unlock()
+		historyCommand(t, app, "finished", "v2", 0, nil)
+		job2, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+		if err != nil || app.runBackupJob(job2) != nil {
+			t.Fatal("backup on volB failed")
+		}
+
+		// 3. Now volA only has 1 MiB free, while volB & ConfigsRoot have 200 GiB free.
+		// Disabling history on volB must succeed because volA is already frozen (all Manual).
+		preBackupStorageCapacity = func(p string) (backupstore.Capacity, error) {
+			if p == volAStorePath {
+				return backupstore.Capacity{Bytes: 1 << 20, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+			}
+			return backupstore.Capacity{Bytes: 200 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+		}
+		app.mu.Lock()
+		app.configs["CONTROL"].History = backupstore.Policy{Enabled: false}
+		app.mu.Unlock()
+		disJob2 := &backupJob{id: "bkp-dis-b", udid: "CONTROL", ctx: context.Background(), config: cloneBackupConfig(app.configs["CONTROL"]), historyPolicyOnly: true}
+		if _, err := app.prepareBackupHistory(disJob2, volB); err != nil {
+			t.Fatalf("disable on volB must not be blocked by already-frozen low-space volA: %v", err)
 		}
 	})
 }

@@ -406,13 +406,35 @@ func (m *backupStorage) matchesStoreRoot(storeID, udid, dir string) bool {
 	return false
 }
 
-func (m *backupStorage) deviceStorePaths(udid string) []string {
+func (m *backupStorage) deviceFreezeStorePaths(udid string) []string {
+	type entry struct {
+		path  string
+		store *backupstore.Store
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	var paths []string
+	var list []entry
 	for _, loc := range m.locations.Stores {
 		if loc.UDID == udid && loc.Path != "" && m.stores[loc.ID] != nil && m.unavailable[loc.ID] == nil {
-			paths = append(paths, loc.Path)
+			list = append(list, entry{path: loc.Path, store: m.stores[loc.ID]})
+		}
+	}
+	m.mu.Unlock()
+	var paths []string
+	for _, item := range list {
+		snap, err := item.store.ReadSnapshot()
+		if err != nil {
+			paths = append(paths, item.path)
+			continue
+		}
+		needsFreeze := false
+		for _, pt := range snap.Points {
+			if !pt.Manual {
+				needsFreeze = true
+				break
+			}
+		}
+		if needsFreeze {
+			paths = append(paths, item.path)
 		}
 	}
 	return paths
