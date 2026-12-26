@@ -16,7 +16,7 @@ import (
 var remoteAssetRE = regexp.MustCompile(`(?i)<(?:link|script|img)[^>]+(?:href|src)=["'](?:https?:)?//`)
 
 func TestEmbeddedPagesHaveNoRemoteAssets(t *testing.T) {
-	for _, name := range []string{"templates/index.html", "templates/notifications.html"} {
+	for _, name := range []string{"templates/index.html", "templates/notifications.html", "templates/auto_auth.html"} {
 		data, err := templateFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -46,6 +46,7 @@ func TestSourceLinkIsVisibleOnEveryPage(t *testing.T) {
 		"templates/login.html",
 		"templates/notifications.html",
 		"templates/onboarding.html",
+		"templates/auto_auth.html",
 	} {
 		data, err := templateFS.ReadFile(name)
 		if err != nil {

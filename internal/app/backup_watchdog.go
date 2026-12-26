@@ -293,8 +293,10 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		}
 	}
 	// Keep only a known terminal diagnostic; never persist raw tool output.
-	if line == "ErrorCode 208: Device locked (MBErrorDomain/208)" {
-		a.deviceLocked = true
+	if !backupDirectionRE.MatchString(line) {
+		if code, ok := parseExplicitDeviceErrorCode(line); ok && code == 208 {
+			a.deviceLocked = true
+		}
 	}
 	if line == mobilebackup2UnknownErrorLine {
 		a.sawUnknownError = true
@@ -342,6 +344,7 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		a.phase = parts[2]
 		update := backupProgressUpdate{Phase: a.phase, ReceiveRate: rate}
 		if seq > a.sequence {
+			prevSeq := a.sequence
 			a.sequence = seq
 			a.last = at
 			update.LastActivityAt = at
@@ -350,6 +353,10 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			// advance while already in waiting_device and do not count as transfer.
 			update.NativeTransfer = a.phase == "receiving" || a.phase == "sending" ||
 				(a.phase == "waiting_device" && (prevPhase == "receiving" || prevPhase == "sending"))
+			// Require actual payload byte progress while inside receiving/sending, or a
+			// sub-second byte flush (>1 to exclude bare +1 receive_message) when exiting transfer.
+			update.TransferObserved = ((a.phase == "receiving" || a.phase == "sending") && prevPhase == a.phase) ||
+				(a.phase == "waiting_device" && (prevPhase == "receiving" || prevPhase == "sending") && seq-prevSeq > 1)
 		} else if phaseChanged {
 			// 同阶段重复 seq==0 不会续期；实际发生阶段切换时刷新对外展示活动时间与 phaseStarted（由 timeout() 取 max(a.last, a.phaseStarted)）。
 			update.LastActivityAt = at
@@ -370,6 +377,7 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		}
 		return update, ok
 	}
+	wasAwaiting := a.awaitingAuth
 	if isAuthorizationPromptLine(line) {
 		a.awaitingAuth = true
 		update.Phase = "waiting_authorization"
@@ -377,6 +385,9 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 	} else if update.Phase == "sending" || update.Phase == "receiving" || update.OverallPercent != nil || update.CurrentBytes != nil {
 		// 非原生模式下，方向行或进度行出现即代表授权已经完成。
 		a.awaitingAuth = false
+		if wasAwaiting {
+			update.LeftWaitingAuth = true
+		}
 	}
 	if !ok {
 		return update, false
@@ -406,6 +417,9 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		}
 	}
 	if update.CurrentBytes != nil {
+		if (a.phase == "sending" || a.phase == "receiving") && *update.CurrentBytes > 0 {
+			update.TransferObserved = true
+		}
 		a.lastProgress.CurrentBytes = cloneOptionalInt64(update.CurrentBytes)
 	}
 	if update.CurrentBytes != nil && update.CurrentTotalBytes != nil && *update.CurrentBytes == *update.CurrentTotalBytes {
@@ -459,10 +473,15 @@ type backupCommandOutcome struct {
 	ExitedZero       bool
 	ConfirmedSuccess bool
 	OutputDamaged    bool
+	finalizeAutoAuth func()
 }
 
 func (app *application) runBackupCommand(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) error {
-	return app.runBackupCommandOutcome(ctx, cancel, device, sessionID, directory, requests...).Err
+	outcome := app.runBackupCommandOutcome(ctx, cancel, device, sessionID, directory, requests...)
+	if outcome.finalizeAutoAuth != nil {
+		outcome.finalizeAutoAuth()
+	}
+	return outcome.Err
 }
 
 func (app *application) runBackupCommandOutcome(ctx context.Context, cancel context.CancelCauseFunc, device *device, sessionID, directory string, requests ...backupRequest) backupCommandOutcome {
@@ -510,6 +529,7 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 
 	activity := &backupActivity{last: time.Now(), phase: "preparing"}
 	handshake := newBackupHandshakeDiagnostics()
+	authSession := app.newAutoAuthSession(device, sessionID)
 	var stdoutDamaged atomic.Bool
 	var authNotified atomic.Bool
 	var readers sync.WaitGroup
@@ -532,8 +552,16 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 				at := time.Now()
 				app.observeBackupMode(udid, sessionID, line, kind)
 				update, internal := activity.observe(line, kind, at)
-				if update.Phase == "waiting_authorization" && ctx.Err() == nil && authNotified.CompareAndSwap(false, true) {
-					app.sendBackupWaitingAuthorization(device, sessionID)
+				if update.Phase == "waiting_authorization" && ctx.Err() == nil {
+					if authNotified.CompareAndSwap(false, true) {
+						app.sendBackupWaitingAuthorization(device, sessionID)
+					}
+					authSession.onWaitingAuthorization(ctx)
+				} else if (update.Phase != "" && update.Phase != "waiting_authorization") || update.LeftWaitingAuth {
+					authSession.onPhaseLeaveWaitingAuth()
+				}
+				if update.TransferObserved {
+					authSession.onTransferObserved()
 				}
 				if update.Phase != "" || update.OverallPercent != nil || update.CurrentBytes != nil || !update.LastActivityAt.IsZero() {
 					app.applyBackupProgressUpdate(udid, update, at, sessionID)
@@ -594,16 +622,22 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 		_ = w.Close()
 	}
 	readers.Wait() // 旧输出必须在终态与下一任务前全部收束。
+	authSession.onPhaseLeaveWaitingAuth()
 	// 主进程以 0 退出但 Cmd.Wait 返回非空错误（如 exec.ErrWaitDelay，或取消信号掩盖了 WaitDelay 管道截断）时，
 	// stdout 可能已被提前关闭导致完成行丢失，视作输出不完整以避免误删已完成副本。
 	damaged := stdoutDamaged.Load() || (exitedZero && runErr != nil)
 	if exitedZero && activity.success {
+		var finalize func()
+		if authSession != nil {
+			finalize = authSession.onBackupCompleted
+		}
 		// 进程已以退出码 0 结束且确认输出完成行：即使取消信号同窗到达也不覆写为失败，避免误删已完成副本。
 		return backupCommandOutcome{
 			Err:              nil,
 			ExitedZero:       true,
 			ConfirmedSuccess: true,
 			OutputDamaged:    damaged,
+			finalizeAutoAuth: finalize,
 		}
 	}
 	commandErr := runErr
@@ -634,11 +668,26 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 	if finalErr != nil && !errors.Is(finalErr, errBackupStoppedByUser) {
 		app.recordBackupFailureDiagnostic(udid, sessionID, activity.failureDiagnostic(request.Mode, commandErr, finalErr))
 	}
+	abortReason := "backup_failed"
+	switch {
+	case errors.Is(finalErr, errBackupStoppedByUser):
+		abortReason = "user_stopped"
+	case activity.diagnosedDeviceLocked():
+		abortReason = "device_locked"
+	case errors.Is(finalErr, errBackupStalled):
+		abortReason = "authorization_timeout"
+	}
+	locked := activity.diagnosedDeviceLocked()
+	var finalize func()
+	if authSession != nil {
+		finalize = func() { authSession.onBackupFailed(abortReason, locked) }
+	}
 	return backupCommandOutcome{
 		Err:              finalErr,
 		ExitedZero:       exitedZero,
 		ConfirmedSuccess: false,
 		OutputDamaged:    damaged,
+		finalizeAutoAuth: finalize,
 	}
 }
 

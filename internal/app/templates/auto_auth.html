@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="{{.Locale}}" data-timezone="{{.Timezone}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#EDF2F6">
+<script>(function(){var s;try{s=localStorage.getItem('iosbk_theme');}catch(_){}var d=s==='dark'||(s!=='light'&&typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.querySelector('meta[name="color-scheme"]');if(m&&(s==='light'||s==='dark'))m.content=s;var t=document.querySelector('meta[name="theme-color"]');if(t)t.content=d?'#0D131B':'#EDF2F6';})();</script>
+<meta name="iosbk-csrf" content="{{.CSRFToken}}">
+<title data-i18n="page.autoAuth">{{t $.Locale "page.autoAuth"}}</title>
+<link rel="icon" href="/static/favicon.ico?v={{.Version}}" type="image/x-icon">
+<link rel="stylesheet" href="/static/ui-system.css?v={{.Version}}">
+<link rel="stylesheet" href="/static/auto-auth.css?v={{.Version}}">
+<script src="/static/i18n.js?v={{.Version}}"></script>
+<script src="/static/ui-messages.js?v={{.Version}}"></script>
+<script src="/static/api-messages.js?v={{.Version}}"></script>
+<script src="/static/term-hints.js?v={{.Version}}"></script>
+<script src="/static/theme.js?v={{.Version}}"></script>
+</head>
+<body>
+<div class="iosbk-page">
+<div class="iosbk-container">
+
+  <header class="iosbk-topbar">
+    <div class="iosbk-topbar-main">
+      <div class="iosbk-brand">
+        <a class="iosbk-brand-logo" href="/" data-i18n-aria="common.console" aria-label="{{t $.Locale "common.console"}}"><img src="/static/logo-mark.png" alt=""></a>
+        <div class="iosbk-brand-copy">
+          <div class="iosbk-title-line">
+            <div class="iosbk-brand-title" data-i18n="autoauth.title">{{t $.Locale "autoauth.title"}}</div>
+          </div>
+          <div class="iosbk-brand-sub" data-i18n="autoauth.subtitle">{{t $.Locale "autoauth.subtitle"}}</div>
+        </div>
+      </div>
+      <div class="iosbk-topbar-actions">
+        <div class="menu-wrap">
+          <button id="menuBtn" type="button" class="toolbar-icon-btn" aria-controls="menuDropdown" aria-expanded="false" onclick="toggleMenu(event)" data-i18n-title="menu.title" title="{{t $.Locale "menu.title"}}"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-settings"></use></svg></button>
+          <div id="menuDropdown" class="hidden menu-dropdown">
+            <div class="menu-lang-row">
+              <span class="menu-lang-label">Language · 语言</span>
+              <div class="language-switch iosbk-lang-compact" role="group" data-i18n-aria="common.language" aria-label="{{t $.Locale "common.language"}}">
+                <button type="button" class="lang-btn {{if ne $.Locale "zh-CN"}}active{{end}}" data-lang="en" onclick="setLang('en')" aria-pressed="{{if ne $.Locale "zh-CN"}}true{{else}}false{{end}}">EN</button>
+                <button type="button" class="lang-btn {{if eq $.Locale "zh-CN"}}active{{end}}" data-lang="zh-CN" onclick="setLang('zh-CN')" aria-pressed="{{if eq $.Locale "zh-CN"}}true{{else}}false{{end}}">中文</button>
+              </div>
+            </div>
+            <div class="menu-control-row">
+              <span class="menu-control-label" data-i18n="common.theme">{{t $.Locale "common.theme"}}</span>
+              <div class="segmented-switch segmented-compact" role="group" data-i18n-aria="common.theme" aria-label="{{t $.Locale "common.theme"}}">
+                <button type="button" class="segmented-btn active" data-theme-option="system" aria-pressed="true" data-i18n="theme.system">{{t $.Locale "theme.system"}}</button>
+                <button type="button" class="segmented-btn" data-theme-option="light" aria-pressed="false" data-i18n="theme.light">{{t $.Locale "theme.light"}}</button>
+                <button type="button" class="segmented-btn" data-theme-option="dark" aria-pressed="false" data-i18n="theme.dark">{{t $.Locale "theme.dark"}}</button>
+              </div>
+            </div>
+            <div class="menu-sep"></div>
+            <a href="/" class="menu-item">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-phone"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.console">{{t $.Locale "menu.console"}}</span><span class="menu-item-hint" data-i18n="menu.consoleHint">{{t $.Locale "menu.consoleHint"}}</span></span>
+            </a>
+            <a href="/onboarding" class="menu-item">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-guide"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.onboarding">{{t $.Locale "menu.onboarding"}}</span><span class="menu-item-hint" data-i18n="menu.onboardingHint">{{t $.Locale "menu.onboardingHint"}}</span></span>
+            </a>
+            <a href="/notifications" class="menu-item">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-bell"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="header.notifications">{{t $.Locale "header.notifications"}}</span><span class="menu-item-hint" data-i18n="menu.notifHint">{{t $.Locale "menu.notifHint"}}</span></span>
+            </a>
+            <a href="/shortcuts" class="menu-item">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-play"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.shortcuts">{{t $.Locale "menu.shortcuts"}}</span><span class="menu-item-hint" data-i18n="menu.shortcutsHint">{{t $.Locale "menu.shortcutsHint"}}</span></span>
+            </a>
+            <a href="/auto-auth" class="menu-item" aria-current="page">
+              <span class="menu-item-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-shield-unlock"></use></svg></span>
+              <span class="menu-item-copy"><span class="menu-item-title" data-i18n="menu.autoAuth">{{t $.Locale "menu.autoAuth"}}</span><span class="menu-item-hint" data-i18n="menu.autoAuthHint">{{t $.Locale "menu.autoAuthHint"}}</span></span>
+              <span class="menu-check" aria-hidden="true"><svg class="ui-icon" style="width:14px;height:14px"><use href="/static/ui-icons.svg#icon-check"></use></svg></span>
+            </a>
+            <div class="menu-sep"></div>
+            <div class="menu-meta-row">
+              <span data-i18n="term.deployment_tz.title">{{t $.Locale "term.deployment_tz.title"}}</span>
+              <span class="menu-meta-value"><span>{{.Timezone}}</span><button type="button" class="term-hint" data-term="deployment_tz" aria-label="{{t $.Locale "history.explain" "term" (t $.Locale "term.deployment_tz.title")}}">?</button></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="iosbk-topbar-meta">
+      <div class="iosbk-row2-left">
+        <a data-back-control href="/" class="iosbk-back-link"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-arrow-left"></use></svg><span data-i18n="autoauth.back">{{t $.Locale "autoauth.back"}}</span></a>
+      </div>
+      <div class="iosbk-row2-right">
+        <span class="iosbk-version"><span data-i18n="app.version">{{t $.Locale "app.version"}}</span> {{.Version}}</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="aa-card">
+    <div class="aa-card-head">
+      <div>
+        <h2 class="aa-card-title" data-i18n="autoauth.devicesTitle">{{t $.Locale "autoauth.devicesTitle"}}</h2>
+        <p class="aa-card-sub" data-i18n="autoauth.devicesSub">{{t $.Locale "autoauth.devicesSub"}}</p>
+      </div>
+      <span class="iosbk-badge iosbk-badge-neutral hidden" id="boundBadge"></span>
+    </div>
+
+    <div id="secretStoreWarn" class="aa-notice hidden">
+      <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg>
+      <span><b data-i18n="autoauth.unavailableTitle">{{t $.Locale "autoauth.unavailableTitle"}}</b><br><span data-i18n="autoauth.unavailableBody">{{t $.Locale "autoauth.unavailableBody"}}</span></span>
+    </div>
+
+    <div id="configLoadWarn" class="aa-notice hidden">
+      <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-alert"></use></svg>
+      <span><b data-i18n="autoauth.loadErrorTitle">{{t $.Locale "autoauth.loadErrorTitle"}}</b><br><span data-i18n="autoauth.loadErrorBody">{{t $.Locale "autoauth.loadErrorBody"}}</span></span>
+    </div>
+
+    <div class="aa-list" id="deviceList"></div>
+
+    <div id="manualCopyBox" class="aa-manual-copy hidden">
+      <div class="aa-manual-copy-hint" data-i18n="autoauth.copyManual">{{t $.Locale "autoauth.copyManual"}}</div>
+      <input id="manualCopyInput" class="iosbk-in iosbk-in-mono" type="text" readonly aria-label="{{t $.Locale "autoauth.copyId"}}" data-i18n-aria="autoauth.copyId">
+    </div>
+  </section>
+
+  <section class="aa-card">
+    <div class="aa-card-head">
+      <div>
+        <h2 class="aa-card-title" data-i18n="autoauth.stepsTitle">{{t $.Locale "autoauth.stepsTitle"}}</h2>
+        <p class="aa-card-sub" data-i18n="autoauth.stepsSub">{{t $.Locale "autoauth.stepsSub"}}</p>
+      </div>
+      <a href="https://razeencheng.github.io/iosbackup-ble-unlocker/" target="_blank" rel="noopener noreferrer" class="iosbk-btn iosbk-btn-sm iosbk-btn-soft">
+        <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-usb"></use></svg>
+        <span data-i18n="autoauth.openTool">{{t $.Locale "autoauth.openTool"}}</span>
+      </a>
+    </div>
+    <ol class="aa-steps">
+      <li data-i18n="autoauth.step1">{{t $.Locale "autoauth.step1"}}</li>
+      <li data-i18n="autoauth.step2">{{t $.Locale "autoauth.step2"}}</li>
+      <li data-i18n="autoauth.step3">{{t $.Locale "autoauth.step3"}}</li>
+    </ol>
+  </section>
+
+  <section class="aa-card">
+    <details class="aa-details">
+      <summary>
+        <div>
+          <div class="aa-card-title" data-i18n="autoauth.advTitle">{{t $.Locale "autoauth.advTitle"}}</div>
+          <div class="aa-card-sub" data-i18n="autoauth.advSub">{{t $.Locale "autoauth.advSub"}}</div>
+        </div>
+        <svg class="ui-icon aa-details-chevron" aria-hidden="true"><use href="/static/ui-icons.svg#icon-chevron-down"></use></svg>
+      </summary>
+      <div class="aa-details-body">
+        <div id="allowCidrsNote" class="hidden"></div>
+        <div data-i18n="autoauth.advCidr">{{t $.Locale "autoauth.advCidr"}}</div>
+        <pre class="aa-pre">IOSBK_AUTOAUTH_ALLOW_CIDRS=192.168.1.42/32</pre>
+        <div data-i18n="autoauth.advProto">{{t $.Locale "autoauth.advProto"}}</div>
+      </div>
+    </details>
+  </section>
+
+</div>
+<footer class="iosbk-footer">
+  iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only
+</footer>
+</div>
+
+<!-- 绑定 / 更换伴侣弹窗 -->
+<div id="bindModal" class="iosbk-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="bindTitle">
+  <div class="iosbk-dialog">
+    <div class="iosbk-dialog-head">
+      <div class="iosbk-dialog-title">
+        <div class="iosbk-dialog-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-key"></use></svg></div>
+        <div>
+          <h2 id="bindTitle" data-i18n="autoauth.bindBtn">{{t $.Locale "autoauth.bindBtn"}}</h2>
+          <div class="iosbk-dialog-sub" id="bindSub"></div>
+        </div>
+      </div>
+      <button type="button" class="iosbk-close-btn" onclick="closeBindModal()" data-i18n-aria="autoauth.close" aria-label="{{t $.Locale "autoauth.close"}}">
+        <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg>
+      </button>
+    </div>
+    <div class="iosbk-dialog-body">
+      <div class="aa-field">
+        <label for="bundleText" class="aa-field-label" data-i18n="autoauth.pasteLabel">{{t $.Locale "autoauth.pasteLabel"}}</label>
+        <textarea id="bundleText" class="iosbk-in iosbk-in-mono" rows="6" spellcheck="false" autocomplete="off" oninput="onBundleInput()" data-i18n-ph="autoauth.pastePh" placeholder="{{t $.Locale "autoauth.pastePh"}}"></textarea>
+      </div>
+      <div id="bundleStatus" class="aa-status-line hidden" role="status" aria-live="polite"></div>
+      <label id="allowHttpWrap" class="aa-http-opt hidden">
+        <input type="checkbox" id="allowHttpCheck" onchange="onBundleInput()">
+        <span data-i18n="autoauth.allowHttpLabel">{{t $.Locale "autoauth.allowHttpLabel"}}</span>
+      </label>
+      <label class="aa-consent">
+        <input type="checkbox" id="riskAck" onchange="syncBindBtn()">
+        <span data-i18n="autoauth.consentText">{{t $.Locale "autoauth.consentText"}}</span>
+      </label>
+    </div>
+    <div class="iosbk-dialog-foot">
+      <button type="button" class="iosbk-btn" onclick="closeBindModal()" data-i18n="autoauth.cancel">{{t $.Locale "autoauth.cancel"}}</button>
+      <button type="button" class="iosbk-btn iosbk-btn-primary" id="bindSubmitBtn" disabled onclick="submitBind()" data-i18n="autoauth.confirmBind">{{t $.Locale "autoauth.confirmBind"}}</button>
+    </div>
+  </div>
+</div>
+
+<!-- 单台设备伴侣设置弹窗 -->
+<div id="settingsModal" class="iosbk-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+  <div class="iosbk-dialog">
+    <div class="iosbk-dialog-head">
+      <div class="iosbk-dialog-title">
+        <div class="iosbk-dialog-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-backup-settings"></use></svg></div>
+        <div>
+          <h2 id="setTitle" data-i18n="autoauth.settingsBtn">{{t $.Locale "autoauth.settingsBtn"}}</h2>
+          <div class="iosbk-dialog-sub" id="setSub"></div>
+        </div>
+      </div>
+      <button type="button" class="iosbk-close-btn" onclick="closeSettingsModal()" data-i18n-aria="autoauth.close" aria-label="{{t $.Locale "autoauth.close"}}">
+        <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-x-circle"></use></svg>
+      </button>
+    </div>
+    <div class="iosbk-dialog-body" id="settingsBody"></div>
+    <div class="iosbk-dialog-foot">
+      <button type="button" class="iosbk-btn" onclick="closeSettingsModal()" data-i18n="autoauth.cancel">{{t $.Locale "autoauth.cancel"}}</button>
+      <button type="button" class="iosbk-btn iosbk-btn-primary" id="setSaveBtn" onclick="saveSettings()" data-i18n="autoauth.save">{{t $.Locale "autoauth.save"}}</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="hidden iosbk-toast" role="status" aria-live="polite">
+  <svg id="toastIcon" class="ui-icon" style="color:#5FD0A0" aria-hidden="true"><use href="/static/ui-icons.svg#icon-check-circle"></use></svg><span id="toastMsg"></span>
+</div>
+
+<script src="/static/auto-auth.js?v={{.Version}}"></script>
+</body>
+</html>

@@ -439,14 +439,14 @@ function boot(options) {
     assert.ok(ratio >= 3.0, `${label} (${fg} on ${bg}) contrast ${ratio.toFixed(2)} < 3.0`);
   }
 
-  for (const rel of ['static/ui-system.css', 'static/backup-browser.css', 'static/backup-console.css', 'static/backup-history.css', 'templates/index.html']) {
+  for (const rel of ['static/ui-system.css', 'static/auto-auth.css', 'static/backup-browser.css', 'static/backup-console.css', 'static/backup-history.css', 'templates/index.html']) {
     const source = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.doesNotMatch(source, /outline:\s*2px solid var\(--iosbk-brand\)/, `${rel} focus outlines must use --iosbk-focus`);
   }
 
   const expectedInit = `<script>(function(){var s;try{s=localStorage.getItem('iosbk_theme');}catch(_){}var d=s==='dark'||(s!=='light'&&typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=document.querySelector('meta[name="color-scheme"]');if(m&&(s==='light'||s==='dark'))m.content=s;var t=document.querySelector('meta[name="theme-color"]');if(t)t.content=d?'#0D131B':'#EDF2F6';})();</script>`;
 
-  const menuTemplates = ['index.html', 'onboarding.html', 'notifications.html', 'shortcuts.html'];
+  const menuTemplates = ['index.html', 'onboarding.html', 'notifications.html', 'shortcuts.html', 'auto_auth.html'];
   for (const name of menuTemplates) {
     const html = fs.readFileSync(path.join(root, 'templates', name), 'utf8');
     assert.match(html, /<meta name="color-scheme" content="light dark">/, `${name} must declare light dark color-scheme`);

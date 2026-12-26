@@ -184,6 +184,9 @@ func TestRuntimeConfigBuildsAppPaths(t *testing.T) {
 	if paths.NotificationConfigFile != "/srv/config/notification_configs.json" {
 		t.Fatalf("notification config=%q", paths.NotificationConfigFile)
 	}
+	if paths.AutoAuthConfigFile != "/srv/config/auto_auth_configs.json" {
+		t.Fatalf("auto auth config=%q", paths.AutoAuthConfigFile)
+	}
 	if paths.SecretsFile != "/srv/config/secrets.enc" {
 		t.Fatalf("secrets=%q", paths.SecretsFile)
 	}

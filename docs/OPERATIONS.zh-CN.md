@@ -22,6 +22,7 @@
 | [历史恢复点与完整导出](manual/backup-history.zh-CN.md) | 新设备默认保留 2 份正常备份、固定重要版本、检查、导出、关闭/重开及容量说明 |
 | [设置并验证通知](manual/notifications.zh-CN.md) | 保存规则、检查测试送达、观察真实事件 |
 | [用快捷指令触发备份](manual/shortcuts.zh-CN.md) | 生成带令牌的链接，在快捷指令里一键开始备份 |
+| [配置解锁伴侣实现夜间自动授权](manual/unlock-companion.zh-CN.md) | 绑定局域网蓝牙伴侣，在服务端不保存锁屏密码的前提下完成夜间定时备份授权 |
 | [管理设备和存储](manual/device-storage.zh-CN.md) | 移除设备、重新添加、检查空间和保留副本 |
 | [恢复手机数据：总览与准备](manual/restore.zh-CN.md) | 先保护现有备份，查看 Finder / Apple Devices 的前提与待验证范围 |
 | [备份、迁移和恢复部署实例](manual/instance-recovery.zh-CN.md) | 同时保护主密钥、配置、配对记录和备份集 |

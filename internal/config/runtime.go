@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+
+	"iosbackup/internal/netguard"
 )
 
 const (
@@ -77,6 +79,7 @@ type Runtime struct {
 	WarmWorkdirMode              string
 	WarmMinFreeBytes             uint64
 	WebhookAllowCIDRs            []netip.Prefix
+	AutoAuthAllowCIDRs           []netip.Prefix
 	ConnectorEnabled             bool
 	ConnectorDownloadBaseURL     string
 }
@@ -326,12 +329,15 @@ func Load(getenv func(string) string) (Runtime, error) {
 		}
 	}
 	if value := strings.TrimSpace(getenv("IOSBK_WEBHOOK_ALLOW_CIDRS")); value != "" {
-		for _, item := range strings.Split(value, ",") {
-			prefix, parseErr := netip.ParsePrefix(strings.TrimSpace(item))
-			if parseErr != nil || !prefix.Addr().IsPrivate() {
-				return Runtime{}, fmt.Errorf("IOSBK_WEBHOOK_ALLOW_CIDRS must contain only private CIDRs: %q", item)
-			}
-			cfg.WebhookAllowCIDRs = append(cfg.WebhookAllowCIDRs, prefix.Masked())
+		cfg.WebhookAllowCIDRs, err = parsePrivateCIDRList("IOSBK_WEBHOOK_ALLOW_CIDRS", value)
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
+	if value := strings.TrimSpace(getenv("IOSBK_AUTOAUTH_ALLOW_CIDRS")); value != "" {
+		cfg.AutoAuthAllowCIDRs, err = parsePrivateCIDRList("IOSBK_AUTOAUTH_ALLOW_CIDRS", value)
+		if err != nil {
+			return Runtime{}, err
 		}
 	}
 
@@ -340,6 +346,28 @@ func Load(getenv func(string) string) (Runtime, error) {
 		return Runtime{}, errors.New("Listening on a non-loopback address with authentication disabled requires IOSBK_INSECURE_ALLOW_REMOTE=true")
 	}
 	return cfg, nil
+}
+
+// EffectiveAutoAuthAllowCIDRs returns AutoAuthAllowCIDRs when configured,
+// otherwise falling back to WebhookAllowCIDRs.
+func (cfg Runtime) EffectiveAutoAuthAllowCIDRs() []netip.Prefix {
+	if len(cfg.AutoAuthAllowCIDRs) > 0 {
+		return netguard.ClonePrefixes(cfg.AutoAuthAllowCIDRs)
+	}
+	return netguard.ClonePrefixes(cfg.WebhookAllowCIDRs)
+}
+
+func parsePrivateCIDRList(envName, raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		prefix, parseErr := netip.ParsePrefix(strings.TrimSpace(item))
+		normalized, ok := netguard.NormalizePrivatePrefix(prefix)
+		if parseErr != nil || !ok {
+			return nil, fmt.Errorf("%s must contain only private CIDRs: %q", envName, item)
+		}
+		out = append(out, normalized)
+	}
+	return out, nil
 }
 
 // ServerAddress 返回适用于 net/http 的监听地址。

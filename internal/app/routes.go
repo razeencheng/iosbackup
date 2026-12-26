@@ -130,6 +130,11 @@ func (app *application) setupRoutes() http.Handler {
 	mux.HandleFunc("/shortcuts", app.handleShortcuts)
 	mux.HandleFunc("/api/hook", app.handleHookConfig)
 
+	// 解锁伴侣（Unlock Companion）专用管理页与受保护 API
+	mux.HandleFunc("/auto-auth", app.handleAutoAuthPage)
+	mux.HandleFunc("/api/auto-auth/state", app.handleAutoAuthState)
+	mux.HandleFunc("/api/auto-auth/devices/", app.handleAutoAuthDevice)
+
 	protected := bodyLimitMiddleware(mux)
 	protected = app.csrfManager.Middleware(protected)
 	protected = app.authManager.Middleware(protected)

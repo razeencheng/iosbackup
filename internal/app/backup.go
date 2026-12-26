@@ -342,6 +342,9 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 			app.setHistoryJobState(job, "uncertain")
 		}
 	}
+	if cmdOutcome.finalizeAutoAuth != nil {
+		cmdOutcome.finalizeAutoAuth()
+	}
 	app.recordBackupResult(job, err)
 	if app.backupJobRecords != nil {
 		state := backupStateSucceeded
