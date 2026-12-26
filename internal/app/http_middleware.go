@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,14 +31,30 @@ const (
 	authMethodBasic
 )
 
+type authCheckResult struct {
+	method      authMethod
+	deviceToken string
+	rateLimited bool
+	retryAfter  time.Duration
+}
+
 func (a *authManager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method, deviceToken := a.authenticateRequestWithMethod(r)
-		if method == authMethodDisabled {
+		res := a.authenticateRequestForMiddleware(r)
+		if res.method == authMethodDisabled {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if method == authMethodNone {
+		if res.rateLimited {
+			secs := retryAfterSeconds(res.retryAfter)
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			payload := apiMessage(w, i18n.AuthRateLimited, map[string]any{"seconds": secs}, true)
+			payload["retry_after_seconds"] = secs
+			writeJSON(w, http.StatusTooManyRequests, payload)
+			return
+		}
+		if res.method == authMethodNone {
 			w.Header().Set("Cache-Control", "no-store")
 			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") && !strings.HasPrefix(r.URL.Path, "/api/") {
 				nextURL := r.URL.RequestURI()
@@ -49,23 +67,25 @@ func (a *authManager) Middleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, i18n.Unauthenticated)
 			return
 		}
-		if method == authMethodDevice {
-			a.refreshTrustedDeviceSession(w, r, deviceToken, time.Now())
+		if res.method == authMethodDevice {
+			a.refreshTrustedDeviceSession(w, r, res.deviceToken, a.nowTime())
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
 func (a *authManager) authenticateRequest(r *http.Request) bool {
-	method, _ := a.authenticateRequestWithMethod(r)
-	return method != authMethodNone
+	res := a.authenticateRequestForMiddleware(r)
+	return res.method != authMethodNone
 }
 
-func (a *authManager) authenticateRequestWithMethod(r *http.Request) (authMethod, string) {
+// authenticateCookieWithMethod 仅校验会话 Cookie 与受信任设备 Cookie，不接受 HTTP Basic Auth。
+// 供 GET /login 使用，避免浏览器或客户端携带 Basic Auth 绕过或污染登录页入口。
+func (a *authManager) authenticateCookieWithMethod(r *http.Request) (authMethod, string) {
 	if !a.Enabled() {
 		return authMethodDisabled, ""
 	}
-	now := time.Now()
+	now := a.nowTime()
 	if cookie, err := r.Cookie(authSessionCookieName); err == nil && a.validateSession(cookie.Value, now) {
 		return authMethodSession, ""
 	}
@@ -73,11 +93,31 @@ func (a *authManager) authenticateRequestWithMethod(r *http.Request) (authMethod
 	if cookie, err := r.Cookie(authDeviceCookieName); err == nil && a.validateDevice(cookie.Value, now) {
 		return authMethodDevice, cookie.Value
 	}
-	username, password, ok := r.BasicAuth()
-	if ok && a.Authenticate(username, password) {
-		return authMethodBasic, ""
-	}
 	return authMethodNone, ""
+}
+
+func (a *authManager) authenticateRequestForMiddleware(r *http.Request) authCheckResult {
+	method, deviceToken := a.authenticateCookieWithMethod(r)
+	if method != authMethodNone {
+		return authCheckResult{method: method, deviceToken: deviceToken}
+	}
+	username, password, ok := r.BasicAuth()
+	if !ok {
+		return authCheckResult{method: authMethodNone}
+	}
+	now := a.nowTime()
+	clientIP := requestIP(r)
+	if allowed, retryAfter := a.rateLimiter.Allow(clientIP, now); !allowed {
+		secs := retryAfterSeconds(retryAfter)
+		log.Printf("event=auth.rate_limited path=%s ip=%s retry_after_s=%d", r.URL.Path, normalizeRateLimitIP(clientIP), secs)
+		return authCheckResult{method: authMethodNone, rateLimited: true, retryAfter: retryAfter}
+	}
+	if len(username) > maxAuthCredentialBytes || len(password) > maxAuthCredentialBytes || !a.Authenticate(username, password) {
+		a.rateLimiter.RecordFailure(clientIP, now)
+		return authCheckResult{method: authMethodNone}
+	}
+	a.rateLimiter.RecordSuccess(clientIP)
+	return authCheckResult{method: authMethodBasic}
 }
 
 // refreshTrustedDeviceSession 在使用设备令牌免密通过时，补发 12 小时内存会话并同步刷新

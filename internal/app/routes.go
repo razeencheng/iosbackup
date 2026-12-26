@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -159,16 +160,17 @@ func (app *application) setupRoutes() http.Handler {
 }
 
 type loginPageData struct {
-	Locale    string
-	Timezone  string
-	ErrorCode string
-	CSRFToken string
-	Next      string
-	Error     string
-	Insecure  bool
-	Version   string
-	Commit    string
-	SourceURL string
+	Locale      string
+	Timezone    string
+	ErrorCode   string
+	ErrorParams string
+	CSRFToken   string
+	Next        string
+	Error       string
+	Insecure    bool
+	Version     string
+	Commit      string
+	SourceURL   string
 }
 
 func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -178,14 +180,14 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeLoginNext(r.URL.Query().Get("next"))
 	if r.Method == http.MethodGet {
-		if method, deviceToken := app.authManager.authenticateRequestWithMethod(r); method != authMethodNone {
+		if method, deviceToken := app.authManager.authenticateCookieWithMethod(r); method != authMethodNone {
 			if method == authMethodDevice {
-				app.authManager.refreshTrustedDeviceSession(w, r, deviceToken, time.Now())
+				app.authManager.refreshTrustedDeviceSession(w, r, deviceToken, app.authManager.nowTime())
 			}
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
 		}
-		app.renderLogin(w, r, http.StatusOK, next, "")
+		app.renderLogin(w, r, http.StatusOK, next, "", nil)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -205,12 +207,23 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, i18n.CSRFInvalid)
 		return
 	}
-	password := r.Form.Get("password")
-	if len(password) > 4096 || !app.authManager.AuthenticatePassword(password) {
-		app.renderLogin(w, r, http.StatusUnauthorized, next, i18n.LoginInvalidCredentials)
+	now := app.authManager.nowTime()
+	clientIP := requestIP(r)
+	if allowed, retryAfter := app.authManager.rateLimiter.Allow(clientIP, now); !allowed {
+		secs := retryAfterSeconds(retryAfter)
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		log.Printf("event=auth.rate_limited path=/login ip=%s retry_after_s=%d", normalizeRateLimitIP(clientIP), secs)
+		app.renderLogin(w, r, http.StatusTooManyRequests, next, i18n.AuthRateLimited, map[string]any{"seconds": secs})
 		return
 	}
-	token, err := app.authManager.createSession(time.Now())
+	password := r.Form.Get("password")
+	if len(password) > maxAuthCredentialBytes || !app.authManager.AuthenticatePassword(password) {
+		app.authManager.rateLimiter.RecordFailure(clientIP, now)
+		app.renderLogin(w, r, http.StatusUnauthorized, next, i18n.LoginInvalidCredentials, nil)
+		return
+	}
+	app.authManager.rateLimiter.RecordSuccess(clientIP)
+	token, err := app.authManager.createSession(now)
 	if err != nil {
 		log.Printf("event=auth.session_create_failed error=%v", err)
 		writeError(w, http.StatusInternalServerError, i18n.LoginUnavailable)
@@ -222,7 +235,7 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 		if cookie, err := r.Cookie(authDeviceCookieName); err == nil {
 			replaceToken = cookie.Value
 		}
-		if deviceToken, deviceErr := app.authManager.trustDevice(time.Now(), r.UserAgent(), replaceToken); deviceErr != nil {
+		if deviceToken, deviceErr := app.authManager.trustDevice(now, r.UserAgent(), replaceToken); deviceErr != nil {
 			log.Printf("event=auth.device_trust_failed error=%v", deviceErr)
 		} else {
 			setAuthDeviceCookie(w, r, deviceToken, app.authManager.deviceDays)
@@ -233,21 +246,28 @@ func (app *application) handleLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-func (app *application) renderLogin(w http.ResponseWriter, r *http.Request, status int, next, message string) {
+func (app *application) renderLogin(w http.ResponseWriter, r *http.Request, status int, next, message string, params map[string]any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
+	var errorParamsJSON string
+	if len(params) > 0 {
+		if encoded, err := json.Marshal(params); err == nil {
+			errorParamsJSON = string(encoded)
+		}
+	}
 	data := loginPageData{
-		Locale:    i18n.ResolveRequest(r),
-		Timezone:  app.deploymentLocation().String(),
-		ErrorCode: message,
-		CSRFToken: app.csrfManager.Token(),
-		Next:      safeLoginNext(next),
-		Error:     localizedLoginError(r, message),
-		Insecure:  !requestIsSecure(r),
-		Version:   buildinfo.Version,
-		Commit:    buildinfo.Commit,
-		SourceURL: buildinfo.SourceURL,
+		Locale:      i18n.ResolveRequest(r),
+		Timezone:    app.deploymentLocation().String(),
+		ErrorCode:   message,
+		ErrorParams: errorParamsJSON,
+		CSRFToken:   app.csrfManager.Token(),
+		Next:        safeLoginNext(next),
+		Error:       localizedLoginError(r, message, params),
+		Insecure:    !requestIsSecure(r),
+		Version:     buildinfo.Version,
+		Commit:      buildinfo.Commit,
+		SourceURL:   buildinfo.SourceURL,
 	}
 	if err := app.loginTemplate.Execute(w, data); err != nil {
 		log.Printf("event=ui.template_render_failed page=login error=%v", err)
