@@ -35,6 +35,7 @@ func newNotificationConfigStore(path string, secrets secretStore) *notificationC
 func defaultNotificationRules() map[string][]string {
 	return map[string][]string{
 		string(notificationBackupStart): {}, string(notificationBackupWaitingAuthorization): {},
+		string(notificationBackupStale):   {},
 		string(notificationBackupSuccess): {},
 		string(notificationBackupFailed):  {}, string(notificationDeviceOnline): {},
 		string(notificationDeviceOffline): {}, string(notificationSystemError): {},
@@ -270,7 +271,7 @@ func (s *notificationConfigStore) Save(incoming *notificationConfig) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, err := s.loadAndMigrateLocked()
+	current, explicitOnDisk, err := s.loadAndMigrateWithExplicitLocked()
 	if err != nil {
 		return err
 	}
@@ -308,7 +309,15 @@ func (s *notificationConfigStore) Save(incoming *notificationConfig) error {
 	}
 	next.NotificationTemplates = mergeNotificationTemplates(next.NotificationTemplates)
 	sanitizeNotificationConfig(next)
-	if err := s.writeLocked(next); err != nil {
+	if incoming.NotificationRules != nil {
+		for _, ev := range postV161NotificationEvents {
+			key := string(ev)
+			if _, present := incoming.NotificationRules[key]; !present && explicitOnDisk != nil {
+				delete(explicitOnDisk, key)
+			}
+		}
+	}
+	if err := s.writeLocked(next, explicitOnDisk); err != nil {
 		return err
 	}
 	for _, key := range deleteKeys {
@@ -352,58 +361,69 @@ func (s *notificationConfigStore) applyBarkUpdates(current, next *notificationCo
 	return nil
 }
 func (s *notificationConfigStore) loadAndMigrateLocked() (*notificationConfig, error) {
+	cfg, _, err := s.loadAndMigrateWithExplicitLocked()
+	return cfg, err
+}
+
+func (s *notificationConfigStore) loadAndMigrateWithExplicitLocked() (*notificationConfig, map[string]bool, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return defaultNotificationConfig(), nil
+		return defaultNotificationConfig(), nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var probe struct {
 		SchemaVersion *int `json:"schema_version"`
 	}
 	if err := json.Unmarshal(data, &probe); err != nil {
-		return nil, fmt.Errorf("parse notification configuration: %w", err)
+		return nil, nil, fmt.Errorf("parse notification configuration: %w", err)
 	}
 	if probe.SchemaVersion != nil {
 		if *probe.SchemaVersion != notificationConfigSchemaVersion {
-			return nil, fmt.Errorf("unsupported notification configuration schema_version: %d", *probe.SchemaVersion)
+			return nil, nil, fmt.Errorf("unsupported notification configuration schema_version: %d", *probe.SchemaVersion)
 		}
 		var envelope notificationConfigEnvelope
 		if err := decodeStrictJSON(data, &envelope); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err := notificationpkg.NormalizeLanguage(envelope.Config.Language); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		explicitDisabledPostV161 := make(map[string]bool, len(postV161NotificationEvents))
+		for _, ev := range postV161NotificationEvents {
+			if targets, ok := envelope.Config.NotificationRules[string(ev)]; ok && len(targets) == 0 {
+				explicitDisabledPostV161[string(ev)] = true
+			}
 		}
 		_, checkPresent := envelope.Config.NotificationRules[string(notificationpkg.BackupCheckAttention)]
 		_, historyPresent := envelope.Config.NotificationRules[string(notificationpkg.BackupHistoryAttention)]
 		normalizeNotificationConfig(&envelope.Config)
-		// 不因新增 backup_waiting_authorization 键而静默改写磁盘配置，保证升级后直接回滚 v1.6.1 时原有通知继续生效。
+		// 不因新增 backup_waiting_authorization / backup_stale 键而静默改写磁盘配置，保证升级后直接回滚 v1.6.1 时原有通知继续生效。
 		if !checkPresent || !historyPresent {
-			if err := s.writeLocked(&envelope.Config); err != nil {
-				return nil, err
+			if err := s.writeLocked(&envelope.Config, explicitDisabledPostV161); err != nil {
+				return nil, nil, err
 			}
 		}
-		return &envelope.Config, nil
+		return &envelope.Config, explicitDisabledPostV161, nil
 	}
 
 	var legacy notificationConfig
 	if err := decodeStrictJSON(data, &legacy); err != nil {
-		return nil, fmt.Errorf("parse legacy notification configuration: %w", err)
+		return nil, nil, fmt.Errorf("parse legacy notification configuration: %w", err)
 	}
 	if _, err := notificationpkg.NormalizeLanguage(legacy.Language); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	normalizeNotificationConfig(&legacy)
 	if err := s.migrateLegacySecretsLocked(&legacy); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sanitizeNotificationConfig(&legacy)
-	if err := s.writeLocked(&legacy); err != nil {
-		return nil, err
+	if err := s.writeLocked(&legacy, nil); err != nil {
+		return nil, nil, err
 	}
-	return &legacy, nil
+	return &legacy, nil, nil
 }
 
 func (s *notificationConfigStore) migrateLegacySecretsLocked(cfg *notificationConfig) error {
@@ -675,8 +695,13 @@ func (s *notificationConfigStore) getSecret(key string) (string, error) {
 	return s.secrets.GetSecret(key)
 }
 
-func (s *notificationConfigStore) writeLocked(cfg *notificationConfig) error {
-	diskCfg := stripDefaultWaitingAuthorizationForDisk(cfg)
+var postV161NotificationEvents = []notificationType{
+	notificationBackupWaitingAuthorization,
+	notificationBackupStale,
+}
+
+func (s *notificationConfigStore) writeLocked(cfg *notificationConfig, explicitOnDisk map[string]bool) error {
+	diskCfg := stripDefaultPostV161EventsForDisk(cfg, explicitOnDisk)
 	envelope := notificationConfigEnvelope{SchemaVersion: notificationConfigSchemaVersion, Config: diskCfg}
 	data, err := json.MarshalIndent(envelope, "", "  ")
 	if err != nil {
@@ -685,27 +710,47 @@ func (s *notificationConfigStore) writeLocked(cfg *notificationConfig) error {
 	return writeFileAtomic(s.path, data, 0600)
 }
 
-// stripDefaultWaitingAuthorizationForDisk 在落盘副本中剥离与默认继承等价的 backup_waiting_authorization 键与空模板，
-// 避免未显式定制授权提醒的用户在保存任意设置或触发旧配置迁移后，回滚 v1.6.1 时因未知事件名导致全部通知初始化失败。
-func stripDefaultWaitingAuthorizationForDisk(cfg *notificationConfig) notificationConfig {
+// stripDefaultPostV161EventsForDisk 在落盘副本中剥离与默认继承等价的 v1.6.1 之后新增事件键与空模板
+// （backup_waiting_authorization、backup_stale），避免未显式定制这些事件的用户在保存任意设置或触发
+// 旧配置迁移后，回滚 v1.6.1 时因未知事件名导致全部通知初始化失败。
+// 同时通过 explicitDisabledOnDisk 区分“曾显式置空 [] 关闭”与“恢复默认/清空自定义渠道”：
+//   - 若某事件之前在磁盘上已显式保存为 []，即便父规则 backup_failed 随后清空，仍保留 [] 关闭意图（除非调用方省略该键以重置继承）；
+//   - 若某事件之前在磁盘上是非空自定义渠道，当父规则 backup_failed 为空且用户取消全部渠道恢复默认时，剥离该键使磁盘重新兼容 v1.6.1。
+func stripDefaultPostV161EventsForDisk(cfg *notificationConfig, explicitDisabledOnDisk map[string]bool) notificationConfig {
 	diskCfg := *cfg
-	authKey := string(notificationBackupWaitingAuthorization)
 	if cfg.NotificationTemplates != nil {
 		diskCfg.NotificationTemplates = notificationpkg.CloneStringMap(cfg.NotificationTemplates)
-		if tmpl, ok := diskCfg.NotificationTemplates[authKey]; ok && tmpl == "" {
-			delete(diskCfg.NotificationTemplates, authKey)
+		for _, ev := range postV161NotificationEvents {
+			key := string(ev)
+			if tmpl, ok := diskCfg.NotificationTemplates[key]; ok && tmpl == "" {
+				delete(diskCfg.NotificationTemplates, key)
+			}
 		}
 	}
 	if cfg.NotificationRules != nil {
 		diskCfg.NotificationRules = notificationpkg.CloneRules(cfg.NotificationRules)
-		if cur, ok := diskCfg.NotificationRules[authKey]; ok {
-			withoutAuth := notificationpkg.CloneRules(diskCfg.NotificationRules)
-			delete(withoutAuth, authKey)
-			inherited := notificationpkg.MigrateBackupOutcomeRules(withoutAuth)[authKey]
-			if sameNotificationRuleTargets(cur, inherited) {
-				delete(diskCfg.NotificationRules, authKey)
+		withoutPostV161 := notificationpkg.CloneRules(diskCfg.NotificationRules)
+		for _, ev := range postV161NotificationEvents {
+			delete(withoutPostV161, string(ev))
+		}
+		inheritedMap := notificationpkg.MigrateBackupOutcomeRules(withoutPostV161)
+		for _, ev := range postV161NotificationEvents {
+			key := string(ev)
+			cur, ok := diskCfg.NotificationRules[key]
+			if !ok {
+				continue
+			}
+			inherited := inheritedMap[key]
+			if len(inherited) > 0 && sameNotificationRuleTargets(cur, inherited) {
+				delete(diskCfg.NotificationRules, key)
+			} else if len(inherited) == 0 && len(cur) == 0 {
+				if explicitDisabledOnDisk != nil && explicitDisabledOnDisk[key] {
+					diskCfg.NotificationRules[key] = []string{}
+				} else {
+					delete(diskCfg.NotificationRules, key)
+				}
 			} else if len(cur) == 0 {
-				diskCfg.NotificationRules[authKey] = []string{}
+				diskCfg.NotificationRules[key] = []string{}
 			}
 		}
 	}

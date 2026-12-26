@@ -133,6 +133,10 @@ type application struct {
 	// configPersistMu 串行化“快照 -> 落盘 -> 发布”事务，避免并发保存丢失更新。
 	configPersistMu sync.Mutex
 	configStore     *backupConfigStore
+	slaStore        *slaAlertStore
+	slaEvalMu       sync.Mutex
+	slaLastEval     time.Time
+	slaEvalInterval time.Duration
 	authManager     *authManager
 	csrfManager     *csrfManager
 	sseLimiter      *sseLimiter
@@ -274,6 +278,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		enableExperimentalOperations: cfg.EnableExperimentalOperations,
 		paths:                        paths,
 		configStore:                  newBackupConfigStore(paths.BackupConfigFile, []string{paths.BackupsRoot}),
+		slaStore:                     newSLAAlertStore(paths.SLAAlertsFile),
 		notificationConfigStore:      newNotificationConfigStore(paths.NotificationConfigFile, nil),
 		authManager:                  newBootstrapAuthManager(cfg),
 		csrfManager:                  newEphemeralCSRFManager(),

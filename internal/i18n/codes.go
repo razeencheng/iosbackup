@@ -211,6 +211,7 @@ const (
 	RestoreFailed                         = "api.restore_failed"
 	RestoreStarted                        = "api.restore_started"
 	SSECapacity                           = "api.sse_capacity"
+	StaleAlertDaysRange                   = "api.stale_alert_days_range"
 	StorageUnavailable                    = "api.storage_unavailable"
 	TrustDenied                           = "api.trust_denied"
 	TrustRequired                         = "api.trust_required"

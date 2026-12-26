@@ -572,12 +572,14 @@ func (app *application) handleHome(w http.ResponseWriter, r *http.Request) {
 
 	// 网络设备「自动发现的 IP」（经 netmuxd usbmux ListDevices）；netmuxd 不可达时为空
 	discoveredIPs := app.discoveredNetworkIPs()
+	staleAlertDays := app.slaStore.AllStaleAlertDays()
 
 	data := struct {
 		Locale                        string
 		Timezone                      string
 		Devices                       []*device
 		Configs                       map[string]*backupConfig
+		StaleAlertDays                map[string]int
 		BackupStatuses                map[string]bool
 		ActiveOperations              map[string]string
 		HasBackupInProgress           bool
@@ -598,6 +600,7 @@ func (app *application) handleHome(w http.ResponseWriter, r *http.Request) {
 		InitialStatus:                 app.buildStatusSnapshot(),
 		Devices:                       devices,
 		Configs:                       configs,
+		StaleAlertDays:                staleAlertDays,
 		BackupStatuses:                backupStatuses,
 		ActiveOperations:              activeOperations,
 		HasBackupInProgress:           hasBackupInProgress,
@@ -854,8 +857,37 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// stale_alert_days 独立持久化至 sla_alerts.json，严禁写入 backup_configs.json（保持 v1.6.1 100% 无损回滚）。
+	var (
+		hasStaleAlertDays bool
+		staleAlertDays    int
+	)
+	configFields := rawFields
+	if rawStale, ok := rawFields["stale_alert_days"]; ok {
+		hasStaleAlertDays = true
+		if err := decodeStrictIntJSON(rawStale, &staleAlertDays); err != nil {
+			writeOperationError(w, http.StatusBadRequest, &i18n.Error{
+				Code:   i18n.ConfigFieldInvalid,
+				Params: map[string]any{"field": "stale_alert_days"},
+				Detail: err.Error(),
+				Cause:  err,
+			}, i18n.ConfigInvalid)
+			return
+		}
+		if err := validateStaleAlertDays(staleAlertDays); err != nil {
+			writeOperationError(w, http.StatusBadRequest, err, i18n.ConfigInvalid)
+			return
+		}
+		configFields = make(map[string]json.RawMessage, len(rawFields)-1)
+		for k, v := range rawFields {
+			if k != "stale_alert_days" {
+				configFields[k] = v
+			}
+		}
+	}
+
 	app.configPersistMu.Lock()
-	candidate, oldDirectory, oldIP, status, err := app.prepareSaveConfigCandidateLocked(udid, rawFields)
+	candidate, oldDirectory, oldIP, existedInConfigs, status, err := app.prepareSaveConfigCandidateLocked(udid, configFields)
 	if err != nil {
 		app.configPersistMu.Unlock()
 		writeOperationError(w, status, err, i18n.ConfigInvalid)
@@ -912,7 +944,7 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 
 		// 扫描通过后重新获取配置锁，基于最新配置重做 merge、默认值、校验与 pending 检查，保留并发写入的其他字段。
 		app.configPersistMu.Lock()
-		candidate, oldDirectory, oldIP, status, err = app.prepareSaveConfigCandidateLocked(udid, rawFields)
+		candidate, oldDirectory, oldIP, existedInConfigs, status, err = app.prepareSaveConfigCandidateLocked(udid, configFields)
 		if err != nil {
 			app.configPersistMu.Unlock()
 			writeOperationError(w, status, err, i18n.ConfigInvalid)
@@ -924,16 +956,74 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if err := app.configStore.Put(candidate); err != nil {
-		app.configPersistMu.Unlock()
-		writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
-		return
+	if hasStaleAlertDays {
+		if err := app.slaStore.CheckWritable(); err != nil {
+			app.configPersistMu.Unlock()
+			writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
+			return
+		}
 	}
-	app.mu.Lock()
-	app.overlayBackupHoldUnsafe(&candidate)
-	app.configs[udid] = &candidate
-	app.mu.Unlock()
+
+	var (
+		prevConfig  backupConfig
+		hadPrevious bool
+	)
+	app.mu.RLock()
+	if prev, ok := app.configs[udid]; ok && prev != nil {
+		prevConfig = *prev
+		hadPrevious = true
+	}
+	held := app.backupHoldUnsafe(udid).Held
+	app.mu.RUnlock()
+
+	wroteConfig := false
+	if len(configFields) > 0 || !existedInConfigs {
+		if err := app.configStore.Put(candidate); err != nil {
+			app.configPersistMu.Unlock()
+			writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
+			return
+		}
+		wroteConfig = true
+	}
+
+	activeNow := candidate.AutoBackupEnabled && !held
+	shouldSyncSLA := hasStaleAlertDays || !hadPrevious || prevConfig.AutoBackupEnabled != candidate.AutoBackupEnabled
+	if shouldSyncSLA && app.slaStore != nil {
+		var daysPtr *int
+		if hasStaleAlertDays {
+			daysPtr = &staleAlertDays
+		}
+		if err := app.slaStore.UpdatePolicyAndActiveState(udid, daysPtr, &activeNow, app.nowTime()); err != nil {
+			if hasStaleAlertDays {
+				if wroteConfig {
+					if hadPrevious {
+						_ = app.configStore.Put(prevConfig)
+					} else {
+						app.mu.RLock()
+						rollbackConfigs := app.backupConfigsSnapshotUnsafe()
+						app.mu.RUnlock()
+						_ = app.configStore.Replace(rollbackConfigs)
+					}
+				}
+				app.configPersistMu.Unlock()
+				writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
+				return
+			}
+			app.addWarnLog(udid, fmt.Sprintf("event=sla.state_sync_failed error=%v", err))
+		}
+	}
+
+	if wroteConfig {
+		app.mu.Lock()
+		app.overlayBackupHoldUnsafe(&candidate)
+		app.configs[udid] = &candidate
+		app.mu.Unlock()
+	}
 	app.configPersistMu.Unlock()
+
+	if hasStaleAlertDays {
+		app.broadcastStatus()
+	}
 	if oldDirectory != candidate.BackupDirectory {
 		app.invalidateBackupIndexDevice(udid)
 	}
@@ -953,11 +1043,11 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 }
 
 // prepareSaveConfigCandidateLocked 必须在持有 app.configPersistMu 时调用。
-func (app *application) prepareSaveConfigCandidateLocked(udid string, rawFields map[string]json.RawMessage) (backupConfig, string, string, int, error) {
+func (app *application) prepareSaveConfigCandidateLocked(udid string, rawFields map[string]json.RawMessage) (backupConfig, string, string, bool, int, error) {
 	app.mu.RLock()
 	if err := app.deviceRemovalBlockedUnsafe(udid); err != nil {
 		app.mu.RUnlock()
-		return backupConfig{}, "", "", http.StatusConflict, err
+		return backupConfig{}, "", "", false, http.StatusConflict, err
 	}
 
 	// 取出旧配置（或创建新配置）
@@ -978,7 +1068,7 @@ func (app *application) prepareSaveConfigCandidateLocked(udid string, rawFields 
 
 	// merge：只更新请求中明确出现的字段
 	if err := mergeBackupConfig(&candidate, rawFields); err != nil {
-		return backupConfig{}, "", "", http.StatusBadRequest, err
+		return backupConfig{}, "", "", exists, http.StatusBadRequest, err
 	}
 
 	// UDID 始终以 URL 路径为准
@@ -993,9 +1083,20 @@ func (app *application) prepareSaveConfigCandidateLocked(udid string, rawFields 
 	app.overlayBackupHoldUnsafe(&candidate)
 	app.mu.RUnlock()
 	if err := validateBackupConfig(candidate, []string{app.paths.BackupsRoot}); err != nil {
-		return backupConfig{}, "", "", http.StatusBadRequest, err
+		return backupConfig{}, "", "", exists, http.StatusBadRequest, err
 	}
-	return candidate, oldDirectory, oldIP, http.StatusOK, nil
+	return candidate, oldDirectory, oldIP, exists, http.StatusOK, nil
+}
+
+func decodeStrictIntJSON(raw json.RawMessage, dst *int) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return errors.New("integer value required")
+	}
+	if err := json.Unmarshal([]byte(trimmed), dst); err != nil {
+		return err
+	}
+	return nil
 }
 
 // handleCheckBackupDir 校验「保存位置」是否可用（可创建+可写，未被文件占用）。不限制目录范围。

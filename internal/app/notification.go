@@ -28,6 +28,7 @@ type webhookConfig = notificationpkg.WebhookConfig
 const (
 	notificationBackupStart                = notificationpkg.BackupStart
 	notificationBackupWaitingAuthorization = notificationpkg.BackupWaitingAuthorization
+	notificationBackupStale                = notificationpkg.BackupStale
 	notificationBackupSuccess              = notificationpkg.BackupSuccess
 	notificationBackupFailed               = notificationpkg.BackupFailed
 	notificationDeviceOnline               = notificationpkg.DeviceOnline

@@ -6,10 +6,12 @@ const vm = require('node:vm');
 const window = { document: { addEventListener() {} }, addEventListener() {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../static/backup-console.js'), 'utf8'), { window });
 const api = window.IOSBKConsole;
-const config = { start_time: '22:00', end_time: '06:00', backup_interval: 24, min_battery_level: 20, only_when_charging: true, auto_backup_enabled: false, backup_directory: '/backups', network_address: '' };
+const config = { start_time: '22:00', end_time: '06:00', backup_interval: 24, min_battery_level: 20, only_when_charging: true, auto_backup_enabled: false, stale_alert_days: 0, backup_directory: '/backups', network_address: '' };
 assert.deepEqual(Object.keys(api.configPayload('connection', config)).sort(), ['backup_directory', 'network_address']);
 assert.equal(api.configPayload('schedule', config).backup_directory, undefined, 'schedule save cannot overwrite another group');
 assert.equal(api.configPayload('schedule', config).auto_backup_enabled, false, 'false must survive partial updates');
+assert.equal(api.configPayload('schedule', config).stale_alert_days, 0, 'explicit 0 stale_alert_days must be preserved in schedule payload');
+assert.equal('stale_alert_days' in api.configPayload('schedule', { start_time: '22:00', end_time: '06:00', backup_interval: 720, min_battery_level: 20, only_when_charging: true, auto_backup_enabled: true }), false, 'omitted stale_alert_days must not be injected');
 assert.throws(() => api.configPayload('unknown', config));
 const jobs = [
   { id: 'a', operation: 'backup', state: 'succeeded', history_state: 'failed' },
