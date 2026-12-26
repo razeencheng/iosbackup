@@ -309,6 +309,14 @@ func (s *notificationConfigStore) Save(incoming *notificationConfig) error {
 	}
 	next.NotificationTemplates = mergeNotificationTemplates(next.NotificationTemplates)
 	sanitizeNotificationConfig(next)
+	if incoming.NotificationRules != nil {
+		for _, ev := range postV161NotificationEvents {
+			key := string(ev)
+			if _, present := incoming.NotificationRules[key]; !present && explicitOnDisk != nil {
+				delete(explicitOnDisk, key)
+			}
+		}
+	}
 	if err := s.writeLocked(next, explicitOnDisk); err != nil {
 		return err
 	}
@@ -382,10 +390,10 @@ func (s *notificationConfigStore) loadAndMigrateWithExplicitLocked() (*notificat
 		if _, err := notificationpkg.NormalizeLanguage(envelope.Config.Language); err != nil {
 			return nil, nil, err
 		}
-		explicitPostV161 := make(map[string]bool, len(postV161NotificationEvents))
+		explicitDisabledPostV161 := make(map[string]bool, len(postV161NotificationEvents))
 		for _, ev := range postV161NotificationEvents {
-			if _, ok := envelope.Config.NotificationRules[string(ev)]; ok {
-				explicitPostV161[string(ev)] = true
+			if targets, ok := envelope.Config.NotificationRules[string(ev)]; ok && len(targets) == 0 {
+				explicitDisabledPostV161[string(ev)] = true
 			}
 		}
 		_, checkPresent := envelope.Config.NotificationRules[string(notificationpkg.BackupCheckAttention)]
@@ -393,11 +401,11 @@ func (s *notificationConfigStore) loadAndMigrateWithExplicitLocked() (*notificat
 		normalizeNotificationConfig(&envelope.Config)
 		// 不因新增 backup_waiting_authorization / backup_stale 键而静默改写磁盘配置，保证升级后直接回滚 v1.6.1 时原有通知继续生效。
 		if !checkPresent || !historyPresent {
-			if err := s.writeLocked(&envelope.Config, explicitPostV161); err != nil {
+			if err := s.writeLocked(&envelope.Config, explicitDisabledPostV161); err != nil {
 				return nil, nil, err
 			}
 		}
-		return &envelope.Config, explicitPostV161, nil
+		return &envelope.Config, explicitDisabledPostV161, nil
 	}
 
 	var legacy notificationConfig
@@ -705,9 +713,10 @@ func (s *notificationConfigStore) writeLocked(cfg *notificationConfig, explicitO
 // stripDefaultPostV161EventsForDisk 在落盘副本中剥离与默认继承等价的 v1.6.1 之后新增事件键与空模板
 // （backup_waiting_authorization、backup_stale），避免未显式定制这些事件的用户在保存任意设置或触发
 // 旧配置迁移后，回滚 v1.6.1 时因未知事件名导致全部通知初始化失败。
-// 同时通过 explicitOnDisk 区分“未定制继承”与“曾显式置空 [] 关闭”：若父规则 backup_failed 后续清空，
-// 已显式落盘的 [] 关闭意图仍会保留在磁盘上，避免再次启用 backup_failed 时静默恢复已关闭事件。
-func stripDefaultPostV161EventsForDisk(cfg *notificationConfig, explicitOnDisk map[string]bool) notificationConfig {
+// 同时通过 explicitDisabledOnDisk 区分“曾显式置空 [] 关闭”与“恢复默认/清空自定义渠道”：
+//   - 若某事件之前在磁盘上已显式保存为 []，即便父规则 backup_failed 随后清空，仍保留 [] 关闭意图（除非调用方省略该键以重置继承）；
+//   - 若某事件之前在磁盘上是非空自定义渠道，当父规则 backup_failed 为空且用户取消全部渠道恢复默认时，剥离该键使磁盘重新兼容 v1.6.1。
+func stripDefaultPostV161EventsForDisk(cfg *notificationConfig, explicitDisabledOnDisk map[string]bool) notificationConfig {
 	diskCfg := *cfg
 	if cfg.NotificationTemplates != nil {
 		diskCfg.NotificationTemplates = notificationpkg.CloneStringMap(cfg.NotificationTemplates)
@@ -735,7 +744,7 @@ func stripDefaultPostV161EventsForDisk(cfg *notificationConfig, explicitOnDisk m
 			if len(inherited) > 0 && sameNotificationRuleTargets(cur, inherited) {
 				delete(diskCfg.NotificationRules, key)
 			} else if len(inherited) == 0 && len(cur) == 0 {
-				if explicitOnDisk != nil && explicitOnDisk[key] {
+				if explicitDisabledOnDisk != nil && explicitDisabledOnDisk[key] {
 					diskCfg.NotificationRules[key] = []string{}
 				} else {
 					delete(diskCfg.NotificationRules, key)

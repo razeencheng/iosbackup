@@ -344,6 +344,11 @@
   global.addEventListener('iosbk:localechange',function(){
     Object.keys(saved).forEach(settingsSummary);
     Object.keys(recent).forEach(renderRecent);
+    if (doc && doc.querySelectorAll) {
+      doc.querySelectorAll('[data-custom-hours]').forEach(function (opt) {
+        opt.textContent = tr('bset.hoursCustom', {hours: opt.getAttribute('data-custom-hours')});
+      });
+    }
     var closeLabel = tr('console.close');
     layers.forEach(function (entry) {
       if (entry.titleKey && entry.heading) entry.heading.textContent = tr(entry.titleKey);

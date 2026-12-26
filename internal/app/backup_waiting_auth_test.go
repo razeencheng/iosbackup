@@ -343,6 +343,30 @@ func TestNotificationConfigSavePreservesV161RollbackCompatibility(t *testing.T) 
 	if got, ok := envAfterClear.Config.NotificationRules[string(notificationBackupWaitingAuthorization)]; !ok || len(got) != 0 {
 		t.Fatalf("explicit [] disable on backup_waiting_authorization was lost on disk when backup_failed became []: present=%v val=%#v", ok, got)
 	}
+
+	// 5) With backup_failed=[], customizing backup_stale to ["Bark_1"] and then clearing back to [] + empty template
+	// restores v1.6.1-compatible disk state so downgrading works cleanly.
+	resetPath := filepath.Join(t.TempDir(), "notification_configs.json")
+	resetRaw := `{"schema_version":1,"config":{"enabled":true,"language":"zh-CN","telegram_configs":[],"email_configs":[],"wecom_configs":[],"bark_configs":[],"webhook_configs":[],"notification_rules":{"backup_failed":[],"backup_check_attention":[],"backup_history_attention":[]},"notification_templates":{"backup_failed":""}}}`
+	if err := os.WriteFile(resetPath, []byte(resetRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resetStore := newNotificationConfigStore(resetPath, nil)
+	resetCfg, err := resetStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resetCfg.NotificationRules[string(notificationBackupStale)] = []string{"Bark_1"}
+	resetCfg.NotificationTemplates[string(notificationBackupStale)] = "custom"
+	if err := resetStore.Save(resetCfg); err != nil {
+		t.Fatal(err)
+	}
+	resetCfg.NotificationRules[string(notificationBackupStale)] = []string{}
+	resetCfg.NotificationTemplates[string(notificationBackupStale)] = ""
+	if err := resetStore.Save(resetCfg); err != nil {
+		t.Fatal(err)
+	}
+	assertDiskOnlyV161Events(t, resetPath)
 }
 
 func TestCopyETATrackerStallRecoveryAndSnapshotFilter(t *testing.T) {

@@ -956,12 +956,64 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	if hasStaleAlertDays {
+		if err := app.slaStore.CheckWritable(); err != nil {
+			app.configPersistMu.Unlock()
+			writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
+			return
+		}
+	}
+
+	var (
+		prevConfig  backupConfig
+		hadPrevious bool
+	)
+	app.mu.RLock()
+	if prev, ok := app.configs[udid]; ok && prev != nil {
+		prevConfig = *prev
+		hadPrevious = true
+	}
+	held := app.backupHoldUnsafe(udid).Held
+	app.mu.RUnlock()
+
+	wroteConfig := false
 	if len(configFields) > 0 || !existedInConfigs {
 		if err := app.configStore.Put(candidate); err != nil {
 			app.configPersistMu.Unlock()
 			writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
 			return
 		}
+		wroteConfig = true
+	}
+
+	activeNow := candidate.AutoBackupEnabled && !held
+	shouldSyncSLA := hasStaleAlertDays || !hadPrevious || prevConfig.AutoBackupEnabled != candidate.AutoBackupEnabled
+	if shouldSyncSLA && app.slaStore != nil {
+		var daysPtr *int
+		if hasStaleAlertDays {
+			daysPtr = &staleAlertDays
+		}
+		if err := app.slaStore.UpdatePolicyAndActiveState(udid, daysPtr, &activeNow, app.nowTime()); err != nil {
+			if hasStaleAlertDays {
+				if wroteConfig {
+					if hadPrevious {
+						_ = app.configStore.Put(prevConfig)
+					} else {
+						app.mu.RLock()
+						rollbackConfigs := app.backupConfigsSnapshotUnsafe()
+						app.mu.RUnlock()
+						_ = app.configStore.Replace(rollbackConfigs)
+					}
+				}
+				app.configPersistMu.Unlock()
+				writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
+				return
+			}
+			app.addWarnLog(udid, fmt.Sprintf("event=sla.state_sync_failed error=%v", err))
+		}
+	}
+
+	if wroteConfig {
 		app.mu.Lock()
 		app.overlayBackupHoldUnsafe(&candidate)
 		app.configs[udid] = &candidate
@@ -970,10 +1022,6 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 	app.configPersistMu.Unlock()
 
 	if hasStaleAlertDays {
-		if err := app.slaStore.SetStaleAlertDays(udid, staleAlertDays, app.nowTime()); err != nil {
-			writeOperationError(w, http.StatusInternalServerError, err, i18n.ConfigSaveFailed)
-			return
-		}
 		app.broadcastStatus()
 	}
 	if oldDirectory != candidate.BackupDirectory {

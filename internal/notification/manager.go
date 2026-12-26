@@ -392,6 +392,32 @@ func (manager *Manager) SendBackupWaitingAuthorizationMode(deviceName, deviceUDI
 	})
 }
 
+// HasDeliveryTargets 报告通知管理器当前已启用且至少存在一个已启用并匹配指定事件规则的通知渠道。
+func (manager *Manager) HasDeliveryTargets(event Type) bool {
+	if manager == nil || manager.closed.Load() {
+		return false
+	}
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	if !manager.enabled {
+		return false
+	}
+	names := manager.notificationRules[string(event)]
+	if len(names) == 0 {
+		return false
+	}
+	allowed := make(map[string]bool, len(names))
+	for _, name := range names {
+		allowed[name] = true
+	}
+	for _, notifier := range manager.notifiers {
+		if notifier != nil && notifier.IsEnabled() && allowed[notifier.GetName()] {
+			return true
+		}
+	}
+	return false
+}
+
 func (manager *Manager) SendBackupStale(deviceName, deviceUDID string, daysSinceBackup, thresholdDays int) {
 	if daysSinceBackup < 0 {
 		daysSinceBackup = 0

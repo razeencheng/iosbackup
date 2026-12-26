@@ -352,3 +352,287 @@ func TestSLALockOrderNeverHoldsAppMuDuringDiskIO(t *testing.T) {
 		t.Fatalf("marshal status snapshot: %v", err)
 	}
 }
+
+func TestSLATransactionalSaveRollsBackConfigOnSLAFailure(t *testing.T) {
+	app, _ := newSLATestApp(t)
+	udid := "TX-UDID"
+	app.mu.Lock()
+	app.devices[udid] = &device{UDID: udid, Name: "TX Phone"}
+	app.configs[udid] = &backupConfig{
+		UDID:              udid,
+		Name:              "TX Phone",
+		StartTime:         "18:00",
+		EndTime:           "06:00",
+		BackupInterval:    24,
+		MinBatteryLevel:   20,
+		BackupDirectory:   app.paths.BackupsRoot,
+		AutoBackupEnabled: false,
+	}
+	app.mu.Unlock()
+	if err := app.configStore.Put(*app.configs[udid]); err != nil {
+		t.Fatal(err)
+	}
+
+	app.slaStore.writeAtomic = func(string, []byte, os.FileMode) error {
+		return os.ErrPermission
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/save-config/"+udid, bytes.NewBufferString(`{"auto_backup_enabled":true,"stale_alert_days":7}`))
+	rr := httptest.NewRecorder()
+	app.handleSaveConfig(rr, req)
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on SLA write failure, got %d (%s)", rr.Code, rr.Body.String())
+	}
+	app.mu.RLock()
+	autoMem := app.configs[udid].AutoBackupEnabled
+	app.mu.RUnlock()
+	if autoMem {
+		t.Fatal("in-memory AutoBackupEnabled must not be published when SLA write failed")
+	}
+	diskCfgs, err := newBackupConfigStore(app.paths.BackupConfigFile, []string{app.paths.BackupsRoot}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diskCfgs[udid].AutoBackupEnabled {
+		t.Fatal("on-disk backup_configs.json must be rolled back when SLA write failed")
+	}
+}
+
+func TestSLALoadFailureRefusesOverwrite(t *testing.T) {
+	app, _ := newSLATestApp(t)
+	udid := "FUTURE-SCHEMA-UDID"
+	v2Raw := `{"schema_version":2,"devices":{"OTHER":{"stale_alert_days":14}}}`
+	if err := os.WriteFile(app.paths.SLAAlertsFile, []byte(v2Raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.loadSLAAlerts(); err == nil {
+		t.Fatal("expected Load() error on schema_version 2")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/save-config/"+udid, bytes.NewBufferString(`{"auto_backup_enabled":true,"stale_alert_days":0}`))
+	rr := httptest.NewRecorder()
+	app.handleSaveConfig(rr, req)
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 refusing overwrite after SLA load failure, got %d", rr.Code)
+	}
+	afterRaw, err := os.ReadFile(app.paths.SLAAlertsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterRaw) != v2Raw {
+		t.Fatalf("schema v2 sla_alerts.json was overwritten!\ngot:  %s\nwant: %s", string(afterRaw), v2Raw)
+	}
+}
+
+func TestSLANoDeliveryTargetsDoesNotConsumeCooldown(t *testing.T) {
+	app, capture := newSLATestApp(t)
+	udid := "NODELIVER-UDID"
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	app.mu.Lock()
+	app.configs[udid] = &backupConfig{
+		UDID:              udid,
+		Name:              "Quiet Phone",
+		AutoBackupEnabled: true,
+		LastBackup:        t0,
+		BackupDirectory:   app.paths.BackupsRoot,
+	}
+	app.mu.Unlock()
+	if err := app.slaStore.SetStaleAlertDays(udid, 7, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disable notification manager -> evaluating on Day 8 must NOT consume 24h cooldown
+	app.notificationManagerSnapshot().Disable()
+	day8 := t0.Add(8 * 24 * time.Hour)
+	app.evaluateBackupStaleAlerts(day8)
+	select {
+	case msg := <-capture.msgs:
+		t.Fatalf("unexpected alert while notifications disabled: %#v", msg)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Re-enable notifications 1 hour later -> alert fires immediately without waiting 24h
+	app.notificationManagerSnapshot().Enable()
+	app.evaluateBackupStaleAlerts(day8.Add(1 * time.Hour))
+	select {
+	case msg := <-capture.msgs:
+		if msg.DeviceUDID != udid {
+			t.Fatalf("unexpected udid %q", msg.DeviceUDID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected immediate alert after re-enabling notifications")
+	}
+}
+
+func TestSLARaisingThresholdPreservesCooldown(t *testing.T) {
+	app, capture := newSLATestApp(t)
+	udid := "THRESH-UDID"
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	app.mu.Lock()
+	app.configs[udid] = &backupConfig{
+		UDID:              udid,
+		Name:              "Threshold Phone",
+		AutoBackupEnabled: true,
+		LastBackup:        t0,
+		BackupDirectory:   app.paths.BackupsRoot,
+	}
+	app.mu.Unlock()
+	if err := app.slaStore.SetStaleAlertDays(udid, 7, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	day8 := t0.Add(8 * 24 * time.Hour)
+	app.evaluateBackupStaleAlerts(day8)
+	select {
+	case <-capture.msgs:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected initial alert at day 8 with 7d threshold")
+	}
+
+	// Raise to 10d and evaluate, then lower back to 7d 2 minutes later -> still within 24h cooldown
+	if err := app.slaStore.SetStaleAlertDays(udid, 10, day8.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	app.evaluateBackupStaleAlerts(day8.Add(time.Minute))
+	if err := app.slaStore.SetStaleAlertDays(udid, 7, day8.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	app.evaluateBackupStaleAlerts(day8.Add(2 * time.Minute))
+	select {
+	case msg := <-capture.msgs:
+		t.Fatalf("toggling threshold 7->10->7 bypassed 24h cooldown: %#v", msg)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestSLAPauseResumeBetweenTicksAndReportedDaysSinceBackup(t *testing.T) {
+	app, capture := newSLATestApp(t)
+	udid := "PAUSE-BETWEEN-TICKS"
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	day10 := t0.Add(10 * 24 * time.Hour)
+
+	app.mu.Lock()
+	app.devices[udid] = &device{UDID: udid, Name: "Pause Phone"}
+	app.configs[udid] = &backupConfig{
+		UDID:              udid,
+		Name:              "Pause Phone",
+		StartTime:         "18:00",
+		EndTime:           "06:00",
+		BackupInterval:    24,
+		MinBatteryLevel:   20,
+		BackupDirectory:   app.paths.BackupsRoot,
+		AutoBackupEnabled: true,
+		LastBackup:        t0,
+	}
+	app.mu.Unlock()
+	if err := app.configStore.Put(*app.configs[udid]); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.slaStore.SetStaleAlertDays(udid, 7, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disable and re-enable via handleSaveConfig WITHOUT any intermediate scheduler evaluation
+	reqOff := httptest.NewRequest(http.MethodPost, "/api/save-config/"+udid, bytes.NewBufferString(`{"auto_backup_enabled":false}`))
+	rrOff := httptest.NewRecorder()
+	app.handleSaveConfig(rrOff, reqOff)
+	if rrOff.Code != http.StatusOK {
+		t.Fatalf("disable auto backup: %d %s", rrOff.Code, rrOff.Body.String())
+	}
+
+	// Manually set resume clock to day10 by syncing active state via UpdatePolicyAndActiveState at day10
+	reqOn := httptest.NewRequest(http.MethodPost, "/api/save-config/"+udid, bytes.NewBufferString(`{"auto_backup_enabled":true}`))
+	rrOn := httptest.NewRecorder()
+	app.handleSaveConfig(rrOn, reqOn)
+	if rrOn.Code != http.StatusOK {
+		t.Fatalf("re-enable auto backup: %d %s", rrOn.Code, rrOn.Body.String())
+	}
+	// Reset FirstObservedAt to deterministic day10 via pause+resume at day10
+	if err := app.slaStore.SyncActiveState(udid, false, day10); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.slaStore.SyncActiveState(udid, true, day10); err != nil {
+		t.Fatal(err)
+	}
+
+	// Evaluating 1 minute after resume MUST NOT fire immediately
+	app.evaluateBackupStaleAlerts(day10.Add(time.Minute))
+	select {
+	case msg := <-capture.msgs:
+		t.Fatalf("immediate alert after pause/resume between ticks: %#v", msg)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Evaluating 7 days after resume (day 17 since last backup): fires AND reports actual 17 days since last backup!
+	app.evaluateBackupStaleAlerts(day10.Add(7 * 24 * time.Hour))
+	select {
+	case msg := <-capture.msgs:
+		if msg.Params["days_since_backup"] != "17" {
+			t.Fatalf("days_since_backup = %q, want 17 (actual days since LastBackup)", msg.Params["days_since_backup"])
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected alert 7 days after resume")
+	}
+}
+
+func TestSLAMonotonicLastKnownBackupAtPreventsStaleSnapshotRegression(t *testing.T) {
+	app, capture := newSLATestApp(t)
+	udid := "MONOTONIC-UDID"
+	oldBackup := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	recentBackup := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+
+	app.mu.Lock()
+	app.configs[udid] = &backupConfig{
+		UDID:              udid,
+		Name:              "Monotonic Phone",
+		AutoBackupEnabled: true,
+		LastBackup:        oldBackup, // stale backup_configs.json snapshot after metadata save failure
+		BackupDirectory:   app.paths.BackupsRoot,
+	}
+	app.mu.Unlock()
+	if err := app.slaStore.SetStaleAlertDays(udid, 7, oldBackup); err != nil {
+		t.Fatal(err)
+	}
+	app.resetBackupStaleCooldown(udid, recentBackup)
+
+	// Reload store (simulating restart) and evaluate against old LastBackup in backup_configs.json
+	reloaded := newSLAAlertStore(app.paths.SLAAlertsFile)
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	app.slaStore = reloaded
+	app.evaluateBackupStaleAlerts(now)
+	select {
+	case msg := <-capture.msgs:
+		t.Fatalf("stale backup_configs.json regressed LastKnownBackupAt and triggered false alert: %#v", msg)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestSLAIndexTemplateRendersStaleAlertDaysAndCustom720hInterval(t *testing.T) {
+	html := renderIndex(t, homePayload{
+		Locale:   "en",
+		Timezone: "Asia/Shanghai",
+		Devices: []*device{
+			{UDID: "DEV-DEFAULT", Name: "Default Phone", IsOnline: true},
+			{UDID: "DEV-720H", Name: "Monthly Phone", IsOnline: true},
+		},
+		Configs: map[string]*backupConfig{
+			"DEV-DEFAULT": {UDID: "DEV-DEFAULT", BackupInterval: 24, StartTime: "18:00", EndTime: "06:00", MinBatteryLevel: 20},
+			"DEV-720H":    {UDID: "DEV-720H", BackupInterval: 720, StartTime: "18:00", EndTime: "06:00", MinBatteryLevel: 20},
+		},
+		StaleAlertDays: map[string]int{
+			"DEV-720H": 35,
+		},
+	})
+	if !strings.Contains(html, `value="0" id="staleAlertDays-DEV-DEFAULT"`) {
+		t.Fatalf("expected default stale_alert_days=0 for DEV-DEFAULT")
+	}
+	if !strings.Contains(html, `value="35" id="staleAlertDays-DEV-720H"`) {
+		t.Fatalf("expected configured stale_alert_days=35 for DEV-720H")
+	}
+	if !strings.Contains(html, `<option value="720" selected data-custom-hours="720">Every 720 hours</option>`) {
+		t.Fatalf("expected non-preset 720h backup interval option to be preserved in select")
+	}
+}

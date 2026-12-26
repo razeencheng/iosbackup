@@ -51,7 +51,9 @@ func (app *application) evaluateBackupStaleAlerts(now time.Time) {
 	if len(snapshots) == 0 {
 		return
 	}
-	events, err := app.slaStore.Evaluate(snapshots, now)
+	manager := app.notificationManagerSnapshot()
+	canDeliver := manager != nil && manager.HasDeliveryTargets(notificationBackupStale)
+	events, err := app.slaStore.Evaluate(snapshots, now, canDeliver)
 	if err != nil {
 		log.Printf("event=sla.evaluate_failed error=%v", err)
 		return
@@ -59,7 +61,6 @@ func (app *application) evaluateBackupStaleAlerts(now time.Time) {
 	if len(events) == 0 {
 		return
 	}
-	manager := app.notificationManagerSnapshot()
 	for _, ev := range events {
 		app.addWarnLog(ev.UDID, fmt.Sprintf("event=sla.backup_stale_alerted days=%d threshold_days=%d", ev.DaysSinceBackup, ev.ThresholdDays))
 		if manager != nil {
