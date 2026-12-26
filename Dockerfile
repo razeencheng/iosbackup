@@ -387,7 +387,10 @@ RUN apt-get update && \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 # Create directory structure
-# /var/lib/lockdown: 配对记录持久化卷; /var/run: usbmuxd unix socket
+# /configs 与 /var/lib/lockdown 严格 0700（防空卷继承 0755 破坏私密目录契约）；
+# /var/run 与 /tmp 设 1777；移除未使用的 /final/backup。
+# 注意：镜像内目录权限仅影响未挂载的内置路径或首次初始化的空 Docker 命名卷；
+# 宿主机 bind mount 不会继承镜像属主，运行 :nonroot（10001:10001）时须由宿主机提前授权目录属主。
 RUN mkdir -p /final/usr/local/bin \
     /final/usr/local/lib \
     /final/lib \
@@ -396,10 +399,14 @@ RUN mkdir -p /final/usr/local/bin \
     /final/usr/share/licenses/iosbackup/third_party \
     /final/etc \
     /final/app \
-    /final/backup \
+    /final/configs \
+    /final/backups \
     /final/var/lib/lockdown \
     /final/var/run \
-    /final/tmp
+    /final/tmp \
+    && chmod 0700 /final/configs /final/var/lib/lockdown \
+    && chmod 0755 /final/backups \
+    && chmod 1777 /final/var/run /final/tmp
 
 # Copy binaries and libraries from deps-analyzer
 COPY --from=deps-analyzer /collected/bin/* /final/usr/local/bin/
@@ -413,9 +420,10 @@ COPY third_party/netmuxd-cargo-licenses.tsv /final/usr/share/licenses/iosbackup/
 COPY --from=netmuxd-builder /build/netmuxd-cargo-attribution/ /final/usr/share/licenses/iosbackup/third_party/netmuxd-cargo/
 COPY --from=deps-analyzer /usr/share/doc/sqlite3/copyright /final/usr/share/licenses/iosbackup/third_party/sqlite3-debian-copyright
 
-# Create essential system files
-RUN echo "root:x:0:0:root:/:/bin/sh" > /final/etc/passwd && \
-    echo "root:x:0:" > /final/etc/group
+# Create essential system files (含 non-root 运行身份 iosbackup:10001，HOME=/nonexistent)
+RUN printf 'root:x:0:0:root:/root:/sbin/nologin\niosbackup:x:10001:10001:iosbackup:/nonexistent:/sbin/nologin\n' > /final/etc/passwd && \
+    printf 'root:x:0:\niosbackup:x:10001:\n' > /final/etc/group && \
+    chmod 0644 /final/etc/passwd /final/etc/group
 
 # Create nsswitch.conf
 RUN echo "hosts: files dns" > /final/etc/nsswitch.conf
@@ -478,6 +486,19 @@ RUN set -eu; \
     printf '%s\n' "${usbmuxd_ver}" | grep -Eq '^usbmuxd [0-9]' || { echo "unexpected usbmuxd -V output: ${usbmuxd_ver}" >&2; exit 1; }; \
     usbmuxd_p_ver=$(LD_LIBRARY_PATH=/usr/local/lib:/usr/lib:/lib chroot /final /usr/local/bin/usbmuxd -p -V 2>&1); \
     printf '%s\n' "${usbmuxd_p_ver}" | grep -Eq '^usbmuxd [0-9]' || { echo "usbmuxd failed to accept -p flag: ${usbmuxd_p_ver}" >&2; exit 1; }; \
+    test ! -e /final/backup; \
+    test "$(stat -c '%a' /final/configs)" = "700"; \
+    test "$(stat -c '%a' /final/var/lib/lockdown)" = "700"; \
+    test "$(stat -c '%a' /final/backups)" = "755"; \
+    test "$(stat -c '%a' /final/tmp)" = "1777"; \
+    test "$(stat -c '%a' /final/var/run)" = "1777"; \
+    grep -Fxq 'iosbackup:x:10001:10001:iosbackup:/nonexistent:/sbin/nologin' /final/etc/passwd; \
+    grep -Fxq 'iosbackup:x:10001:' /final/etc/group; \
+    app_ver=$(chroot --userspec=10001:10001 /final /app/iosbackup --version 2>&1); \
+    test -n "${app_ver}" || { echo "nonroot /app/iosbackup --version produced empty output" >&2; exit 1; }; \
+    # 注：-V 仅校验 usbmuxd 对 -p/-P 参数的解析，不实际写 pidfile；真实 pidfile 创建与锁由 Go 单测验证。
+    usbmuxd_pid_ver=$(LD_LIBRARY_PATH=/usr/local/lib:/usr/lib:/lib chroot --userspec=10001:10001 /final /usr/local/bin/usbmuxd -p -P /tmp/verify-usbmuxd.pid -V 2>&1); \
+    printf '%s\n' "${usbmuxd_pid_ver}" | grep -Eq '^usbmuxd [0-9]' || { echo "usbmuxd failed to accept -p -P flags under uid 10001: ${usbmuxd_pid_ver}" >&2; exit 1; }; \
     test -s /final/usr/share/licenses/iosbackup/third_party/LGPL-2.1.txt; \
     test ! -e /final/usr/share/licenses/iosbackup/third_party/LGPL-3.0.txt; \
     printf '%s\n' \
@@ -509,6 +530,9 @@ ENV PATH="/usr/local/bin:/usr/bin:/bin"
 ENV LD_LIBRARY_PATH="/usr/local/lib:/usr/lib:/lib"
 ENV SSL_CERT_FILE="/etc/ssl/certs/ca-certificates.crt"
 ENV SSL_CERT_DIR="/etc/ssl/certs"
+ENV HOME="/nonexistent"
+ENV TMPDIR="/tmp"
+ENV SQLITE_TMPDIR="/tmp"
 ENV LOG_LEVEL="WARN"
 ENV PORT="8080"
 
@@ -527,6 +551,11 @@ VOLUME ["/var/lib/lockdown"]
 # Start command
 ENTRYPOINT ["/app/iosbackup"]
 
+# 非 Root 运行目标（置前于默认 final 目标，复用完全一致的 runtime rootfs）。
+# 宿主机 bind mount 不会继承镜像内置属主，部署前须将挂载目录授权给运行 UID/GID（默认 10001:10001）。
+FROM runtime AS nonroot
+USER 10001:10001
+
 # 仅供显式测试目标：在最终 scratch 文件系统中验证动态库闭包和真实工具行为。
 FROM go-builder AS index-test-builder
 RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go test -c -o /app/index-tools.test ./internal/app
@@ -536,5 +565,5 @@ COPY --from=index-test-builder /app/index-tools.test /index-tools.test
 ENV IOSBK_TEST_SQLITE3="/usr/local/bin/sqlite3" IOSBK_TEST_PLISTUTIL="/usr/local/bin/plistutil"
 RUN ["/index-tools.test", "-test.run", "^TestBackupIndex(SQLiteToolIntegration|PlistToolIntegration|SQLiteRejectsCommittedWAL)$", "-test.v"]
 
-# 默认发布目标仍只包含运行时，不携带测试程序或测试环境变量。
+# 默认发布目标仍保持 USER 0:0 与既有运行时行为（对外零破坏），不携带测试程序或测试环境变量。
 FROM runtime AS final

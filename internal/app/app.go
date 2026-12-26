@@ -139,6 +139,7 @@ type application struct {
 	// rootCtx 是所有后台 worker 与进程 supervisor 的共同父生命周期。
 	rootCtx                      context.Context
 	runtimeConfig                runtimeConfig
+	usbMode                      string // 启动期一次性冻结的不可变有效 USB 模式（local | external | disabled）
 	enableExperimentalOperations bool
 	paths                        appPaths
 	// usbmuxd / netmuxd 进程监督句柄（均由 superviseMux 管理，单 goroutine + 单 cancel）
@@ -218,12 +219,14 @@ type application struct {
 	networkRegistrations map[string]bool                 // app.mu 保护；同一设备禁止重复注册
 	// muxProcFactory 可注入的进程工厂（nil 时使用真实 exec）；测试时注入 fake
 	muxProcFactory func(ctx context.Context, name string, args ...string) muxProcess
-	// usbSocketPath / usbPIDFilePath / readMountInfo / usbSocketGuard 允许测试替换 USB socket 与锁探测路径；
-	// 生产默认检查 /var/run/usbmuxd、/var/run/usbmuxd.pid 与 /proc/self/mountinfo。
-	usbSocketPath  string
-	usbPIDFilePath string
-	readMountInfo  func() ([]byte, error)
-	usbSocketGuard func(ctx context.Context, path string) usbSocketProbeResult
+	// usbSocketPath / usbPIDFilePath / usbPrivatePIDFilePath / readMountInfo / usbSocketGuard 允许测试替换 USB socket 与锁探测路径；
+	// 生产默认检查 /var/run/usbmuxd、/var/run/usbmuxd.pid、/var/run/iosbk-usb-<euid>/usbmuxd.pid 与 /proc/self/mountinfo。
+	usbSocketPath         string
+	usbPIDFilePath        string
+	usbPrivatePIDFilePath string
+	usbEUID               func() int
+	readMountInfo         func() ([]byte, error)
+	usbSocketGuard        func(ctx context.Context, path string) usbSocketProbeResult
 	// powerAssertionStarter 启动 Wi-Fi WirelessSync assertion helper；测试时注入 fake。
 	powerAssertionStarter       powerAssertionStarter
 	powerAssertionRenewInterval time.Duration
@@ -241,6 +244,7 @@ type application struct {
 	deviceRemovalPending       map[string]bool
 	// manifestRows 可注入，生产默认使用 sqlite3 流式读取 Manifest.db。
 	manifestRows               backupManifestRowStreamer
+	backupIndexTmpCapacity     func(string) (backupstore.Capacity, error)
 	connector                  *connector.Manager
 	wifiSyncAttempted          map[string]bool
 	lockdownDir                string
@@ -254,15 +258,23 @@ type application struct {
 	usbPairingRetryBackoffs    []time.Duration                 // 可由测试覆写；默认 [10s, 30s, 120s]
 }
 
-// NewApp 创建新的应用实例
+// NewApp 创建新的应用实例（单元测试默认 local 模式，以免破坏 macOS/无 USB CI 的既有单测）。
 func newApplication() *application {
-	return newApplicationWithRuntime(context.Background(), defaultRuntimeConfig())
+	cfg := defaultRuntimeConfig()
+	cfg.USBMode = usbModeLocal
+	return newApplicationWithRuntime(context.Background(), cfg)
 }
 
 // NewAppWithRuntime 构造使用已校验配置和明确根生命周期的应用实例。
 func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *application {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	effectiveUSBMode := cfg.USBMode
+	if effectiveUSBMode == "" || effectiveUSBMode == usbModeAuto {
+		// 测试辅助直接调用 newApplicationWithRuntime(ctx, defaultRuntimeConfig()) 时保持 local；
+		// 生产启动入口 run() 会在任何协程启动前经 resolveEffectiveUSBMode() 一次性冻结。
+		effectiveUSBMode = usbModeLocal
 	}
 	paths := newAppPaths(cfg)
 	return &application{
@@ -271,6 +283,7 @@ func newApplicationWithRuntime(ctx context.Context, cfg runtimeConfig) *applicat
 		configs:                      make(map[string]*backupConfig),
 		rootCtx:                      ctx,
 		runtimeConfig:                cfg,
+		usbMode:                      effectiveUSBMode,
 		enableExperimentalOperations: cfg.EnableExperimentalOperations,
 		paths:                        paths,
 		configStore:                  newBackupConfigStore(paths.BackupConfigFile, []string{paths.BackupsRoot}),

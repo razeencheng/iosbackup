@@ -450,6 +450,8 @@ func (app *application) backupCommandEnv(device *device) []string {
 		env = append(env, app.remoteIdeviceEnvVars()...)
 	case device != nil && isNetworkConnection(device.Connection):
 		env = append(env, netmuxdEnvVars()...)
+	default:
+		env = append(env, app.usbIdeviceEnvVars()...)
 	}
 	return env
 }

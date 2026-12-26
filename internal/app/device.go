@@ -158,14 +158,15 @@ func (app *application) refreshDevices(recovery bool) error {
 	app.mu.RUnlock()
 	for _, d := range queue {
 		if isLocalUSBDevice(&d) {
-			app.runLocalUSBPairingInTask(d, generation, true, recovery)
+			allowPair := app.effectiveUSBMode() == usbModeLocal
+			app.runLocalUSBPairingInTask(d, generation, allowPair, recovery)
 			continue
 		}
 		app.pairDeviceAndUpdateInfoInTask(d, generation)
 	}
 	app.mu.RLock()
 	_, _, valid := app.connectionListsUnsafe()
-	usbDegraded := app.usbMuxConflict
+	usbDegraded := app.usbMuxConflict || app.effectiveUSBMode() == usbModeExternal
 	app.mu.RUnlock()
 	if (!valid[0] && !usbDegraded) || !valid[1] {
 		return errConnectionUnavailable

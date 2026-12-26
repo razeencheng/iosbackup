@@ -38,6 +38,16 @@ const (
 
 const (
 	WiFiBackendNetmuxd = "netmuxd"
+
+	// USBMode* 定义不可变的 IOSBK_USB_MODE 四态：
+	//   - auto（默认）：启动期仅探测 /dev/bus/usb（存在 → local，不存在 → disabled），严禁隐式切 external；
+	//   - local：内置 usbmuxd 托管本地 USB（Tier 1 需 device_cgroup_rules: ["c 189:* rw"] 与 /run/udev:ro）；
+	//   - external：使用显式 IOSBK_EXTERNAL_USBMUXD_SOCKET 外部 usbmuxd Unix socket；
+	//   - disabled：彻底停用本地 USB 通道（仅保留 Wi-Fi netmuxd 与远程 iosbk-connector）。
+	USBModeAuto     = "auto"
+	USBModeLocal    = "local"
+	USBModeExternal = "external"
+	USBModeDisabled = "disabled"
 )
 
 // ErrInvalidWiFiBackend 表示 IOSBK_WIFI_BACKEND 包含已移除或不支持的后端值。
@@ -70,6 +80,8 @@ type Runtime struct {
 	SchedulerInterval            time.Duration
 	NetmuxdLogLevel              string
 	USBMuxdVerbose               bool
+	USBMode                      string
+	ExternalUSBMuxdSocket        string
 	WiFiBackend                  string
 	WiFiPowerAssertion           bool
 	MinFreeBytes                 uint64
@@ -104,6 +116,7 @@ func Default() Runtime {
 		BackupAuthorizationTimeout:   5 * time.Minute,
 		SchedulerInterval:            defaultSchedulerInterval,
 		NetmuxdLogLevel:              defaultNetmuxdLogLevel,
+		USBMode:                      USBModeAuto,
 		WiFiBackend:                  WiFiBackendNetmuxd,
 		WiFiPowerAssertion:           true,
 		ConnectorEnabled:             true,
@@ -266,6 +279,26 @@ func Load(getenv func(string) string) (Runtime, error) {
 	if strings.EqualFold(strings.TrimSpace(getenv("LOG_LEVEL")), "DEBUG") {
 		cfg.USBMuxdVerbose = true
 	}
+	if value := strings.ToLower(strings.TrimSpace(getenv("IOSBK_USB_MODE"))); value != "" {
+		switch value {
+		case USBModeAuto, USBModeLocal, USBModeExternal, USBModeDisabled:
+			cfg.USBMode = value
+		default:
+			return Runtime{}, fmt.Errorf("IOSBK_USB_MODE must be auto/local/external/disabled: %q", value)
+		}
+	}
+	if raw := getenv("IOSBK_EXTERNAL_USBMUXD_SOCKET"); raw != "" {
+		if cfg.USBMode != USBModeExternal {
+			return Runtime{}, errors.New("IOSBK_EXTERNAL_USBMUXD_SOCKET is only allowed when IOSBK_USB_MODE=external")
+		}
+		cfg.ExternalUSBMuxdSocket, err = parseExternalUSBMuxdSocket("IOSBK_EXTERNAL_USBMUXD_SOCKET", strings.TrimSpace(raw))
+		if err != nil {
+			return Runtime{}, err
+		}
+	}
+	if cfg.USBMode == USBModeExternal && cfg.ExternalUSBMuxdSocket == "" {
+		return Runtime{}, errors.New("IOSBK_EXTERNAL_USBMUXD_SOCKET is required when IOSBK_USB_MODE=external")
+	}
 	if value := strings.ToLower(strings.TrimSpace(getenv("IOSBK_WIFI_BACKEND"))); value != "" {
 		switch value {
 		case WiFiBackendNetmuxd:
@@ -408,6 +441,34 @@ func cleanAbsolutePath(name, value string, allowFile bool) (string, error) {
 			kind = "file"
 		}
 		return "", fmt.Errorf("%s must not use the filesystem root as a %s", name, kind)
+	}
+	return cleaned, nil
+}
+
+func parseExternalUSBMuxdSocket(name, value string) (string, error) {
+	if value == "" {
+		return "", fmt.Errorf("%s must be an absolute Unix socket path", name)
+	}
+	if strings.ContainsAny(value, " \t\r\n\x00\\") {
+		return "", fmt.Errorf("%s contains unsupported whitespace, control characters, or backslashes", name)
+	}
+	if strings.Contains(value, "://") || strings.Contains(value, ":") {
+		return "", fmt.Errorf("%s must be an absolute Unix socket path, not a TCP or URI address: %q", name, value)
+	}
+	if !strings.HasPrefix(value, "/") || !filepath.IsAbs(value) {
+		return "", fmt.Errorf("%s must be an absolute Unix socket path: %q", name, value)
+	}
+	if strings.HasSuffix(value, "/") {
+		return "", fmt.Errorf("%s must point to a socket file, not a directory: %q", name, value)
+	}
+	for _, part := range strings.Split(value, "/") {
+		if part == ".." {
+			return "", fmt.Errorf("%s must not contain '..' path traversal segments: %q", name, value)
+		}
+	}
+	cleaned := filepath.Clean(value)
+	if cleaned == string(filepath.Separator) {
+		return "", fmt.Errorf("%s must not use the filesystem root", name)
 	}
 	return cleaned, nil
 }

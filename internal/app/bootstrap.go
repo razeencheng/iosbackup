@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -15,13 +16,10 @@ import (
 	"iosbackup/internal/persistence"
 )
 
-// loadConfigs 加载配置
+// loadConfigs 仅负责专用配置根目录与 backup_configs.json 读取（严格 Fail-Closed）；
+// BackupsRoot 的创建与可写性降级由 ensureBackupsRootDir 独立处理，不与核心配置加载混为一谈。
 func (app *application) loadConfigs() error {
-	// 创建必要的目录
 	if err := persistence.EnsurePrivateDirectory(app.paths.ConfigsRoot); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(app.paths.BackupsRoot, 0755); err != nil {
 		return err
 	}
 	configs, err := app.configStore.Load()
@@ -38,6 +36,12 @@ func (app *application) loadConfigs() error {
 	return nil
 }
 
+func (app *application) ensureBackupsRootDir() {
+	if err := os.MkdirAll(app.paths.BackupsRoot, 0o755); err != nil {
+		log.Printf("event=preflight.backups_root_unavailable path=%s error=%v", app.paths.BackupsRoot, err)
+	}
+}
+
 // saveConfigs 保存配置
 func (app *application) saveConfigs() error {
 	app.configPersistMu.Lock()
@@ -48,9 +52,20 @@ func (app *application) saveConfigs() error {
 	return app.configStore.Replace(configs)
 }
 
+func handleCLIArgs(args []string, stdout io.Writer) (bool, error) {
+	if len(args) == 2 && args[1] == "--version" {
+		_, err := fmt.Fprintln(stdout, buildinfo.Version)
+		return true, err
+	}
+	return false, nil
+}
+
 // Run loads the runtime configuration and runs the application until ctx is
 // cancelled or the HTTP server exits.
 func Run(ctx context.Context) error {
+	if handled, err := handleCLIArgs(os.Args, os.Stdout); handled {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -94,10 +109,17 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 
 	// 日志时间跟随部署时区，写入标准输出。
 	app := newApplicationWithRuntime(ctx, cfg)
+	// 在任何预检或后台协程启动前一次性冻结不可变有效 USB 模式，彻底规避 app.mu 重入死锁。
+	app.usbMode = resolveEffectiveUSBMode(cfg.USBMode, os.Stat)
 	log.SetFlags(0)
 	log.SetOutput(deploymentLogWriter{output: os.Stdout, now: app.nowTime})
 	initLogLevel()
 	paths := applyRuntimeConfig(cfg)
+	log.Printf("event=usb.mode_resolved configured=%s effective=%s", cfg.USBMode, app.usbMode)
+
+	if err := app.runStartupStoragePreflight(); err != nil {
+		return fmt.Errorf("startup preflight blocked: %w", err)
+	}
 
 	if err := app.initializeSecurity(); err != nil {
 		return err
@@ -116,9 +138,14 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 	// 先发布事件总线，再启动任何可能广播状态的后台任务。
 	app.hub = newEventHub()
 
-	// 加载配置
+	// 加载配置：任何非“双文件皆不存在（合法首次空卷）”的错误均必须 Fail-Closed 终止启动，
+	// 严禁吞错后以空配置覆写原有 backup_configs.json 与 .last-good。
 	if err := app.loadConfigs(); err != nil {
-		log.Printf("event=config.load_failed error=%v", err)
+		return fmt.Errorf("load backup configuration: %w", err)
+	}
+	app.ensureBackupsRootDir()
+	if err := app.cleanupBackupIndexTmpDir(); err != nil {
+		log.Printf("event=backup.index_tmp_cleanup_failed error=%v", err)
 	}
 
 	// 在设备调度和写入服务启动前核对已登记历史事务；不自动认领未知目录。

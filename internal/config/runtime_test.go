@@ -54,6 +54,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.USBMuxdVerbose {
 		t.Fatal("usbmuxd verbose logging must default to disabled")
 	}
+	if cfg.USBMode != config.USBModeAuto || cfg.ExternalUSBMuxdSocket != "" {
+		t.Fatalf("usb defaults = mode:%q socket:%q, want auto/empty", cfg.USBMode, cfg.ExternalUSBMuxdSocket)
+	}
 	if cfg.WiFiBackend != config.WiFiBackendNetmuxd {
 		t.Fatalf("Wi-Fi backend=%q", cfg.WiFiBackend)
 	}
@@ -298,18 +301,23 @@ func TestNewPathsDerivesAllWritablePaths(t *testing.T) {
 		BackupsRoot: "/srv/backup",
 	})
 	want := config.Paths{
-		BackupJobsDir:          "/srv/config/backup-jobs/v1",
-		ConfigsRoot:            "/srv/config",
-		BackupsRoot:            "/srv/backup",
-		BackupBase:             "/srv/backup",
-		BackupConfigFile:       "/srv/config/backup_configs.json",
-		NotificationConfigFile: "/srv/config/notification_configs.json",
-		SecretsFile:            "/srv/config/secrets.enc",
-		AuthCredentialsFile:    "/srv/config/auth_credentials.json",
-		AdminPasswordFile:      "/srv/config/admin_password",
-		TrustedDevicesFile:     "/srv/config/trusted_devices.json",
-		SecretKeyFile:          "/srv/config/secret_key",
-		CSRFSecretFile:         "/srv/config/csrf_secret.json",
+		BackupJobsDir:            "/srv/config/backup-jobs/v1",
+		BackupGenerationsDir:     "/srv/config/backup-generations/v1",
+		BackupIndexDir:           "/srv/config/backup-index/v1",
+		BackupIndexTmpDir:        "/srv/config/backup-index/.tmp",
+		HistoryStoresFile:        "/srv/config/history-stores.json",
+		ConfigsRoot:              "/srv/config",
+		BackupsRoot:              "/srv/backup",
+		BackupBase:               "/srv/backup",
+		BackupConfigFile:         "/srv/config/backup_configs.json",
+		BackupConfigLastGoodFile: "/srv/config/backup_configs.json.last-good",
+		NotificationConfigFile:   "/srv/config/notification_configs.json",
+		SecretsFile:              "/srv/config/secrets.enc",
+		AuthCredentialsFile:      "/srv/config/auth_credentials.json",
+		AdminPasswordFile:        "/srv/config/admin_password",
+		TrustedDevicesFile:       "/srv/config/trusted_devices.json",
+		SecretKeyFile:            "/srv/config/secret_key",
+		CSRFSecretFile:           "/srv/config/csrf_secret.json",
 	}
 	if !reflect.DeepEqual(paths, want) {
 		t.Fatalf("paths=%+v, want %+v", paths, want)
@@ -529,6 +537,68 @@ func TestExplicitSecretFileWhitespaceIsNotUnset(t *testing.T) {
 			}
 			if _, err := config.Load(mapEnv(map[string]string{name: ""})); err != nil {
 				t.Fatalf("只有空串视为未设置: %v", err)
+			}
+		})
+	}
+}
+
+func TestUSBModeAndExternalSocketConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		env        map[string]string
+		wantMode   string
+		wantSocket string
+	}{
+		{name: "default_auto", env: nil, wantMode: config.USBModeAuto},
+		{name: "explicit_auto_trimmed", env: map[string]string{"IOSBK_USB_MODE": " AUTO "}, wantMode: config.USBModeAuto},
+		{name: "explicit_local", env: map[string]string{"IOSBK_USB_MODE": "Local"}, wantMode: config.USBModeLocal},
+		{name: "explicit_disabled", env: map[string]string{"IOSBK_USB_MODE": "DISABLED"}, wantMode: config.USBModeDisabled},
+		{
+			name: "explicit_external_with_socket",
+			env: map[string]string{
+				"IOSBK_USB_MODE":                "external",
+				"IOSBK_EXTERNAL_USBMUXD_SOCKET": " /run/host-usbmuxd/usbmuxd ",
+			},
+			wantMode:   config.USBModeExternal,
+			wantSocket: "/run/host-usbmuxd/usbmuxd",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.Load(mapEnv(tc.env))
+			if err != nil {
+				t.Fatalf("config.Load(%v) failed: %v", tc.env, err)
+			}
+			if cfg.USBMode != tc.wantMode || cfg.ExternalUSBMuxdSocket != tc.wantSocket {
+				t.Fatalf("got mode=%q socket=%q, want %q / %q", cfg.USBMode, cfg.ExternalUSBMuxdSocket, tc.wantMode, tc.wantSocket)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "unknown_mode", env: map[string]string{"IOSBK_USB_MODE": "usb"}},
+		{name: "external_missing_socket", env: map[string]string{"IOSBK_USB_MODE": "external"}},
+		{name: "external_whitespace_socket", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "   "}},
+		{name: "socket_in_auto", env: map[string]string{"IOSBK_EXTERNAL_USBMUXD_SOCKET": "/var/run/usbmuxd"}},
+		{name: "socket_in_local", env: map[string]string{"IOSBK_USB_MODE": "local", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "/var/run/usbmuxd"}},
+		{name: "socket_in_disabled", env: map[string]string{"IOSBK_USB_MODE": "disabled", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "/var/run/usbmuxd"}},
+		{name: "relative_path", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "var/run/usbmuxd"}},
+		{name: "dotdot_segment", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "/var/run/../tmp/usbmuxd"}},
+		{name: "dotdot_relative", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "../usbmuxd"}},
+		{name: "tcp_host_port", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "127.0.0.1:27015"}},
+		{name: "tcp_scheme", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "tcp://127.0.0.1:27015"}},
+		{name: "unix_scheme", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "unix:///var/run/usbmuxd"}},
+		{name: "trailing_slash_dir", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "/var/run/"}},
+		{name: "root_path", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "/"}},
+		{name: "backslash", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": `/var/run\usbmuxd`}},
+		{name: "embedded_space", env: map[string]string{"IOSBK_USB_MODE": "external", "IOSBK_EXTERNAL_USBMUXD_SOCKET": "/var/run/usb muxd"}},
+	}
+	for _, tc := range invalidCases {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			if _, err := config.Load(mapEnv(tc.env)); err == nil {
+				t.Fatalf("expected invalid USB config %v to be rejected", tc.env)
 			}
 		})
 	}

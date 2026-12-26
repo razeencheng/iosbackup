@@ -67,6 +67,10 @@ func (s *Store) saveTransaction(tx transaction) error {
 	return s.writeJSON(filepath.Join("transactions", tx.ID+".json"), tx)
 }
 func (s *Store) NewWork(jobID string) (Work, error) {
+	return s.newWork(jobID, false)
+}
+
+func (s *Store) newWork(jobID string, probeOnly bool) (Work, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.mu.Lock()
@@ -83,6 +87,13 @@ func (s *Store) NewWork(jobID string) (Work, error) {
 	}
 	tx := transaction{Schema: 1, ID: id, StoreID: s.identity.ID, JobID: jobID, Phase: "work"}
 	if err = s.saveTransaction(tx); err != nil {
+		// 可选的预热探测仅在明确确认事务文件未发布（Lstat 返回 ENOENT）且失败为 EACCES/EPERM/EROFS 时，
+		// 才跳过 uncertainError；若 rename 已成功但父目录 Sync 失败，事务文件已落盘，仍须按事务契约标为 ErrUncertain。
+		if probeOnly && isPermissionOrReadOnlyErr(err) {
+			if _, statErr := s.root.Lstat(filepath.Join("transactions", id+".json")); errors.Is(statErr, os.ErrNotExist) {
+				return Work{}, err
+			}
+		}
 		return Work{}, s.uncertainError(err)
 	}
 	if err = s.root.Mkdir(filepath.Join("work", id), 0700); err != nil {
@@ -95,13 +106,45 @@ func (s *Store) NewWork(jobID string) (Work, error) {
 	return Work{ID: id, Parent: parent, Directory: filepath.Join(parent, s.identity.UDID)}, nil
 }
 
+func isPermissionOrReadOnlyErr(err error) bool {
+	return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EROFS)
+}
+
+// probeWritableForClone 在创建写事务前对 transactions 与 work 目录执行非破坏性写权限探测，
+// 遇 EACCES/EROFS 直接返回错误而不触发 s.uncertainError。
+func (s *Store) probeWritableForClone() error {
+	s.opMu.RLock()
+	defer s.opMu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkReady(); err != nil {
+		return err
+	}
+	for _, sub := range []string{"transactions", "work"} {
+		info, err := s.root.Lstat(sub)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return ErrUnsafe
+		}
+		if err := probeDirWritable(filepath.Join(s.path, sub)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ProbeClone 在独立事务 work/<id> 内检测目标库所在卷是否支持安全 Reflink 克隆。
 // 全程受 transactions/<id>.json 跟踪，任意时刻崩溃或降级回 v1.6.1 均可由 Recover + reclaimHistoryWork 自动清理，绝不留下未跟踪文件。
 func (s *Store) ProbeClone(ctx context.Context) (supported bool, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	work, err := s.NewWork("warm-probe")
+	if err := s.probeWritableForClone(); err != nil {
+		return false, err
+	}
+	work, err := s.newWork("warm-probe", true)
 	if err != nil {
 		return false, err
 	}

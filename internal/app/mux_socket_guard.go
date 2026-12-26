@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	defaultUSBBusPath           = "/dev/bus/usb"
 	defaultUSBMuxdSocketPath    = "/var/run/usbmuxd"
 	defaultUSBMuxdPIDFilePath   = "/var/run/usbmuxd.pid"
 	connectionErrSocketOccupied = "socket_occupied"
@@ -23,6 +24,31 @@ const (
 
 var errUSBMuxSocketOccupied = errors.New("usb connection socket is occupied by an external mount or daemon")
 var errUSBMuxdStopping = errors.New("previous bundled usbmuxd instance is still stopping")
+var errUSBDisabled = fmt.Errorf("%w: local USB mode is disabled", errConnectionUnavailable)
+
+// resolveEffectiveUSBMode 在进程启动期一次性固化不可变有效 USB 模式。
+// auto 模式严禁隐式切入 external：仅探测 /dev/bus/usb 目录（存在 → local，不存在 → disabled）。
+func resolveEffectiveUSBMode(mode string, stat func(string) (os.FileInfo, error)) string {
+	switch mode {
+	case usbModeLocal, usbModeExternal, usbModeDisabled:
+		return mode
+	default:
+		if stat == nil {
+			stat = os.Stat
+		}
+		if info, err := stat(defaultUSBBusPath); err == nil && info.IsDir() {
+			return usbModeLocal
+		}
+		return usbModeDisabled
+	}
+}
+
+func (app *application) effectiveUSBMode() string {
+	if app == nil || app.usbMode == "" {
+		return usbModeLocal
+	}
+	return app.usbMode
+}
 
 type usbSocketConflictKind string
 
@@ -51,6 +77,13 @@ func (app *application) usbMuxSocketPath() string {
 	return defaultUSBMuxdSocketPath
 }
 
+func (app *application) usbMuxEUID() int {
+	if app != nil && app.usbEUID != nil {
+		return app.usbEUID()
+	}
+	return os.Geteuid()
+}
+
 func (app *application) usbMuxPIDFile(socketPath string) string {
 	if app.usbPIDFilePath != "" {
 		return app.usbPIDFilePath
@@ -59,6 +92,20 @@ func (app *application) usbMuxPIDFile(socketPath string) string {
 		return defaultUSBMuxdPIDFilePath
 	}
 	return filepath.Join(filepath.Dir(socketPath), "usbmuxd.pid")
+}
+
+// usbMuxPrivatePIDFile 返回按当前 EUID 隔离的非 sticky 私有 pidfile 路径：
+// 默认为 /var/run/iosbk-usb-<euid>/usbmuxd.pid，彻底规避固定单目录在非 tmpfs /var/run 上
+// 10001 <-> 0:0 回滚切换时因属主冲突导致自锁。
+func (app *application) usbMuxPrivatePIDFile(socketPath string) string {
+	if app.usbPrivatePIDFilePath != "" {
+		return app.usbPrivatePIDFilePath
+	}
+	baseDir := filepath.Dir(socketPath)
+	if socketPath == defaultUSBMuxdSocketPath {
+		baseDir = dirRun
+	}
+	return filepath.Join(baseDir, fmt.Sprintf("iosbk-usb-%d", app.usbMuxEUID()), "usbmuxd.pid")
 }
 
 func (app *application) readUSBMountInfo() ([]byte, error) {
@@ -72,9 +119,15 @@ func (app *application) readUSBMountInfo() ([]byte, error) {
 }
 
 func (app *application) shouldGuardUSBMuxSocket() bool {
-	return app.usbSocketGuard != nil || app.muxProcFactory == nil || app.usbSocketPath != "" || app.usbPIDFilePath != "" || app.readMountInfo != nil
+	return app.usbSocketGuard != nil || app.muxProcFactory == nil || app.usbSocketPath != "" || app.usbPIDFilePath != "" || app.usbPrivatePIDFilePath != "" || app.readMountInfo != nil
 }
 
+// probeUSBMuxSocket 是三合一只读探针的唯一收敛入口（被 muxd.go 三处调用点共享）：
+//  1. 探测目标 socket（默认 /var/run/usbmuxd）；
+//  2. 只读探测默认宿主 pidfile（/var/run/usbmuxd.pid，传 ownChildPID=0）；
+//  3. 只读探测当前 EUID 私有 pidfile（/var/run/iosbk-usb-<euid>/usbmuxd.pid，传真实 ownChildPID）。
+//
+// 任一路命中冲突或自有旧进程仍在退出，均置 RemoveStale=false，绝不触碰磁盘。
 func (app *application) probeUSBMuxSocket(ctx context.Context) (string, usbSocketProbeResult, []byte) {
 	socketPath := app.usbMuxSocketPath()
 	if app.usbSocketGuard != nil {
@@ -90,8 +143,9 @@ func (app *application) probeUSBMuxSocket(ctx context.Context) (string, usbSocke
 	app.mu.RLock()
 	ownChildPID := app.usbMuxChildPID
 	app.mu.RUnlock()
-	pidPath := app.usbMuxPIDFile(socketPath)
-	return socketPath, inspectUSBMuxdSocketAndPID(ctx, socketPath, pidPath, mountinfo, ownChildPID), mountinfo
+	defaultPIDPath := app.usbMuxPIDFile(socketPath)
+	privatePIDPath := app.usbMuxPrivatePIDFile(socketPath)
+	return socketPath, inspectUSBMuxdSocketAndPIDs(ctx, socketPath, defaultPIDPath, privatePIDPath, mountinfo, ownChildPID, app.usbMuxEUID()), mountinfo
 }
 
 // isExactMountPoint 检查 mountinfo 中是否存在与 target 精确匹配的挂载点，
@@ -263,7 +317,44 @@ func inspectUSBMuxdPIDFile(pidPath string, mountinfo []byte, ownChildPID int) us
 	return usbSocketProbeResult{}
 }
 
-// inspectUSBMuxdSocketAndPID 联合检查 socket 路径与 pidfile 锁状态；
+// inspectUSBMuxdPrivatePIDDir 只读检查私有 EUID pidfile 子目录（若已存在）：
+// 拒绝符号链接、非目录、sticky 目录或异主预建目录。
+func inspectUSBMuxdPrivatePIDDir(dir string, euid int) usbSocketProbeResult {
+	if dir == "" {
+		return usbSocketProbeResult{}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return usbSocketProbeResult{}
+		}
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictInspectFailed,
+			Detail:   fmt.Sprintf("lstat private pid dir failed: %v", err),
+		}
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictUnexpectedType,
+			Detail:   fmt.Sprintf("private pid dir %s is not a regular directory", dir),
+		}
+	}
+	if info.Mode()&os.ModeSticky != 0 {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictUnexpectedType,
+			Detail:   fmt.Sprintf("private pid dir %s must not have sticky bit set", dir),
+		}
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != euid {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictInspectFailed,
+			Detail:   fmt.Sprintf("private pid dir %s owned by uid %d, expected euid %d", dir, st.Uid, euid),
+		}
+	}
+	return usbSocketProbeResult{}
+}
+
+// inspectUSBMuxdSocketAndPID 联合检查 socket 路径与单个 pidfile 锁状态；
 // 即使 socket 返回 ECONNREFUSED，只要 pidfile 被外部进程持锁或异常，也绝不允许清理任何文件。
 func inspectUSBMuxdSocketAndPID(ctx context.Context, socketPath, pidPath string, mountinfo []byte, ownChildPID int) usbSocketProbeResult {
 	sockProbe := inspectUSBMuxdSocket(ctx, socketPath, mountinfo)
@@ -274,6 +365,44 @@ func inspectUSBMuxdSocketAndPID(ctx context.Context, socketPath, pidPath string,
 	if pidProbe.OwnProcessStopping || pidProbe.Conflict != usbSocketConflictNone {
 		pidProbe.RemoveStale = false
 		return pidProbe
+	}
+	return sockProbe
+}
+
+// inspectUSBMuxdSocketAndPIDs 执行三合一只读探针：
+// 1) 目标 socket；2) 默认宿主 pidfile（ownChildPID=0）；3) EUID 私有 pidfile（真实 ownChildPID）。
+func inspectUSBMuxdSocketAndPIDs(ctx context.Context, socketPath, defaultPIDPath, privatePIDPath string, mountinfo []byte, ownChildPID, euid int) usbSocketProbeResult {
+	sockProbe := inspectUSBMuxdSocket(ctx, socketPath, mountinfo)
+	if sockProbe.Conflict != usbSocketConflictNone {
+		return sockProbe
+	}
+	cleanDefault := ""
+	if defaultPIDPath != "" {
+		cleanDefault = filepath.Clean(defaultPIDPath)
+	}
+	cleanPrivate := ""
+	if privatePIDPath != "" {
+		cleanPrivate = filepath.Clean(privatePIDPath)
+	}
+	if cleanDefault != "" && cleanDefault != cleanPrivate {
+		// 内置 usbmuxd 仅使用 EUID 私有 pidfile，默认 /var/run/usbmuxd.pid 上任何持锁均视为宿主进程。
+		defaultProbe := inspectUSBMuxdPIDFile(cleanDefault, mountinfo, 0)
+		if defaultProbe.OwnProcessStopping || defaultProbe.Conflict != usbSocketConflictNone {
+			defaultProbe.RemoveStale = false
+			return defaultProbe
+		}
+	}
+	if cleanPrivate != "" {
+		dirProbe := inspectUSBMuxdPrivatePIDDir(filepath.Dir(cleanPrivate), euid)
+		if dirProbe.Conflict != usbSocketConflictNone {
+			dirProbe.RemoveStale = false
+			return dirProbe
+		}
+		privateProbe := inspectUSBMuxdPIDFile(cleanPrivate, mountinfo, ownChildPID)
+		if privateProbe.OwnProcessStopping || privateProbe.Conflict != usbSocketConflictNone {
+			privateProbe.RemoveStale = false
+			return privateProbe
+		}
 	}
 	return sockProbe
 }
@@ -355,7 +484,7 @@ func (app *application) prepareUSBMuxDWithProbe(ctx context.Context, socketPath 
 	parentDir := filepath.Dir(socketPath)
 	if socketPath == defaultUSBMuxdSocketPath {
 		parentDir = dirRun
-		if err := os.MkdirAll(dirLockdown, 0755); err != nil {
+		if err := os.MkdirAll(dirLockdown, 0700); err != nil {
 			app.addWarnLog("SYSTEM", fmt.Sprintf("event=usb.lockdown_dir_prepare_failed error=%v", err))
 		}
 	}
@@ -373,6 +502,14 @@ func (app *application) prepareUSBMuxDWithProbe(ctx context.Context, socketPath 
 		return usbSocketProbeResult{
 			Conflict: usbSocketConflictInspectFailed,
 			Detail:   detail,
+		}, errUSBMuxSocketOccupied
+	}
+
+	privatePIDDir := filepath.Dir(app.usbMuxPrivatePIDFile(socketPath))
+	if err := prepareUSBMuxPrivatePIDDir(privatePIDDir, app.usbMuxEUID()); err != nil {
+		return usbSocketProbeResult{
+			Conflict: usbSocketConflictInspectFailed,
+			Detail:   fmt.Sprintf("prepare private pid dir failed: %v", err),
 		}, errUSBMuxSocketOccupied
 	}
 
@@ -410,6 +547,49 @@ func (app *application) prepareUSBMuxDWithProbe(ctx context.Context, socketPath 
 		}
 	}
 
-	// 不删除 /var/run/usbmuxd.pid（由 usbmuxd 自身经 POSIX fcntl 实例锁管理，避免破坏已有锁的 inode）。
+	// 不删除 /var/run/usbmuxd.pid 或私有 pidfile（由 usbmuxd 自身经 POSIX fcntl 实例锁管理，避免破坏已有锁的 inode）。
 	return usbSocketProbeResult{}, nil
+}
+
+// prepareUSBMuxPrivatePIDDir 确保 EUID 隔离的 pidfile 子目录存在且严格为非 sticky 0700、属主匹配当前 EUID。
+func prepareUSBMuxPrivatePIDDir(dir string, euid int) error {
+	dir = filepath.Clean(dir)
+	if !filepath.IsAbs(dir) || dir == string(filepath.Separator) {
+		return fmt.Errorf("private pid dir must be a dedicated absolute path: %q", dir)
+	}
+	if info, err := os.Lstat(dir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("private pid dir %s is not a regular directory", dir)
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	} else {
+		return err
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("private pid dir %s is not a directory", dir)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != euid {
+		return fmt.Errorf("private pid dir %s owned by uid %d, expected euid %d", dir, st.Uid, euid)
+	}
+	if info.Mode()&os.ModeSticky != 0 {
+		return fmt.Errorf("private pid dir %s must not have sticky bit set", dir)
+	}
+	if info.Mode().Perm() != 0o700 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		if err := f.Chmod(0o700); err != nil {
+			return err
+		}
+	}
+	return nil
 }

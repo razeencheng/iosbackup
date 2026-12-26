@@ -40,7 +40,7 @@ func (app *application) remoteBridgeSocketPath() string {
 	if app.remoteSocketPath != "" {
 		return app.remoteSocketPath
 	}
-	return filepath.Join(dirRun, "usbmuxd-remote")
+	return filepath.Join(os.TempDir(), "iosbk-remote", "usbmuxd-remote")
 }
 
 func (app *application) remoteIdeviceEnvVars() []string {

@@ -106,6 +106,15 @@ func netmuxdEnvVars() []string {
 	}
 }
 
+// usbIdeviceEnvVars 返回 USB 通道设备命令需注入的环境变量：
+// external 模式显式指向已校验的 IOSBK_EXTERNAL_USBMUXD_SOCKET；local 模式使用默认 socket。
+func (app *application) usbIdeviceEnvVars() []string {
+	if app != nil && app.effectiveUSBMode() == usbModeExternal && app.runtimeConfig.ExternalUSBMuxdSocket != "" {
+		return []string{"USBMUXD_SOCKET_ADDRESS=UNIX:" + app.runtimeConfig.ExternalUSBMuxdSocket}
+	}
+	return nil
+}
+
 // runIdeviceCmd 是所有 idevice* 命令的统一调用入口。
 //
 //   - ctx：父 context（长命令直接使用；短命令内部追加 timeout）
@@ -136,6 +145,9 @@ func (app *application) deviceUsesUSBMuxd(d *device) bool {
 func (app *application) usbMuxBlockError(d *device) error {
 	if !app.deviceUsesUSBMuxd(d) {
 		return nil
+	}
+	if app.effectiveUSBMode() == usbModeDisabled {
+		return errUSBDisabled
 	}
 	app.mu.RLock()
 	conflict := app.usbMuxConflict
@@ -213,14 +225,15 @@ func (app *application) ideviceCommand(ctx context.Context, kind cmdKind, device
 	args = append(args, extraArgs...)
 
 	// 构造环境变量（一律 cmd.Env，禁用 os.Setenv 全局注入）；
-	// 统一剥离父进程继承的 socket/OpenSSL 覆盖与备份诊断开关，确保三通道严格隔离。
+	// 统一剥离父进程继承的 socket/OpenSSL 覆盖与备份诊断开关，确保三通道互斥隔离。
 	env := baseSubprocessEnv()
-	if isNetwork {
-		env = append(env, netmuxdEnvVars()...)
-	}
-	// 远端 USB 设备：指向 remote-mux-bridge 伪 socket（优先级高于网络分支，互斥）。
-	if device != nil && device.remoteConnection {
+	switch {
+	case device != nil && device.remoteConnection:
 		env = append(env, app.remoteIdeviceEnvVars()...)
+	case isNetwork:
+		env = append(env, netmuxdEnvVars()...)
+	default:
+		env = append(env, app.usbIdeviceEnvVars()...)
 	}
 	env = append(env, extraEnv...) // 密码等敏感值仅经 env
 
@@ -903,12 +916,15 @@ func waitForDialReadyContext(parent context.Context, network, addr string, timeo
 
 // usbmuxdArgs 返回官方 libimobiledevice/usbmuxd 的启动参数。
 // 锁定上游 78a75a31 默认前台运行并输出到 stderr（不传 -f/-b/-U）；传入 -p（--no-preflight）
-// 交由 Go 统一完成热插拔单飞配对闭环；仅在显式 DEBUG 诊断模式下附加 -v。
+// 交由 Go 统一完成热插拔单飞配对闭环，传入 -P 使用当前 EUID 隔离的非 sticky 私有 pidfile 目录
+// （/var/run/iosbk-usb-<euid>/usbmuxd.pid）；Tier 1 本地 USB 容器需 device_cgroup_rules: ["c 189:* rw"]
+// 并保留 /run/udev:ro；仅在显式 DEBUG 诊断模式下附加 -v。
 func (app *application) usbmuxdArgs() []string {
+	args := []string{"-p", "-P", app.usbMuxPrivatePIDFile(app.usbMuxSocketPath())}
 	if app.runtimeConfig.USBMuxdVerbose {
-		return []string{"-p", "-v"}
+		args = append(args, "-v")
 	}
-	return []string{"-p"}
+	return args
 }
 
 // StartUSBMuxD 启动 usbmuxd 守护进程（单 goroutine 监督，意外退出自动重启）。
@@ -922,6 +938,14 @@ func (app *application) StartUSBMuxD() error {
 func (app *application) startUSBMuxDLocked() error {
 	if err := app.rootCtx.Err(); err != nil {
 		return err
+	}
+	switch app.effectiveUSBMode() {
+	case usbModeDisabled:
+		app.addInfoLog("SYSTEM", "event=usb.disabled mode=disabled action=skip_bundled_usbmuxd")
+		return nil
+	case usbModeExternal:
+		app.addInfoLog("SYSTEM", fmt.Sprintf("event=usb.external_mode socket=%s action=skip_bundled_usbmuxd", app.runtimeConfig.ExternalUSBMuxdSocket))
+		return nil
 	}
 	if app.usbMuxState == muxRunning || app.usbMuxState == muxStarting {
 		return nil

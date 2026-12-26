@@ -426,16 +426,53 @@ func TestDockerBuildUsesOfficialUSBMuxdWithPrivateLockdownPatchAndRuntimeVerify(
 		"./autogen.sh --enable-option-checking=fatal --without-systemd --without-udev --without-preflight",
 		"LD_LIBRARY_PATH=/usr/local/lib /build/iosbk-tools/usbmuxd_conf_test",
 		"rm -f /usr/local/lib/libplist++-2.0.so*",
+		"chmod 0700 /final/configs /final/var/lib/lockdown",
+		"chmod 1777 /final/var/run /final/tmp",
+		"iosbackup:x:10001:10001:iosbackup:/nonexistent:/sbin/nologin",
+		"iosbackup:x:10001:",
+		`ENV HOME="/nonexistent"`,
+		`ENV TMPDIR="/tmp"`,
+		`ENV SQLITE_TMPDIR="/tmp"`,
 		"FROM final-prep AS runtime-verify",
 		"COPY --from=runtime-verify /final/ /",
 		"cmp -s COPYING.GPLv3 /build/licenses/GPL-3.0.txt",
 		"chroot /final /usr/local/bin/usbmuxd -V",
 		"chroot /final /usr/local/bin/usbmuxd -p -V",
+		"chroot --userspec=10001:10001 /final /app/iosbackup --version",
+		"chroot --userspec=10001:10001 /final /usr/local/bin/usbmuxd -p -P /tmp/verify-usbmuxd.pid -V",
+		"FROM runtime AS nonroot",
+		"USER 10001:10001",
+		"FROM go-builder AS index-test-builder",
+		"FROM runtime AS index-tools-test",
+		"FROM runtime AS final",
 		"libgeneral.so", "libplist++-2.0.so", "libstdc++.so.6",
 	} {
 		if !strings.Contains(dockerfile, marker) {
-			t.Fatalf("Dockerfile missing official usbmuxd / runtime-verify marker %q", marker)
+			t.Fatalf("Dockerfile missing official usbmuxd / runtime-verify / nonroot marker %q", marker)
 		}
+	}
+	for _, line := range strings.Split(dockerfile, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || strings.Contains(trimmed, "test ! -e /final/backup") {
+			continue
+		}
+		if strings.Contains(trimmed, "/final/backup ") || strings.HasSuffix(trimmed, "/final/backup") || strings.Contains(trimmed, "/final/backup\\") {
+			t.Fatalf("Dockerfile must not create unused /final/backup directory: %s", trimmed)
+		}
+	}
+	nonrootIdx := strings.Index(dockerfile, "FROM runtime AS nonroot")
+	finalIdx := strings.Index(dockerfile, "FROM runtime AS final")
+	if nonrootIdx < 0 || finalIdx < 0 || nonrootIdx >= finalIdx {
+		t.Fatalf("Dockerfile must place nonroot target before default final target (nonroot=%d final=%d)", nonrootIdx, finalIdx)
+	}
+	lastFrom := -1
+	for _, line := range strings.Split(dockerfile, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "FROM ") {
+			lastFrom = strings.Index(dockerfile, line)
+		}
+	}
+	if lastFrom != finalIdx {
+		t.Fatalf("default final target must remain the last stage in Dockerfile")
 	}
 	for _, forbidden := range []string{"usbmuxd2", "USBMUXD2_REF", "LIBGENERAL_REF", "libgeneral.git", "tihmstar"} {
 		if strings.Contains(dockerfile, forbidden) {

@@ -627,19 +627,21 @@ func (app *application) handleOnboarding(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	data := struct {
-		Locale    string
-		Timezone  string
-		CSRFToken string
-		Version   string
-		Commit    string
-		SourceURL string
+		Locale           string
+		Timezone         string
+		CSRFToken        string
+		Version          string
+		Commit           string
+		SourceURL        string
+		ConnectorEnabled bool
 	}{
-		Locale:    i18n.ResolveRequest(r),
-		Timezone:  app.deploymentLocation().String(),
-		CSRFToken: app.csrfManager.Token(),
-		Version:   buildinfo.Version,
-		Commit:    buildinfo.Commit,
-		SourceURL: buildinfo.SourceURL,
+		Locale:           i18n.ResolveRequest(r),
+		Timezone:         app.deploymentLocation().String(),
+		CSRFToken:        app.csrfManager.Token(),
+		Version:          buildinfo.Version,
+		Commit:           buildinfo.Commit,
+		SourceURL:        buildinfo.SourceURL,
+		ConnectorEnabled: app.remoteBridgeEnabled(),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := app.onboardingTemplate.Execute(w, data); err != nil {
