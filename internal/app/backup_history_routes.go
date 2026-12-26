@@ -538,6 +538,7 @@ func (app *application) acquireHistoryMutation(udid string) (func(), error) {
 		}
 		app.afterBackupIndexWrite(manager, lease, false)
 		app.broadcastStatus()
+		app.warmController().wakeIfPending()
 	}, nil
 }
 func (app *application) handleBackupPoint(w http.ResponseWriter, r *http.Request) {

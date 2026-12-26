@@ -55,6 +55,7 @@ func (app *application) acquireDeviceOp(udid string) (device *device, dir string
 		delete(app.backupInProgress, udid)
 		app.mu.Unlock()
 		app.wakeBackupIndex()
+		app.warmController().wakeIfPending()
 	}
 	return &devCopy, dir, release, nil
 }

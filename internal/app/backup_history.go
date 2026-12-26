@@ -263,6 +263,15 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	if !safeBackupRoot(root) {
 		return nil, backupstore.ErrUnsafe
 	}
+	// 所有后续路径（含稳态封存 saveDevice 与关闭历史后的当前写入状态更新）都会写入配置卷；
+	// 先校验配置卷最低事务余量并在不足时驱逐可丢弃热副本，避免后续 saveDevice 遭遇 ENOSPC 将全局存储标为 ErrUncertain。
+	keepWarmForConfig := job.udid
+	if !policy.Enabled || job.request.Mode == "full" || st.Phase != "active" || st.Root != root {
+		keepWarmForConfig = ""
+	}
+	if !app.ensureWritableHeadroomBeforePersist(ctx, keepWarmForConfig, true, app.paths.ConfigsRoot) {
+		return nil, backupstore.ErrCapacity
+	}
 	if !policy.Enabled {
 		if st.Phase != "disabled" || st.Root != root {
 			st, err = app.disableBackupHistory(ctx, job, root, st)
@@ -318,18 +327,13 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 			return nil, err
 		}
 	}
-	// 稳态活跃设备在根目录、保留数和迁移状态均未变化时无需在容量核查/GC 之前重复写盘 history-stores.json；
-	// 仅当确实需要建库或持久化状态变更时才先做持久化前容量保护并驱逐可丢弃热副本。
-	needsCreate := st.StoreID == "" || st.Root != root
-	if !needsCreate {
-		if _, sErr := m.store(st.StoreID); sErr != nil {
-			needsCreate = true
-		}
-	}
-	needsPersist := needsCreate || st.EpochID == "" || st.Phase != "active" || !st.MigrationDone || st.Count != policy.Count
+	// 稳态活跃设备在规范化目标路径、保留数和迁移状态均未变化时无需在容量核查/GC 之前重复写盘 history-stores.json；
+	// 必须按 EvalSymlinks 解析后的规范路径核对已登记 Store，避免根目录符号链接切换后静默写回旧库。
+	needsCreate := !m.matchesStoreRoot(st.StoreID, job.udid, root)
+	needsPersist := needsCreate || st.EpochID == "" || st.Phase != "active" || !st.MigrationDone || st.Root != root || st.Count != policy.Count
 	if needsPersist {
 		keepUDID := job.udid
-		if job.request.Mode == "full" || st.Phase != "active" || st.Root != root {
+		if job.request.Mode == "full" || st.Phase != "active" || st.Root != root || needsCreate {
 			keepUDID = ""
 		}
 		if !app.ensureWritableHeadroomBeforePersist(ctx, keepUDID, true, root, app.paths.ConfigsRoot) {
@@ -488,25 +492,26 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 	return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true, forceFull: baseline == ""}, nil
 }
 
-// ensureWritableHeadroomBeforePersist 在执行首次持久化写入（saveDevice / NewWork）前，
-// 检查目标卷最低可写余量并在不足时优先驱逐可丢弃的热工作副本，防止满盘写入将存储标为 ErrUncertain。
+const (
+	transactionMinFreeBytes  uint64 = 16 << 20
+	transactionMinFreeInodes uint64 = 33
+)
+
+// ensureWritableHeadroomBeforePersist 在执行持久化事务写入（saveDevice / NewWork / Freeze / GC）前，
+// 仅按实际事务最低可写余量（16 MiB / 33 inodes，与 GC 延后和预热门槛 IOSBK_MIN_FREE_BYTES 分离）检查目标卷，
+// 不足时优先驱逐可丢弃的热工作副本，防止满盘写入将存储标为 ErrUncertain，同时不阻断低空间下缩减保留或恢复。
 func (app *application) ensureWritableHeadroomBeforePersist(ctx context.Context, keepUDID string, evictSelfIfStillLow bool, paths ...string) bool {
 	capFn := preBackupStorageCapacity
 	if capFn == nil {
 		capFn = backupstore.StorageCapacity
 	}
-	minBytes := uint64(16 << 20)
-	if app.runtimeConfig.MinFreeBytes > minBytes {
-		minBytes = app.runtimeConfig.MinFreeBytes
-	}
-	const minInodes uint64 = 33
 	allOK := func() bool {
 		for _, p := range paths {
 			if p == "" {
 				continue
 			}
 			c, err := capFn(p)
-			if err != nil || !c.BytesKnown || c.Bytes < minBytes || (c.InodesKnown && c.Inodes < minInodes) {
+			if err != nil || !c.BytesKnown || c.Bytes < transactionMinFreeBytes || (c.InodesKnown && c.Inodes < transactionMinFreeInodes) {
 				return false
 			}
 		}
@@ -535,7 +540,7 @@ func (app *application) ensureWritableHeadroomBeforePersist(ctx context.Context,
 	return false
 }
 
-// ensureWarmClaimCapacity 在热工作副本 O(1) 认领前复核最低可写字节与 inode 事务余量，
+// ensureWarmClaimCapacity 在热工作副本 O(1) 认领前复核最低可写字节与 inode 事务余量（与冷准备一致的 16 MiB / 33 inodes），
 // 防止空间已耗尽或字节余量无法验证时跳过冷准备门禁直接进入手机传输；不足时优先驱逐其他设备热副本并补跑延后 GC。
 func (app *application) ensureWarmClaimCapacity(ctx context.Context, m *backupStorage, udid, storeID string, st historyDeviceState, gen backupstore.Generation, gcDeferred bool) error {
 	storePath, ok := m.storePath(storeID)
@@ -546,20 +551,15 @@ func (app *application) ensureWarmClaimCapacity(ctx context.Context, m *backupSt
 	if capFn == nil {
 		capFn = backupstore.StorageCapacity
 	}
-	minBytes := uint64(16 << 20)
-	if app.runtimeConfig.MinFreeBytes > minBytes {
-		minBytes = app.runtimeConfig.MinFreeBytes
-	}
-	const minInodes uint64 = 33
 	sufficient := func() (bool, error) {
 		c, err := capFn(storePath)
 		if err != nil {
 			return false, err
 		}
-		if !c.BytesKnown || c.Bytes < minBytes {
+		if !c.BytesKnown || c.Bytes < transactionMinFreeBytes {
 			return false, nil
 		}
-		if c.InodesKnown && c.Inodes < minInodes {
+		if c.InodesKnown && c.Inodes < transactionMinFreeInodes {
 			return false, nil
 		}
 		return true, nil
@@ -627,10 +627,22 @@ var prepareBackupHistoryFrom = func(m *backupStorage, ctx context.Context, id, j
 }
 
 func (limit plistReadLimit) historyBaselineMetadata(ctx context.Context, store *backupstore.Store, p backupstore.Point, g backupstore.Generation) bool {
+	return limit.historyBaselineMetadataWithLease(ctx, store, p, g, false)
+}
+
+func (limit plistReadLimit) historyBaselineMetadataWithLease(ctx context.Context, store *backupstore.Store, p backupstore.Point, g backupstore.Generation, preemptible bool) bool {
 	if !sameBackupGeneration(p.Generation, g) {
 		return false
 	}
-	lease, err := store.Acquire(p.ID)
+	var (
+		lease *backupstore.Lease
+		err   error
+	)
+	if preemptible {
+		lease, err = store.AcquirePreemptible(p.ID)
+	} else {
+		lease, err = store.Acquire(p.ID)
+	}
 	if err != nil {
 		return false
 	}
@@ -772,6 +784,14 @@ func (app *application) collectBackupHistoryResult(ctx context.Context, udid str
 			deferred = deferred || reason == "in_use"
 		}
 		if len(plan.Delete) > 0 {
+			if snap, sErr := store.ReadSnapshot(); sErr == nil {
+				if storePath, ok := app.backupStorage.storePath(snap.StoreID); ok {
+					// 同步 GC 需先落盘 recycle-intent 事务；空间已耗尽时先驱逐可丢弃热副本，避免 ENOSPC 将健康库标为 ErrUncertain。
+					if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, storePath) {
+						return deferred, backupstore.ErrCapacity
+					}
+				}
+			}
 			releaseWarm, err := app.warmController().blockAndPreempt(ctx, udid)
 			if err != nil {
 				return deferred, err
@@ -797,10 +817,11 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 		return st, err
 	}
 	defer releaseAllWarm()
-	if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, root, app.paths.ConfigsRoot) {
+	m := app.backupStorage
+	checkPaths := append([]string{root, app.paths.ConfigsRoot}, m.deviceStorePaths(job.udid)...)
+	if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, checkPaths...) {
 		return st, backupstore.ErrCapacity
 	}
-	m := app.backupStorage
 	if st.Phase != "disabling" {
 		st.TransitionSource = "normal"
 		if st.Phase == "enabling" && !st.MigrationDone && st.LatestPoint == "" && st.WritableID == "" {

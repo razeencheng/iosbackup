@@ -184,6 +184,7 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 			app.mu.Lock()
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
+			app.warmController().wakeIfPending()
 		}
 	}()
 
@@ -207,6 +208,9 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 			delete(app.backupInProgress, udid)
 		}
 		app.mu.Unlock()
+		if !accepted {
+			app.warmController().wakeIfPending()
+		}
 	}()
 	if app.connectionClosed || (app.rootCtx != nil && app.rootCtx.Err() != nil) {
 		return nil, errConnectionUnavailable

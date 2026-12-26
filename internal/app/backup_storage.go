@@ -384,6 +384,40 @@ func (m *backupStorage) create(ctx context.Context, backupRoot, udid string) (st
 	m.stores[id] = store
 	return id, nil
 }
+func (m *backupStorage) matchesStoreRoot(storeID, udid, dir string) bool {
+	if storeID == "" || udid == "" || dir == "" {
+		return false
+	}
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	want := filepath.Join(canonical, ".iosbackup-history", "v1", udid)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.uncertain || m.unavailable[storeID] != nil || m.stores[storeID] == nil {
+		return false
+	}
+	for _, loc := range m.locations.Stores {
+		if loc.ID == storeID && loc.UDID == udid {
+			return loc.Path == want
+		}
+	}
+	return false
+}
+
+func (m *backupStorage) deviceStorePaths(udid string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var paths []string
+	for _, loc := range m.locations.Stores {
+		if loc.UDID == udid && loc.Path != "" && m.stores[loc.ID] != nil && m.unavailable[loc.ID] == nil {
+			paths = append(paths, loc.Path)
+		}
+	}
+	return paths
+}
+
 func (m *backupStorage) prepare(ctx context.Context, id, job, baseline string, options backupstore.CopyOptions) (backupstore.Work, backupstore.CopyReport, error) {
 	return m.prepareFrom(ctx, id, job, id, baseline, options)
 }
@@ -447,20 +481,17 @@ func (m *backupStorage) prepareFromWithPreemptibleLease(ctx context.Context, id,
 		}
 		defer source.Close()
 	}
-	// 在持久化创建 transactions/<id>.json 和 work/<id> 前先校验最低事务余量，
-	// 防止满盘/零 inode 时 NewWork 遭遇 ENOSPC 将健康历史库标成 ErrUncertain。
+	// 在持久化创建 transactions/<id>.json 和 work/<id> 前先校验最低事务余量（仅按 16 MiB / 33 inodes），
+	// 防止满盘/零 inode 时 NewWork 遭遇 ENOSPC 将健康历史库标成 ErrUncertain，同时不把预热或 GC 延后门槛误加到事务创建上。
 	if storePath, ok := m.storePath(id); ok {
 		capFn := options.Capacity
 		if capFn == nil {
 			capFn = backupstore.StorageCapacity
 		}
-		minBytes := options.ReserveBytes
-		if minBytes == 0 {
-			minBytes = 16 << 20
-		}
+		const minTxBytes uint64 = 16 << 20
 		if capInfo, capErr := capFn(storePath); capErr != nil {
 			return backupstore.Work{}, report, capErr
-		} else if (capInfo.BytesKnown && capInfo.Bytes < minBytes) || (capInfo.InodesKnown && capInfo.Inodes < 33) {
+		} else if (capInfo.BytesKnown && capInfo.Bytes < minTxBytes) || (capInfo.InodesKnown && capInfo.Inodes < 33) {
 			return backupstore.Work{}, report, backupstore.ErrCapacity
 		}
 	}

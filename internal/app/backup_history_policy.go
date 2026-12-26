@@ -161,6 +161,7 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
 			app.broadcastStatus()
+			app.warmController().wakeIfPending()
 			return
 		}
 		manager := app.lockBackupIndexFinish()
@@ -174,6 +175,7 @@ func (app *application) prepareHistoryPolicyChange(ctx context.Context, udid str
 		}
 		app.afterBackupIndexWrite(manager, lease, false)
 		app.broadcastStatus()
+		app.warmController().wakeIfPending()
 	}
 	defer func() {
 		if retErr != nil {

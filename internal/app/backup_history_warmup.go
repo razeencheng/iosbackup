@@ -554,7 +554,7 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 	if err != nil || !genState.compatibleBaseline(point, true) {
 		return
 	}
-	if !app.plistLimit().historyBaselineMetadata(runCtx, sourceStore, point, gen) {
+	if !app.plistLimit().historyBaselineMetadataWithLease(runCtx, sourceStore, point, gen, true) {
 		return
 	}
 

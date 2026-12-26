@@ -889,6 +889,7 @@ func (app *application) handleSaveConfig(w http.ResponseWriter, r *http.Request)
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
 			app.broadcastStatus()
+			app.warmController().wakeIfPending()
 		}()
 
 		releaseWarm, wErr := app.invalidateAndPreemptWarmWork(r.Context(), udid)

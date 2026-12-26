@@ -185,6 +185,7 @@ func (app *application) acquireLocalBackupOp(udid string, mutates ...bool) (stri
 			app.mu.Lock()
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
+			app.warmController().wakeIfPending()
 			return "", nil, wErr
 		}
 		// 占槽后复核待封存准入，杜绝预检与占槽间的并发备份竞态。
@@ -193,6 +194,7 @@ func (app *application) acquireLocalBackupOp(udid string, mutates ...bool) (stri
 			app.mu.Lock()
 			delete(app.backupInProgress, udid)
 			app.mu.Unlock()
+			app.warmController().wakeIfPending()
 			return "", nil, err
 		}
 	}
@@ -209,6 +211,7 @@ func (app *application) acquireLocalBackupOp(udid string, mutates ...bool) (stri
 			manager.mu.Unlock()
 		}
 		app.broadcastStatus()
+		app.warmController().wakeIfPending()
 	}
 	actualRoot, releaseSource, err := app.acquireHistoryRead(udid, root)
 	if err != nil {

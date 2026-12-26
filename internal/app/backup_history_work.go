@@ -316,6 +316,7 @@ func (app *application) schedulerSealingReady(udid string) bool {
 		app.mu.Lock()
 		delete(app.backupInProgress, udid)
 		app.mu.Unlock()
+		app.warmController().wakeIfPending()
 	}()
 	recCtx := app.rootCtx
 	if recCtx == nil {

@@ -1261,3 +1261,197 @@ func TestWarmWorkdirClaimRejectsUnknownBytesCapacity(t *testing.T) {
 		t.Fatalf("expected ErrCapacity when BytesKnown=false on warm claim, got %v", err)
 	}
 }
+
+func TestRound3SteadyStateConfigsVolUrgentGCSymlinkAndMinFreeSeparation(t *testing.T) {
+	oldCap := preBackupStorageCapacity
+	defer func() { preBackupStorageCapacity = oldCap }()
+	preBackupStorageCapacity = abundantWarmCapacity
+
+	t.Run("steady-state backup evicts warm workdir when configs volume is full", func(t *testing.T) {
+		preBackupStorageCapacity = abundantWarmCapacity
+		app := historyTestApp(t)
+		app.runtimeConfig.WarmWorkdirMode = "always"
+		app.warmCloneProbe = func(context.Context, *backupstore.Store) (bool, error) { return false, nil }
+
+		app.mu.Lock()
+		app.devices["DEV2"] = &device{UDID: "DEV2", Name: "Phone 2", IsOnline: true, BatteryLevel: 90, IsCharging: true, Connection: "USB"}
+		app.configs["DEV2"] = &backupConfig{
+			UDID: "DEV2", BackupDirectory: app.paths.BackupsRoot, History: backupstore.Policy{Enabled: true, Count: 2},
+		}
+		app.mu.Unlock()
+		for _, udid := range []string{"CONTROL", "DEV2"} {
+			target := udid
+			app.backupCommand = func(ctx context.Context, _ string, args ...string) *execCmd {
+				writeHistoryBackup(t, filepath.Join(args[len(args)-1], target), "finished", "v1")
+				return newExecCmd(ctx, "/bin/sh", "-c", "printf 'Backup Successful.\\n'")
+			}
+			job, err := app.beginBackupJob(udid, "", "", false, backupRequest{Mode: "auto"})
+			if err != nil || app.runBackupJob(job) != nil {
+				t.Fatalf("seed %s failed", udid)
+			}
+		}
+		app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
+		if _, ok := app.warmController().peekReady("CONTROL"); !ok {
+			t.Fatal("expected CONTROL warm workdir")
+		}
+
+		// ConfigsRoot appears full only while CONTROL warm workdir exists; backup data volume has 200 GiB free.
+		configsRoot := app.paths.ConfigsRoot
+		preBackupStorageCapacity = func(path string) (backupstore.Capacity, error) {
+			if path == configsRoot {
+				if _, hasWarm := app.warmController().peekReady("CONTROL"); hasWarm {
+					return backupstore.Capacity{Bytes: 1 << 20, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+				}
+			}
+			return backupstore.Capacity{Bytes: 200 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+		}
+		app.backupCommand = func(ctx context.Context, _ string, args ...string) *execCmd {
+			writeHistoryBackup(t, filepath.Join(args[len(args)-1], "DEV2"), "finished", "v2")
+			return newExecCmd(ctx, "/bin/sh", "-c", "printf 'Backup Successful.\\n'")
+		}
+		job, err := app.beginBackupJob("DEV2", "", "", false, backupRequest{Mode: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.runBackupJob(job); err != nil {
+			t.Fatalf("steady-state DEV2 backup should evict CONTROL warm on full ConfigsRoot and succeed: %v", err)
+		}
+		if _, stillHasWarm := app.warmController().peekReady("CONTROL"); stillHasWarm {
+			t.Fatal("CONTROL warm workdir should have been evicted to protect ConfigsRoot")
+		}
+	})
+
+	t.Run("IOSBK_MIN_FREE_BYTES does not block retention shrink or restore when tx headroom is sufficient", func(t *testing.T) {
+		preBackupStorageCapacity = abundantWarmCapacity
+		app := historyTestApp(t)
+		app.runtimeConfig.WarmWorkdirMode = "off"
+		app.runtimeConfig.MinFreeBytes = 20 << 30 // 20 GiB GC-defer/warm floor
+
+		app.mu.Lock()
+		app.configs["CONTROL"].History = backupstore.Policy{Enabled: true, Count: 3}
+		app.mu.Unlock()
+		for i := 1; i <= 3; i++ {
+			historyCommand(t, app, "finished", fmt.Sprintf("v%d", i), 0, nil)
+			job, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+			if err != nil || app.runBackupJob(job) != nil {
+				t.Fatalf("seed %d failed", i)
+			}
+		}
+
+		// Only 15 GiB free (< 20 GiB IOSBK_MIN_FREE_BYTES, >> 16 MiB tx floor): shrinking count 3->1 MUST succeed!
+		preBackupStorageCapacity = func(string) (backupstore.Capacity, error) {
+			return backupstore.Capacity{Bytes: 15 << 30, BytesKnown: true, Inodes: 500_000, InodesKnown: true}, nil
+		}
+		app.mu.Lock()
+		app.configs["CONTROL"].History = backupstore.Policy{Enabled: true, Count: 1}
+		app.configs["CONTROL"].HistoryPolicyPending = true
+		app.mu.Unlock()
+		job := &backupJob{
+			id:                "bkp-shrink-1",
+			udid:              "CONTROL",
+			ctx:               context.Background(),
+			config:            cloneBackupConfig(app.configs["CONTROL"]),
+			historyPolicyOnly: true,
+		}
+		if _, err := app.prepareBackupHistory(job, app.paths.BackupsRoot); err != nil {
+			t.Fatalf("retention shrink with 15 GiB free must succeed despite 20 GiB IOSBK_MIN_FREE_BYTES: %v", err)
+		}
+		if pts := historyPoints(t, app); len(pts) != 1 {
+			t.Fatalf("expected 1 point remaining after shrink GC, got %d", len(pts))
+		}
+		// Restore with 5 GiB on ConfigsRoot and 200 GiB on BackupsRoot must also succeed.
+		configsRoot := app.paths.ConfigsRoot
+		preBackupStorageCapacity = func(p string) (backupstore.Capacity, error) {
+			if p == configsRoot {
+				return backupstore.Capacity{Bytes: 5 << 30, BytesKnown: true, Inodes: 500_000, InodesKnown: true}, nil
+			}
+			return backupstore.Capacity{Bytes: 200 << 30, BytesKnown: true, Inodes: 500_000, InodesKnown: true}, nil
+		}
+		dir, cleanup, err := app.prepareHistoryRestore(context.Background(), "CONTROL", app.paths.BackupsRoot)
+		if err != nil {
+			t.Fatalf("prepareHistoryRestore with 5 GiB configs vol must succeed: %v", err)
+		}
+		cleanup()
+		if dir == "" {
+			t.Fatal("expected restore directory")
+		}
+	})
+
+	t.Run("retargeted backup root symlink switches to new store", func(t *testing.T) {
+		preBackupStorageCapacity = abundantWarmCapacity
+		app := historyTestApp(t)
+		app.runtimeConfig.WarmWorkdirMode = "off"
+
+		baseDir := app.paths.BackupsRoot
+		oldTarget := filepath.Join(baseDir, "vol-old")
+		newTarget := filepath.Join(baseDir, "vol-new")
+		if err := os.MkdirAll(oldTarget, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(newTarget, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		linkRoot := filepath.Join(baseDir, "active-link")
+		if err := os.Symlink(oldTarget, linkRoot); err != nil {
+			t.Fatal(err)
+		}
+		app.mu.Lock()
+		app.configs["CONTROL"].BackupDirectory = linkRoot
+		app.mu.Unlock()
+
+		historyCommand(t, app, "finished", "v1", 0, nil)
+		job1, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+		if err != nil || app.runBackupJob(job1) != nil {
+			t.Fatal("first backup on old symlink target failed")
+		}
+		st1, err := app.backupStorage.deviceState("CONTROL")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Retarget symlink from oldTarget -> newTarget.
+		if err := os.Remove(linkRoot); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(newTarget, linkRoot); err != nil {
+			t.Fatal(err)
+		}
+		historyCommand(t, app, "finished", "v2", 0, nil)
+		job2, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+		if err != nil || app.runBackupJob(job2) != nil {
+			t.Fatal("second backup on retargeted symlink failed")
+		}
+		st2, err := app.backupStorage.deviceState("CONTROL")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st2.StoreID == st1.StoreID {
+			t.Fatalf("retargeted symlink reused old StoreID %s instead of switching to new target", st1.StoreID)
+		}
+	})
+
+	t.Run("acquireHistoryMutation release wakes pending warmup", func(t *testing.T) {
+		preBackupStorageCapacity = abundantWarmCapacity
+		app := historyTestApp(t)
+		app.runtimeConfig.WarmWorkdirMode = "always"
+		app.warmCloneProbe = func(context.Context, *backupstore.Store) (bool, error) { return false, nil }
+
+		w := app.warmController()
+		// Drain any prior wake signal.
+		select {
+		case <-w.wakeCh:
+		default:
+		}
+		release, err := app.acquireHistoryMutation("DEV-OTHER")
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
+		release()
+		select {
+		case <-w.wakeCh:
+		default:
+			t.Fatal("expected acquireHistoryMutation release to wake pending warmup queue")
+		}
+	})
+}
