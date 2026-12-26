@@ -58,6 +58,14 @@ go list -m all
 所有命令在**源码仓库根目录** 执行：
 
 ```bash
+make check-pr
+```
+
+`make check-pr`（`scripts/check_pr.sh`）统一执行与 `.github/workflows/ci.yml` 及 `.github/workflows/website.yml` 对齐的本地 PR 预检：纯净导出树上的公开仓库与许可证校验（避免 linked worktree 的 `.git` 文件或本地忽略的 `dist/` 污染）、脚本自测、严格 `release/manifest.env` 校验、`gofmt`、纯标准库模块断言、`go vet`、架构依赖守卫、`gencodes -check`、`TestRealNotice` 默认集隔离、全部 14 条 Node 前端测试、Go 普通与 `-race` 测试、`iosbk-connector` 5 平台编译及 Linux `amd64`/`arm64` 静态发布编译。迭代编码期可使用 `make check-pr-fast` 仅跑快速静态/i18n/Node 门禁。凡未执行的项——包括需联网的 `govulncheck@v1.8.0`（可设 `CHECK_PR_VULN=1` 开启）、Docker Stage-1 C 工具链测试，以及未触发或缺少 `website/node_modules` 的网站构建（`CHECK_PR_WEBSITE=auto|1|0`，需 Node >= 22.12）——都会明确打印 `SKIPPED (原因)`。
+
+也可以单独执行基础 Go 命令：
+
+```bash
 go vet ./...
 go test -count=1 ./...
 go test -race -count=1 ./...
