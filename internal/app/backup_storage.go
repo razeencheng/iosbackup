@@ -406,7 +406,13 @@ func (m *backupStorage) matchesStoreRoot(storeID, udid, dir string) bool {
 	return false
 }
 
-func (m *backupStorage) deviceFreezeStorePaths(udid string) []string {
+func (m *backupStorage) deviceFreezeStorePaths(udid, targetRoot string) []string {
+	var wantTarget string
+	if targetRoot != "" {
+		if canonical, err := filepath.EvalSymlinks(targetRoot); err == nil {
+			wantTarget = filepath.Join(canonical, ".iosbackup-history", "v1", udid)
+		}
+	}
 	type entry struct {
 		path  string
 		store *backupstore.Store
@@ -421,6 +427,10 @@ func (m *backupStorage) deviceFreezeStorePaths(udid string) []string {
 	m.mu.Unlock()
 	var paths []string
 	for _, item := range list {
+		if wantTarget != "" && item.path == wantTarget {
+			paths = append(paths, item.path)
+			continue
+		}
 		snap, err := item.store.ReadSnapshot()
 		if err != nil {
 			paths = append(paths, item.path)

@@ -818,7 +818,7 @@ func (app *application) disableBackupHistory(ctx context.Context, job *backupJob
 	}
 	defer releaseAllWarm()
 	m := app.backupStorage
-	checkPaths := append([]string{root, app.paths.ConfigsRoot}, m.deviceFreezeStorePaths(job.udid)...)
+	checkPaths := append([]string{root, app.paths.ConfigsRoot}, m.deviceFreezeStorePaths(job.udid, root)...)
 	if !app.ensureWritableHeadroomBeforePersist(ctx, "", true, checkPaths...) {
 		return st, backupstore.ErrCapacity
 	}
