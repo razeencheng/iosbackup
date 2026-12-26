@@ -62,9 +62,22 @@ type connectionServiceDTO struct {
 // 状态、准入和代次均由 app.mu 保护；外部命令不持该锁。
 func (app *application) connectionServicesUnsafe() []connectionServiceDTO {
 	out := make([]connectionServiceDTO, 0, 2)
+	usbMode := app.effectiveUSBMode()
 	for logical, name := range []string{"usb", "wifi"} {
+		if logical == connectionUSB && usbMode == usbModeDisabled {
+			out = append(out, connectionServiceDTO{
+				Connection: "usb",
+				Backend:    "disabled",
+				Health:     "disabled",
+				Recovery:   "idle",
+			})
+			continue
+		}
 		s := app.connectionServices[logical]
 		dto := connectionServiceDTO{Connection: name, Backend: "usbmuxd", Health: s.health, Recovery: s.phase, ErrorCode: s.code, Attempts: len(s.attempts)}
+		if logical == connectionUSB && usbMode == usbModeExternal {
+			dto.Backend = "external"
+		}
 		if logical == connectionWiFi {
 			dto.Backend = "netmuxd"
 		}
@@ -149,6 +162,16 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 		app.mu.Unlock()
 		return connectionScan{err: errConnectionRestarting}
 	}
+	if backend == connectionUSB && app.effectiveUSBMode() == usbModeDisabled {
+		s := &app.connectionServices[backend]
+		result := connectionScan{
+			sequence:   s.scan.sequence,
+			generation: s.generation,
+			completed:  app.nowTime(),
+		}
+		app.mu.Unlock()
+		return result
+	}
 	// 外部占用 /var/run/usbmuxd 或本地 USB 守护进程尚未处于运行态（含崩溃退避期）时，
 	// 不调用 idevice_id 探测默认 socket，避免隐式退化为未声明的外部模式。
 	if backend == connectionUSB && app.usbMuxConflict {
@@ -201,7 +224,7 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 	if runner == nil {
 		runner = defaultConnectionListRunner
 	}
-	// 移除外部继承的 socket/OpenSSL 覆盖与备份诊断开关，USB 始终使用默认服务。
+	// 移除外部继承的 socket/OpenSSL 覆盖与备份诊断开关，按通道互斥注入目标 socket。
 	env := baseSubprocessEnv()
 	if backend == connectionRemote {
 		if !app.remoteDeviceConnected() {
@@ -219,6 +242,8 @@ func (app *application) scanConnection(parent context.Context, backend int, reco
 	} else if backend == connectionWiFi {
 		env = append(env, netmuxdEnvVars()...)
 		args = append(args, "-n")
+	} else {
+		env = append(env, app.usbIdeviceEnvVars()...)
 	}
 	out, err := runner(ctx, cmdIdeviceID, args, env)
 	if ctx.Err() != nil {
@@ -356,6 +381,12 @@ func (app *application) connectionListsUnsafe() (map[string]*device, map[string]
 	lists := [2]map[string]*device{make(map[string]*device), make(map[string]*device)}
 	valid := [3]bool{}
 	for logical := 0; logical < 2; logical++ {
+		if logical == connectionUSB && app.effectiveUSBMode() == usbModeDisabled {
+			// disabled 模式下明确不存在本地 USB 设备，置 valid[0]=true 防止已配对离线设备永久卡死在 PresenceUnknown，
+			// 同时下方逻辑仍保留远程连接器（iosbk-connector）桥接设备。
+			valid[connectionUSB] = true
+			continue
+		}
 		s := &app.connectionServices[logical]
 		valid[logical] = s.scan.sequence != 0 && s.scan.generation == s.generation && s.scan.err == nil
 		if !valid[logical] {
@@ -398,6 +429,9 @@ func (app *application) scanConnections(ctx context.Context) {
 		go func() { defer wg.Done(); app.scanConnection(ctx, connectionRemote, false) }()
 	}
 	for backend := 0; backend < 2; backend++ {
+		if backend == connectionUSB && app.effectiveUSBMode() == usbModeDisabled {
+			continue
+		}
 		wg.Add(1)
 		go func(backend int) { defer wg.Done(); app.scanConnection(ctx, backend, false) }(backend)
 	}

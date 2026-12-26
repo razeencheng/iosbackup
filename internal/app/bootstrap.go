@@ -109,10 +109,13 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 
 	// 日志时间跟随部署时区，写入标准输出。
 	app := newApplicationWithRuntime(ctx, cfg)
+	// 在任何预检或后台协程启动前一次性冻结不可变有效 USB 模式，彻底规避 app.mu 重入死锁。
+	app.usbMode = resolveEffectiveUSBMode(cfg.USBMode, os.Stat)
 	log.SetFlags(0)
 	log.SetOutput(deploymentLogWriter{output: os.Stdout, now: app.nowTime})
 	initLogLevel()
 	paths := applyRuntimeConfig(cfg)
+	log.Printf("event=usb.mode_resolved configured=%s effective=%s", cfg.USBMode, app.usbMode)
 
 	if err := app.runStartupStoragePreflight(); err != nil {
 		return fmt.Errorf("startup preflight blocked: %w", err)

@@ -1825,7 +1825,7 @@ function connectionServiceMessage(service){
     return tr('action.connectionServiceMessage.connectionServiceCouldNotRecover', {name:name});
   }
   if(service.recovery==='backoff') return tr('action.connectionServiceMessage.connectionServiceRecoveryFailedAnother', {name:name});
-  if(service.health==='unhealthy') return tr('action.connectionServiceMessage.connectionServiceIsUnavailablePreparing', {name:name});
+  if(service.health==='unhealthy') return service.backend==='external' ? tr('action.connectionServiceMessage.externalUnavailable', {name:name}) : tr('action.connectionServiceMessage.connectionServiceIsUnavailablePreparing', {name:name});
   if(service.health==='suspect') return tr('action.connectionServiceMessage.connectionServiceQueryFailedChecking', {name:name});
   if(service.health==='unknown') return tr('action.connectionServiceMessage.checkingTheConnectionService', {name:name});
   return '';
