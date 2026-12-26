@@ -278,6 +278,9 @@ console.log('onboarding wizard step 4 displays shared backup progress, current f
 const wifiProgress={state:'running',phase:'receiving',receive_bytes_per_second:2500000,last_activity_at:'2026-12-23T13:00:02Z'};
 const wifiView=p=>app.context.IOSBKBackupProgress.resolve({...base,backup_progress:p},p,{});
 assert.match(wifiView(wifiProgress).activityText,/2[.,]5 MB\/s/);
+const stoppingWifi=app.context.IOSBKBackupProgress.resolve({...base,backup_state:'stopping',backup_progress:wifiProgress},wifiProgress,{});
+assert.equal(stoppingWifi.mode,'stopping');
+assert.doesNotMatch(stoppingWifi.activityText,/MB\/s/);
 for(const phase of ['waiting_device','waiting_authorization']) {
  const waiting=wifiView({...wifiProgress,phase,overall_percent:0});
  assert.equal(waiting.percentText,'');

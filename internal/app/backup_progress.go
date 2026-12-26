@@ -47,7 +47,10 @@ type backupProgressUpdate struct {
 	CurrentTotalBytes  *int64
 }
 
-const backupProgressBroadcastInterval = 500 * time.Millisecond
+const (
+	backupProgressBroadcastInterval = 500 * time.Millisecond
+	backupReceiveRateQuietWindow    = 8 * time.Second
+)
 
 var (
 	backupOverallProgressRE = regexp.MustCompile(`\bBackup\s+\[[^\]]*\]\s*([0-9]+(?:\.[0-9]+)?)%`)
@@ -195,13 +198,22 @@ func (app *application) applyBackupProgressUpdate(udid string, update backupProg
 		progress.ReceiveRate = 0
 		changed = true
 	}
-	if !update.LastActivityAt.IsZero() && update.LastActivityAt.After(progress.LastActivityAt) {
+	if update.NativeTransfer {
 		// A real data transfer is stronger evidence than a missing discovery
 		// entry. Never extend the grace period on a UI repaint or heartbeat.
-		if cmd := app.activeDeviceCommands[udid]; update.NativeTransfer && cmd != nil && !cmd.cancelled && cmd.connection == connectTypeNetwork {
+		if cmd := app.activeDeviceCommands[udid]; cmd != nil && !cmd.cancelled && cmd.connection == connectTypeNetwork {
+			transferAt := update.LastActivityAt
+			if transferAt.IsZero() {
+				transferAt = at
+			}
+			if transferAt.After(cmd.lastTransferAt) {
+				cmd.lastTransferAt = transferAt
+			}
 			delete(app.deviceOfflineSince, udid)
 			delete(app.devicePresenceMissingSince, udid)
 		}
+	}
+	if !update.LastActivityAt.IsZero() && update.LastActivityAt.After(progress.LastActivityAt) {
 		progress.LastActivityAt = app.inDeploymentTime(update.LastActivityAt)
 		changed = true
 	}
@@ -296,6 +308,17 @@ func (app *application) finishBackupProgressUnsafe(udid string, err error, at ti
 		progress.Phase = "failed"
 	}
 	app.backupProgress[udid] = progress
+}
+
+// snapshotReceiveRate 返回带停滞/停止过滤的近期接收速率，避免停传或停止中继续展示旧速率。
+func snapshotReceiveRate(progress backupProgress, now time.Time, backupState string) int64 {
+	if progress.ReceiveRate <= 0 || backupState == backupStateStopping || progress.State != backupProgressRunning || progress.Phase != "receiving" {
+		return 0
+	}
+	if !progress.LastActivityAt.IsZero() && now.Sub(progress.LastActivityAt) > backupReceiveRateQuietWindow {
+		return 0
+	}
+	return progress.ReceiveRate
 }
 
 // setBackupProgressConnectionUnsafe 记录 Wi-Fi 任务处于断线宽限期或已恢复。

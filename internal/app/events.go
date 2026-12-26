@@ -18,9 +18,10 @@ import (
 var errDeviceDisconnected = errors.New("device Wi-Fi connection remained unavailable; operation cancelled")
 
 type activeDeviceCommand struct {
-	connection string
-	cancel     context.CancelCauseFunc
-	cancelled  bool
+	connection     string
+	cancel         context.CancelCauseFunc
+	cancelled      bool
+	lastTransferAt time.Time
 }
 
 const (
@@ -219,9 +220,10 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 			if !progress.LastActivityAt.IsZero() {
 				lastActivityAt = app.inDeploymentTime(progress.LastActivityAt).Format(time.RFC3339)
 			}
+			now := app.nowTime()
 			progressDTO = &backupProgressDTO{
-				ReceiveRate:        progress.ReceiveRate,
-				Local:              snapshotLocalProgress(progress.Local, app.nowTime(), operationState.BackupState),
+				ReceiveRate:        snapshotReceiveRate(progress, now, operationState.BackupState),
+				Local:              snapshotLocalProgress(progress.Local, now, operationState.BackupState),
 				LastActivityAt:     lastActivityAt,
 				State:              string(progress.State),
 				Phase:              progress.Phase,
@@ -639,12 +641,16 @@ func (app *application) applyPresenceSnapshotValid(online, networkOnline map[str
 		since, tracked := app.deviceOfflineSince[udid]
 		if !tracked {
 			app.deviceOfflineSince[udid] = now
-			app.setBackupProgressConnectionUnsafe(udid, false, now)
+			if command.lastTransferAt.IsZero() || now.Sub(command.lastTransferAt) > backupReceiveRateQuietWindow {
+				app.setBackupProgressConnectionUnsafe(udid, false, now)
+			}
 			continue
 		}
 		if now.Sub(since) >= grace {
 			command.cancelled = true
 			pending = append(pending, pendingCancel{udid: udid, cancel: command.cancel})
+		} else if command.lastTransferAt.IsZero() || now.Sub(command.lastTransferAt) > backupReceiveRateQuietWindow {
+			app.setBackupProgressConnectionUnsafe(udid, false, now)
 		}
 	}
 	app.mu.Unlock()

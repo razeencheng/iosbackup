@@ -68,3 +68,45 @@ func TestWiFiOutputFiltering(t *testing.T) {
 		t.Fatal("missing success")
 	}
 }
+
+func TestSnapshotReceiveRateHidesStaleAndStopping(t *testing.T) {
+	now := time.Now()
+	fresh := backupProgress{
+		State:          backupProgressRunning,
+		Phase:          "receiving",
+		ReceiveRate:    2_500_000,
+		LastActivityAt: now.Add(-2 * time.Second),
+	}
+	if got := snapshotReceiveRate(fresh, now, backupStateRunning); got != 2_500_000 {
+		t.Fatalf("fresh rate = %d, want 2500000", got)
+	}
+	stale := fresh
+	stale.LastActivityAt = now.Add(-10 * time.Second)
+	if got := snapshotReceiveRate(stale, now, backupStateRunning); got != 0 {
+		t.Fatalf("stale rate = %d, want 0", got)
+	}
+	if got := snapshotReceiveRate(fresh, now, backupStateStopping); got != 0 {
+		t.Fatalf("stopping rate = %d, want 0", got)
+	}
+	reconnecting := fresh
+	reconnecting.State = backupProgressReconnecting
+	if got := snapshotReceiveRate(reconnecting, now, backupStateRunning); got != 0 {
+		t.Fatalf("reconnecting rate = %d, want 0", got)
+	}
+
+	app := newApplication()
+	const id = "rate-snapshot"
+	app.devices[id] = &device{UDID: id, IsOnline: true, Connection: connectionTypeDesc(connectTypeNetwork)}
+	app.deviceOperationStates[id] = deviceOperationState{BackupState: backupStateRunning}
+	app.backupProgress[id] = stale
+	snap := app.buildStatusSnapshot()
+	if snap.Devices[0].BackupProgress == nil || snap.Devices[0].BackupProgress.ReceiveRate != 0 {
+		t.Fatalf("status snapshot exposed stale rate: %+v", snap.Devices[0].BackupProgress)
+	}
+	app.backupProgress[id] = fresh
+	app.deviceOperationStates[id] = deviceOperationState{BackupState: backupStateStopping}
+	snap = app.buildStatusSnapshot()
+	if snap.Devices[0].BackupProgress == nil || snap.Devices[0].BackupProgress.ReceiveRate != 0 {
+		t.Fatalf("status snapshot exposed rate while stopping: %+v", snap.Devices[0].BackupProgress)
+	}
+}

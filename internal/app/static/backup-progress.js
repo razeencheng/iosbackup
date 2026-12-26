@@ -176,7 +176,7 @@
       : (showFile ? tr(terminal ? 'progress.fileFinished' : 'progress.fileWaiting') : '');
     var activity = formatActivity(progress);
     var rate = progress.receive_bytes_per_second;
-    if (!terminal && progress.state === 'running' && progress.phase === 'receiving' && isNumber(rate) && rate > 0) {
+    if (!terminal && currentMode !== 'stopping' && progress.state === 'running' && progress.phase === 'receiving' && isNumber(rate) && rate > 0) {
       activity.text += ' · ' + tr('progress.receiveRate') + formatBytes(rate) + '/s';
     }
     return {
