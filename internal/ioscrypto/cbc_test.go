@@ -469,13 +469,60 @@ func TestVerifyCBCStreamPrimitives(t *testing.T) {
 		t.Fatalf("short-writing sink err=%v, want io.ErrShortWrite", err)
 	}
 
-	// Cancellation detection.
+	// Cancellation detection (pre-cancelled, mid-Read cancelled, and final-Write cancelled).
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := VerifyCBCStream(ctx, bytes.NewReader(ct), int64(len(ct)), key, StreamVerifyOptions{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled stream err=%v, want context.Canceled", err)
 	}
+
+	// Cancel during r.Read -> must not emit plaintext to PlaintextSink.
+	ctxRead, cancelRead := context.WithCancel(context.Background())
+	var readCancelSink bytes.Buffer
+	if _, err := VerifyCBCStream(ctxRead, &cancelOnReadReader{r: bytes.NewReader(shortCT), cancel: cancelRead}, int64(len(shortCT)), key, StreamVerifyOptions{
+		PlaintextSink: &readCancelSink,
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel during Read err=%v, want context.Canceled", err)
+	}
+	if readCancelSink.Len() != 0 {
+		t.Fatalf("cancelled Read still wrote %d bytes to PlaintextSink", readCancelSink.Len())
+	}
+
+	// Cancel during final PlaintextSink.Write -> must return context.Canceled, not nil.
+	ctxWrite, cancelWrite := context.WithCancel(context.Background())
+	if _, err := VerifyCBCStream(ctxWrite, bytes.NewReader(shortCT), int64(len(shortCT)), key, StreamVerifyOptions{
+		PlaintextSink: cancelOnWriteWriter{cancel: cancelWrite},
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel during final Write err=%v, want context.Canceled", err)
+	}
+
+	// Consecutive (0, nil) reads must return io.ErrNoProgress rather than spinning forever.
+	if _, err := VerifyCBCStream(context.Background(), zeroProgressReader{}, -1, key, StreamVerifyOptions{}); !errors.Is(err, io.ErrNoProgress) {
+		t.Fatalf("zero-progress reader err=%v, want io.ErrNoProgress", err)
+	}
 }
+
+type cancelOnReadReader struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnReadReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.cancel()
+	return n, err
+}
+
+type cancelOnWriteWriter struct{ cancel context.CancelFunc }
+
+func (w cancelOnWriteWriter) Write(p []byte) (int, error) {
+	w.cancel()
+	return len(p), nil
+}
+
+type zeroProgressReader struct{}
+
+func (zeroProgressReader) Read(p []byte) (int, error) { return 0, nil }
 
 type shortWriter struct{ limit int }
 

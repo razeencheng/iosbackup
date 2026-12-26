@@ -175,6 +175,9 @@ func VerifyCBCStream(
 	if expectedCipherSize < -1 || (expectedCipherSize >= 0 && expectedCipherSize%aes.BlockSize != 0) {
 		return res, fmt.Errorf("%w: %d", ErrInvalidCiphertextSize, expectedCipherSize)
 	}
+	if (opts.HashCiphertextSHA1 || opts.HashPlaintextSHA1) && fips140OnlyEnforced() {
+		return res, fmt.Errorf("ioscrypto: SHA-1 digest is not allowed in FIPS 140-only mode")
+	}
 
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
@@ -210,6 +213,9 @@ func VerifyCBCStream(
 		if len(p) == 0 {
 			return nil
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if ptHasher != nil {
 			_, _ = ptHasher.Write(p)
 		}
@@ -226,6 +232,9 @@ func VerifyCBCStream(
 		return nil
 	}
 
+	const maxConsecutiveEmptyReads = 100
+	emptyReads := 0
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return StreamVerifyResult{}, err
@@ -236,6 +245,10 @@ func VerifyCBCStream(
 		copy(buf[:carryLen], carry[:carryLen])
 		n, readErr := r.Read(buf[carryLen:])
 		if n > 0 {
+			emptyReads = 0
+			if err := ctx.Err(); err != nil {
+				return StreamVerifyResult{}, err
+			}
 			if ctHasher != nil {
 				_, _ = ctHasher.Write(buf[carryLen : carryLen+n])
 			}
@@ -272,6 +285,11 @@ func VerifyCBCStream(
 						return StreamVerifyResult{}, err
 					}
 				}
+			}
+		} else if readErr == nil {
+			emptyReads++
+			if emptyReads > maxConsecutiveEmptyReads {
+				return StreamVerifyResult{}, io.ErrNoProgress
 			}
 		}
 
@@ -313,6 +331,9 @@ func VerifyCBCStream(
 	if ptHasher != nil {
 		copy(res.PlaintextSHA1[:], ptHasher.Sum(nil))
 		res.HasPlaintextSHA1 = true
+	}
+	if err := ctx.Err(); err != nil {
+		return StreamVerifyResult{}, err
 	}
 	return res, nil
 }

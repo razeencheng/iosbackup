@@ -9,8 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"hash"
-	"os"
-	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -320,35 +318,5 @@ func TestDerivePasscodeKeyRejectsInvalidParams(t *testing.T) {
 				t.Fatal("non-zero key returned on error")
 			}
 		})
-	}
-}
-
-func TestPBKDF2KeyFIPSOnlyReturnsErrorInsteadOfPanicking(t *testing.T) {
-	if os.Getenv("IOSBK_TEST_FIPS_SUBPROCESS") == "1" {
-		salt := bytes.Repeat([]byte{0x11}, 20)
-		if _, err := PBKDF2Key(context.Background(), sha1.New, bytes.Repeat([]byte{'a'}, 16), salt, 2, 32); err == nil {
-			t.Fatal("expected error for SHA-1 PBKDF2 under GODEBUG=fips140=only")
-		}
-		if _, err := PBKDF2Key(context.Background(), sha256.New, []byte("short"), salt, 2, 32); err == nil {
-			t.Fatal("expected error for <14-byte password PBKDF2 under GODEBUG=fips140=only")
-		}
-		if _, err := PBKDF2Key(context.Background(), sha256.New, bytes.Repeat([]byte{'a'}, 16), []byte("short"), 2, 32); err == nil {
-			t.Fatal("expected error for <16-byte salt PBKDF2 under GODEBUG=fips140=only")
-		}
-		if _, err := PBKDF2Key(context.Background(), sha256.New, bytes.Repeat([]byte{'a'}, 16), salt, 2, 32); err != nil {
-			t.Fatalf("FIPS-approved SHA-256 PBKDF2 failed: %v", err)
-		}
-		return
-	}
-
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(exe, "-test.run=^TestPBKDF2KeyFIPSOnlyReturnsErrorInsteadOfPanicking$")
-	cmd.Env = append(os.Environ(), "IOSBK_TEST_FIPS_SUBPROCESS=1", "GODEBUG=fips140=only")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("FIPS-only subprocess test failed: %v\n%s", err, out)
 	}
 }

@@ -524,4 +524,11 @@ func TestUnlockKeybagNilContextDoesNotPanic(t *testing.T) {
 	if len(unlocked.ClassKeys) != 1 {
 		t.Fatalf("expected 1 class key, got %d", len(unlocked.ClassKeys))
 	}
+
+	// Empty strict keybag must be classified as ErrInvalidKeybag (not ErrKeybagTooLarge).
+	for _, empty := range [][]byte{nil, {}} {
+		if _, err := ParseStrictKeybag(empty); !errors.Is(err, ErrInvalidKeybag) || errors.Is(err, ErrKeybagTooLarge) {
+			t.Fatalf("ParseStrictKeybag(len=%d) err=%v, want ErrInvalidKeybag", len(empty), err)
+		}
+	}
 }

@@ -352,13 +352,14 @@ func readExactAt(r io.ReaderAt, buf []byte, off int64) error {
 
 // validatePKCS7PadConstantTime checks in constant time that block ends with a valid PKCS#7
 // padding sequence of length 1..16 where every padding byte equals the padding length.
+// Both arguments to subtle.ConstantTimeLessOrEq are guaranteed non-negative for all byte inputs.
 func validatePKCS7PadConstantTime(block [aes.BlockSize]byte) (int, bool) {
 	pad := int(block[aes.BlockSize-1])
 	validRange := subtle.ConstantTimeLessOrEq(1, pad) & subtle.ConstantTimeLessOrEq(pad, aes.BlockSize)
-	start := aes.BlockSize - pad
 	allMatch := 1
 	for i := 0; i < aes.BlockSize; i++ {
-		inPad := subtle.ConstantTimeLessOrEq(start, i)
+		// Position i is within the final pad bytes iff (aes.BlockSize - i) <= pad.
+		inPad := subtle.ConstantTimeLessOrEq(aes.BlockSize-i, pad)
 		eq := subtle.ConstantTimeByteEq(block[i], byte(pad))
 		allMatch &= (1 - inPad) | eq
 	}

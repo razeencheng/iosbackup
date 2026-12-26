@@ -47,7 +47,10 @@ type StrictKeybag struct {
 // ParseStrictKeybag parses a backup keybag under the strict fail-closed rules required by
 // history generation retention checks.
 func ParseStrictKeybag(data []byte) (*StrictKeybag, error) {
-	if len(data) == 0 || len(data) > strictMaxKeybagBytes {
+	if len(data) == 0 {
+		return nil, ErrInvalidKeybag
+	}
+	if len(data) > strictMaxKeybagBytes {
 		return nil, ErrKeybagTooLarge
 	}
 	bag := &StrictKeybag{Header: map[string][]byte{}}
