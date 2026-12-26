@@ -214,9 +214,12 @@ func TestNotificationConfigLoadDoesNotRewriteV161DiskConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load v1.6.1 config: %v", err)
 	}
-	// In-memory rule migration must still inherit backup_failed for backup_waiting_authorization.
+	// In-memory rule migration must still inherit backup_failed for post-v1.6.1 events.
 	if got := loaded.NotificationRules[string(notificationBackupWaitingAuthorization)]; len(got) != 1 || got[0] != "Bark_1" {
-		t.Fatalf("in-memory migrated rule = %#v, want [Bark_1]", got)
+		t.Fatalf("in-memory migrated waiting_auth rule = %#v, want [Bark_1]", got)
+	}
+	if got := loaded.NotificationRules[string(notificationBackupStale)]; len(got) != 1 || got[0] != "Bark_1" {
+		t.Fatalf("in-memory migrated backup_stale rule = %#v, want [Bark_1]", got)
 	}
 	// On-disk JSON must remain untouched so rolling back to v1.6.1 never breaks notification initialization.
 	afterRaw, err := os.ReadFile(cfgPath)
@@ -280,8 +283,11 @@ func TestNotificationConfigSavePreservesV161RollbackCompatibility(t *testing.T) 
 	if got := reloaded.NotificationRules[string(notificationBackupWaitingAuthorization)]; len(got) != 1 || got[0] != "Bark_1" {
 		t.Fatalf("reloaded default inherited auth rule = %#v, want [Bark_1]", got)
 	}
+	if got := reloaded.NotificationRules[string(notificationBackupStale)]; len(got) != 1 || got[0] != "Bark_1" {
+		t.Fatalf("reloaded default inherited stale rule = %#v, want [Bark_1]", got)
+	}
 
-	// 2) Sparse pre-v1.6.1 config missing attention rules triggers migration write without persisting backup_waiting_authorization.
+	// 2) Sparse pre-v1.6.1 config missing attention rules triggers migration write without persisting post-v1.6.1 events.
 	sparsePath := filepath.Join(t.TempDir(), "notification_configs.json")
 	sparseRaw := `{"schema_version":1,"config":{"enabled":true,"language":"zh-CN","telegram_configs":[],"email_configs":[],"wecom_configs":[],"bark_configs":[],"webhook_configs":[],"notification_rules":{"backup_failed":["Bark_1"]},"notification_templates":{"backup_failed":""}}}`
 	if err := os.WriteFile(sparsePath, []byte(sparseRaw), 0o600); err != nil {
@@ -293,9 +299,11 @@ func TestNotificationConfigSavePreservesV161RollbackCompatibility(t *testing.T) 
 	}
 	assertDiskOnlyV161Events(t, sparsePath)
 
-	// 3) Explicitly disabling waiting_authorization or setting a custom template IS persisted and restored across reloads.
+	// 3) Explicitly disabling waiting_authorization / backup_stale or setting custom templates IS persisted and restored across reloads.
 	reloaded.NotificationRules[string(notificationBackupWaitingAuthorization)] = []string{}
 	reloaded.NotificationTemplates[string(notificationBackupWaitingAuthorization)] = "Unlock within ${timeout}"
+	reloaded.NotificationRules[string(notificationBackupStale)] = []string{}
+	reloaded.NotificationTemplates[string(notificationBackupStale)] = "Overdue ${days_since_backup}/${stale_threshold_days}d"
 	if err := store.Save(reloaded); err != nil {
 		t.Fatalf("Save explicit customization: %v", err)
 	}
@@ -308,6 +316,32 @@ func TestNotificationConfigSavePreservesV161RollbackCompatibility(t *testing.T) 
 	}
 	if got := customReloaded.NotificationTemplates[string(notificationBackupWaitingAuthorization)]; got != "Unlock within ${timeout}" {
 		t.Fatalf("custom auth template = %q, want preserved custom template", got)
+	}
+	if got, ok := customReloaded.NotificationRules[string(notificationBackupStale)]; !ok || len(got) != 0 {
+		t.Fatalf("explicitly disabled stale rule = (present=%v, %#v), want present empty slice", ok, got)
+	}
+	if got := customReloaded.NotificationTemplates[string(notificationBackupStale)]; got != "Overdue ${days_since_backup}/${stale_threshold_days}d" {
+		t.Fatalf("custom stale template = %q, want preserved custom template", got)
+	}
+
+	// 4) Clearing parent backup_failed to [] must NOT lose an explicit [] disable on backup_stale or waiting_authorization.
+	customReloaded.NotificationRules[string(notificationBackupFailed)] = []string{}
+	if err := store.Save(customReloaded); err != nil {
+		t.Fatalf("Save cleared backup_failed while post-v1.6.1 disabled: %v", err)
+	}
+	rawAfterParentCleared, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envAfterClear notificationConfigEnvelope
+	if err := json.Unmarshal(rawAfterParentCleared, &envAfterClear); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := envAfterClear.Config.NotificationRules[string(notificationBackupStale)]; !ok || len(got) != 0 {
+		t.Fatalf("explicit [] disable on backup_stale was lost on disk when backup_failed became []: present=%v val=%#v", ok, got)
+	}
+	if got, ok := envAfterClear.Config.NotificationRules[string(notificationBackupWaitingAuthorization)]; !ok || len(got) != 0 {
+		t.Fatalf("explicit [] disable on backup_waiting_authorization was lost on disk when backup_failed became []: present=%v val=%#v", ok, got)
 	}
 }
 

@@ -376,6 +376,7 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	if saveErr != nil {
 		backupLog(fmt.Sprintf("event=backup.metadata_save_failed error=%v", saveErr))
 	}
+	app.resetBackupStaleCooldown(udid, at)
 	backupLog("event=backup.completed")
 	if skipCommit {
 		return nil

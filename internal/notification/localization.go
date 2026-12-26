@@ -41,7 +41,7 @@ func copyFor(language, key string) string {
 
 func defaultTemplatesFor(language string) map[string]string {
 	result := make(map[string]string)
-	for _, event := range []Type{BackupStart, BackupWaitingAuthorization, BackupSuccess, BackupFailed, BackupCheckAttention, BackupHistoryAttention, DeviceOnline, DeviceOffline} {
+	for _, event := range []Type{BackupStart, BackupWaitingAuthorization, BackupStale, BackupSuccess, BackupFailed, BackupCheckAttention, BackupHistoryAttention, DeviceOnline, DeviceOffline} {
 		result[string(event)] = copyFor(language, "body."+string(event))
 	}
 	result[string(SystemError)] = "${content}"
@@ -117,6 +117,14 @@ func localizeMessage(message Message, language string) Message {
 		if message.Type == BackupFailed {
 			message.Params["execution_result"] = copyFor(language, "outcome.failed")
 		}
+		if message.Type == BackupStale {
+			if message.Params["days_since_backup"] == "" {
+				message.Params["days_since_backup"] = "7"
+			}
+			if message.Params["stale_threshold_days"] == "" {
+				message.Params["stale_threshold_days"] = "7"
+			}
+		}
 		message.DeviceName = copyFor(language, "device.test")
 		message.Title = copyFor(language, "test.title") + ": " + copyFor(language, "title."+string(message.Type))
 		message.Content = copyFor(language, "test.body")
@@ -185,13 +193,17 @@ func (manager *Manager) NewTestMessage(event Type) *Message {
 	if event == BackupFailed || event == SystemError {
 		level = LevelError
 	}
-	if event == DeviceOffline || event == BackupWaitingAuthorization || event == BackupCheckAttention || event == BackupHistoryAttention {
+	if event == DeviceOffline || event == BackupWaitingAuthorization || event == BackupStale || event == BackupCheckAttention || event == BackupHistoryAttention {
 		level = LevelWarning
 	}
 	msg := &Message{Type: event, Level: level, Test: true, DeviceUDID: "test-device"}
 	if event == BackupWaitingAuthorization {
 		msg.BarkLevel = "timeSensitive"
 		msg.BarkGroup = "iosbackup-auth"
+	}
+	if event == BackupStale {
+		msg.BarkGroup = "iosbackup-stale"
+		msg.Params = map[string]string{"days_since_backup": "7", "stale_threshold_days": "7"}
 	}
 	return msg
 }

@@ -118,6 +118,7 @@ type deviceStatusDTO struct {
 	LastBackupError           string                   `json:"last_backup_error"`
 	LastBackupMessageCode     string                   `json:"last_backup_message_code,omitempty"`
 	LastBackupMessageParams   map[string]any           `json:"last_backup_message_params,omitempty"`
+	StaleAlertDays            int                      `json:"stale_alert_days,omitempty"`
 	BackupProgress            *backupProgressDTO       `json:"backup_progress,omitempty"`
 	SealingOperation          *historySealingOperation `json:"sealing_operation,omitempty"`
 }
@@ -187,6 +188,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 	connectorSession := app.connectorStatusSnapshot()
 	activeTunnel := app.activeConnectorTunnelSnapshot()
 	sealingSnapshots := app.allSealingOperationSnapshots()
+	slaAlertDays := app.slaStore.AllStaleAlertDays()
 	app.mu.RLock()
 	defer app.mu.RUnlock()
 	devs := make([]deviceStatusDTO, 0, len(app.devices))
@@ -284,6 +286,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 			Charging:                d.IsCharging,
 			LastBackup:              lastBackupStr(d.LastBackup),
 			LastBackupAt:            app.formatTimestamp(d.LastBackup),
+			StaleAlertDays:          slaAlertDays[udid],
 			BackingUp:               app.backupInProgress[udid],
 			PairingState:            operationState.PairingState,
 			PairingErrorCode:        operationState.PairingErrorCode,
