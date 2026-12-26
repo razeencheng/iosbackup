@@ -247,11 +247,23 @@ func (s *decodeState) getChunkBuf(need int) ([]byte, error) {
 		need = utf16ChunkUnits * 2
 	}
 	if len(s.chunkBuf) < need {
-		delta := uint64(need - len(s.chunkBuf))
-		if err := s.chargeAlloc(delta); err != nil {
+		newCap := len(s.chunkBuf) * 2
+		if newCap < 256 {
+			newCap = 256
+		}
+		if newCap < need {
+			newCap = need
+		}
+		if newCap > utf16ChunkUnits*2 {
+			newCap = utf16ChunkUnits * 2
+		}
+		if rem := s.limits.MaxAllocBytes - s.allocBytes; rem > 0 && int64(newCap) > rem && int64(need) <= rem {
+			newCap = int(rem)
+		}
+		if err := s.chargeAlloc(uint64(newCap)); err != nil {
 			return nil, err
 		}
-		s.chunkBuf = make([]byte, need)
+		s.chunkBuf = make([]byte, newCap)
 	}
 	return s.chunkBuf[:need], nil
 }
@@ -493,7 +505,23 @@ func (d *Document) readRefAt(pos uint64) (objIndex, error) {
 	return objIndex(ref), nil
 }
 
-func (d *Document) validateSkippedObjectHeader(idx objIndex) error {
+// validateSkippedSubtree walks container references inside a skipped top-level value
+// (such as binary Manifest.plist's Applications dictionary) to enforce cycle detection,
+// reference bounds, depth/node/edge budgets, and dictionary key validity WITHOUT reading
+// or allocating large scalar payloads such as embedded PNG icon blobs.
+func (d *Document) validateSkippedSubtree(ctx context.Context, state *decodeState, idx objIndex, depth int) error {
+	if depth > state.limits.MaxDepth {
+		return fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, state.limits.MaxDepth)
+	}
+	if err := state.visitNode(ctx); err != nil {
+		return err
+	}
+	if state.visiting[idx] {
+		return fmt.Errorf("%w: bplist object %d", ErrCycleDetected, idx)
+	}
+	state.visiting[idx] = true
+	defer delete(state.visiting, idx)
+
 	off, err := d.readObjectOffset(idx)
 	if err != nil {
 		return err
@@ -535,17 +563,99 @@ func (d *Document) validateSkippedObjectHeader(idx objIndex) error {
 			return fmt.Errorf("%w: truncated skipped CF$UID", ErrInvalidPlist)
 		}
 	case 0xa, 0xc:
-		if length > avail/uint64(d.objectRefSize) {
+		refSize := uint64(d.objectRefSize)
+		if length > avail/refSize {
 			return fmt.Errorf("%w: truncated skipped array/set", ErrInvalidPlist)
 		}
+		if err := state.chargeEdges(length); err != nil {
+			return err
+		}
+		for i := uint64(0); i < length; i++ {
+			if i&0xff == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
+			elemRef, err := d.readRefAt(payloadOff + i*refSize)
+			if err != nil {
+				return err
+			}
+			if err := d.validateSkippedSubtree(ctx, state, elemRef, depth+1); err != nil {
+				return err
+			}
+		}
 	case 0xd:
-		if length > avail/(2*uint64(d.objectRefSize)) {
+		refSize := uint64(d.objectRefSize)
+		if length > avail/(2*refSize) {
 			return fmt.Errorf("%w: truncated skipped dict", ErrInvalidPlist)
+		}
+		if length > math.MaxUint64/2 {
+			return ErrLimitExceeded
+		}
+		if err := state.chargeEdges(length * 2); err != nil {
+			return err
+		}
+		valsBase := payloadOff + length*refSize
+		for i := uint64(0); i < length; i++ {
+			if i&0xff == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
+			keyRef, err := d.readRefAt(payloadOff + i*refSize)
+			if err != nil {
+				return err
+			}
+			if err := d.validateSkippedStringKey(ctx, state, keyRef, depth+1); err != nil {
+				return err
+			}
+			valRef, err := d.readRefAt(valsBase + i*refSize)
+			if err != nil {
+				return err
+			}
+			if err := d.validateSkippedSubtree(ctx, state, valRef, depth+1); err != nil {
+				return err
+			}
 		}
 	default:
 		return fmt.Errorf("%w: unknown object marker 0x%02x", ErrInvalidPlist, marker)
 	}
 	return nil
+}
+
+func (d *Document) validateSkippedStringKey(ctx context.Context, state *decodeState, idx objIndex, depth int) error {
+	if depth > state.limits.MaxDepth {
+		return fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, state.limits.MaxDepth)
+	}
+	if err := state.visitNode(ctx); err != nil {
+		return err
+	}
+	if state.visiting[idx] {
+		return fmt.Errorf("%w: bplist key object %d", ErrCycleDetected, idx)
+	}
+	off, err := d.readObjectOffset(idx)
+	if err != nil {
+		return err
+	}
+	marker, length, payloadOff, err := d.readMarkerAndLength(off)
+	if err != nil {
+		return err
+	}
+	avail := d.offsetTableOffset - payloadOff
+	switch marker >> 4 {
+	case 0x5:
+		if length > avail {
+			return fmt.Errorf("%w: truncated skipped dict ASCII key", ErrInvalidPlist)
+		}
+		return nil
+	case 0x6:
+		if length > avail/2 {
+			return fmt.Errorf("%w: truncated skipped dict UTF-16BE key", ErrInvalidPlist)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: skipped dictionary key marker 0x%02x is not string", ErrInvalidPlist, marker)
+	}
 }
 
 func (d *Document) decodeObject(ctx context.Context, state *decodeState, idx objIndex, depth int) (any, error) {
@@ -597,7 +707,7 @@ func (d *Document) decodeObject(ctx context.Context, state *decodeState, idx obj
 		return d.decodeDate(payloadOff, avail)
 
 	case 0x4:
-		return d.decodeData(state, length, payloadOff, avail)
+		return d.decodeData(ctx, state, length, payloadOff, avail)
 
 	case 0x5:
 		return d.decodeASCIIString(ctx, state, length, payloadOff, avail)
@@ -743,7 +853,10 @@ func (d *Document) decodeDate(payloadOff, avail uint64) (time.Time, error) {
 	return time.Unix(appleEpochSec+secInt, nsec).UTC(), nil
 }
 
-func (d *Document) decodeData(state *decodeState, length, payloadOff, avail uint64) ([]byte, error) {
+func (d *Document) decodeData(ctx context.Context, state *decodeState, length, payloadOff, avail uint64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if length > avail {
 		return nil, fmt.Errorf("%w: truncated data (%d > %d)", ErrInvalidPlist, length, avail)
 	}
@@ -756,9 +869,20 @@ func (d *Document) decodeData(state *decodeState, length, payloadOff, avail uint
 	if length == 0 {
 		return []byte{}, nil
 	}
+	const dataReadChunk = 32 << 10
 	out := make([]byte, int(length))
-	if err := readExactAt(d.r, out, int64(payloadOff)); err != nil {
-		return nil, err
+	for off := uint64(0); off < length; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n := length - off
+		if n > dataReadChunk {
+			n = dataReadChunk
+		}
+		if err := readExactAt(d.r, out[off:off+n], int64(payloadOff+off)); err != nil {
+			return nil, err
+		}
+		off += n
 	}
 	return out, nil
 }
@@ -1072,10 +1196,7 @@ func (d *Document) decodeDictBody(ctx context.Context, state *decodeState, count
 		}
 		if len(skipKeys) > 0 {
 			if _, skip := skipKeys[keyVal]; skip {
-				if state.visiting[valRef] {
-					return nil, fmt.Errorf("%w: bplist object %d", ErrCycleDetected, valRef)
-				}
-				if err := d.validateSkippedObjectHeader(valRef); err != nil {
+				if err := d.validateSkippedSubtree(ctx, state, valRef, depth+1); err != nil {
 					return nil, err
 				}
 				continue

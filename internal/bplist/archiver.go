@@ -26,14 +26,19 @@ const (
 // The root object is always resolved via $top.root and never assumed to be $objects[1].
 type Archiver struct {
 	doc            *Document
-	state          *decodeState
+	baseStats      DecodeStats // Snapshot of budget consumed by OpenArchiver; each DecodeMBFile starts fresh from this snapshot
 	archiveRootRef objIndex
 	objectsArrRef  objIndex
 	rootUID        UID
 	objectsBase    uint64
 	objectsCount   uint64
 	zeroIsNull     bool
-	visitingUIDs   map[UID]bool
+}
+
+type archiverDecodeCtx struct {
+	a            *Archiver
+	state        *decodeState
+	visitingUIDs map[UID]bool
 }
 
 // isPassthroughError reports errors whose exact identity must never be masked by
@@ -87,6 +92,10 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	if err != nil {
 		return nil, wrapArchiveFormatErr(ErrInvalidArchiver, "root is not a dictionary", err)
 	}
+	// Retain outer archive root in state.visiting throughout envelope validation so
+	// $top, $objects, $archiver, or $version referencing back to doc.topObject fail with ErrCycleDetected.
+	state.visiting[doc.topObject] = true
+	defer delete(state.visiting, doc.topObject)
 
 	archRef, ok := rootRefs["$archiver"]
 	if !ok {
@@ -116,6 +125,9 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: missing $objects", ErrInvalidArchiver)
 	}
+	if state.visiting[objectsRef] {
+		return nil, fmt.Errorf("%w: $objects references archive root %d", ErrCycleDetected, objectsRef)
+	}
 	objectsBase, objectsCount, err := doc.readArrayBounds(ctx, state, objectsRef, 2)
 	if err != nil {
 		return nil, wrapArchiveFormatErr(ErrInvalidArchiver, "invalid $objects", err)
@@ -123,6 +135,8 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	if objectsCount == 0 {
 		return nil, fmt.Errorf("%w: empty $objects array", ErrInvalidArchiver)
 	}
+	state.visiting[objectsRef] = true
+	defer delete(state.visiting, objectsRef)
 
 	topRef, ok := rootRefs["$top"]
 	if !ok {
@@ -150,27 +164,16 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 
 	a := &Archiver{
 		doc:            doc,
-		state:          state,
 		archiveRootRef: doc.topObject,
 		objectsArrRef:  objectsRef,
 		rootUID:        rootUID,
 		objectsBase:    objectsBase,
 		objectsCount:   objectsCount,
-		visitingUIDs:   make(map[UID]bool, 8),
 	}
-
-	// Keep outer archive root and $objects array marked as active ancestors so any entry
-	// inside $objects referencing back to them is rejected with ErrCycleDetected.
-	state.visiting[doc.topObject] = true
-	state.visiting[objectsRef] = true
-	defer func() {
-		delete(state.visiting, doc.topObject)
-		delete(state.visiting, objectsRef)
-	}()
 
 	// Check lazily whether $objects[0] is the standard 5-character "$null" placeholder
 	// without materializing large non-null objects at index 0.
-	zeroObjRef, err := a.objectRefForUID(0)
+	zeroObjRef, err := a.objectRefForUID(state, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +201,7 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	a.baseStats = state.stats()
 	return a, nil
 }
 
@@ -208,15 +212,29 @@ func (a *Archiver) RootUID() UID { return a.rootUID }
 func (a *Archiver) ObjectsCount() uint64 { return a.objectsCount }
 
 // objectRefForUID translates an NSKeyedArchiver UID into its underlying bplist00 objIndex.
-func (a *Archiver) objectRefForUID(uid UID) (objIndex, error) {
+func (a *Archiver) objectRefForUID(state *decodeState, uid UID) (objIndex, error) {
 	if uint64(uid) >= a.objectsCount {
 		return 0, fmt.Errorf("%w: UID %d >= %d", ErrUIDOutOfRange, uid, a.objectsCount)
 	}
-	if err := a.state.chargeEdges(1); err != nil {
+	if err := state.chargeEdges(1); err != nil {
 		return 0, err
 	}
 	pos := a.objectsBase + uint64(uid)*uint64(a.doc.objectRefSize)
 	return a.doc.readRefAt(pos)
+}
+
+func (a *Archiver) newDecodeCtx() *archiverDecodeCtx {
+	st := newDecodeState(a.doc.limits)
+	st.visitedNodes = a.baseStats.VisitedNodes
+	st.refEdges = a.baseStats.RefEdges
+	st.blobBytes = a.baseStats.BlobBytes
+	st.stringBytes = a.baseStats.StringBytes
+	st.allocBytes = a.baseStats.AllocBytes
+	return &archiverDecodeCtx{
+		a:            a,
+		state:        st,
+		visitingUIDs: make(map[UID]bool, 8),
+	}
 }
 
 func (a *Archiver) isNullUID(uid UID) bool {
@@ -288,7 +306,9 @@ func DecodeMBFileReaderAt(ctx context.Context, r io.ReaderAt, size int64, lim Li
 	return arch.DecodeMBFile(ctx)
 }
 
-// DecodeMBFile lazily extracts MBFileMeta starting from $top.root.
+// DecodeMBFile lazily extracts MBFileMeta starting from $top.root using a fresh per-call
+// budget state initialized from the OpenArchiver snapshot, so repeated calls or retries
+// never accumulate stale counters.
 func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -299,37 +319,35 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	if a.isNullUID(a.rootUID) {
 		return MBFileMeta{}, fmt.Errorf("%w: $top.root points to $null", ErrInvalidMBFile)
 	}
-	if a.visitingUIDs[a.rootUID] {
-		return MBFileMeta{}, fmt.Errorf("%w: archiver UID %d", ErrCycleDetected, a.rootUID)
-	}
-	a.visitingUIDs[a.rootUID] = true
-	defer delete(a.visitingUIDs, a.rootUID)
+	dc := a.newDecodeCtx()
+	dc.visitingUIDs[a.rootUID] = true
+	defer delete(dc.visitingUIDs, a.rootUID)
 
 	// Retain outer archive root and $objects array in bplist active-ancestor tracking
 	// so $objects entries pointing back to the envelope fail with ErrCycleDetected.
-	a.state.visiting[a.archiveRootRef] = true
-	a.state.visiting[a.objectsArrRef] = true
+	dc.state.visiting[a.archiveRootRef] = true
+	dc.state.visiting[a.objectsArrRef] = true
 	defer func() {
-		delete(a.state.visiting, a.archiveRootRef)
-		delete(a.state.visiting, a.objectsArrRef)
+		delete(dc.state.visiting, a.archiveRootRef)
+		delete(dc.state.visiting, a.objectsArrRef)
 	}()
 
-	rootObjRef, err := a.objectRefForUID(a.rootUID)
+	rootObjRef, err := a.objectRefForUID(dc.state, a.rootUID)
 	if err != nil {
 		return MBFileMeta{}, err
 	}
-	fields, err := a.doc.readDictRefs(ctx, a.state, rootObjRef, 3)
+	fields, err := a.doc.readDictRefs(ctx, dc.state, rootObjRef, 3)
 	if err != nil {
 		return MBFileMeta{}, wrapArchiveFormatErr(ErrInvalidMBFile, "root MBFile is not a dictionary", err)
 	}
-	a.state.visiting[rootObjRef] = true
-	defer delete(a.state.visiting, rootObjRef)
+	dc.state.visiting[rootObjRef] = true
+	defer delete(dc.state.visiting, rootObjRef)
 
 	// When $class is declared on the root object, validate that it resolves to a class
 	// descriptor whose $classname or $classes inheritance chain includes MBFile.
 	// Minimal fixtures without $class remain accepted.
 	if classRef, ok := fields["$class"]; ok {
-		if err := a.validateMBFileClass(ctx, classRef, 4); err != nil {
+		if err := dc.validateMBFileClass(ctx, classRef, 4); err != nil {
 			return MBFileMeta{}, err
 		}
 	}
@@ -337,7 +355,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	var meta MBFileMeta
 
 	if ref, ok := fields["Size"]; ok {
-		v, present, err := a.resolveOptionalNonNegInt64(ctx, ref, "Size", 4)
+		v, present, err := dc.resolveOptionalNonNegInt64(ctx, ref, "Size", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -346,7 +364,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["Mode"]; ok {
-		v, present, err := a.resolveOptionalInt64(ctx, ref, "Mode", 4)
+		v, present, err := dc.resolveOptionalInt64(ctx, ref, "Mode", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -355,7 +373,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["Birth"]; ok {
-		v, present, err := a.resolveOptionalInt64(ctx, ref, "Birth", 4)
+		v, present, err := dc.resolveOptionalInt64(ctx, ref, "Birth", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -364,7 +382,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["LastModified"]; ok {
-		v, present, err := a.resolveOptionalInt64(ctx, ref, "LastModified", 4)
+		v, present, err := dc.resolveOptionalInt64(ctx, ref, "LastModified", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -373,7 +391,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["LastStatusChange"]; ok {
-		v, present, err := a.resolveOptionalInt64(ctx, ref, "LastStatusChange", 4)
+		v, present, err := dc.resolveOptionalInt64(ctx, ref, "LastStatusChange", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -382,7 +400,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["UserID"]; ok {
-		v, present, err := a.resolveOptionalUint32(ctx, ref, "UserID", 4)
+		v, present, err := dc.resolveOptionalUint32(ctx, ref, "UserID", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -391,7 +409,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["GroupID"]; ok {
-		v, present, err := a.resolveOptionalUint32(ctx, ref, "GroupID", 4)
+		v, present, err := dc.resolveOptionalUint32(ctx, ref, "GroupID", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -400,7 +418,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["InodeNumber"]; ok {
-		v, present, err := a.resolveOptionalUint64(ctx, ref, "InodeNumber", 4)
+		v, present, err := dc.resolveOptionalUint64(ctx, ref, "InodeNumber", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -409,7 +427,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["ProtectionClass"]; ok {
-		v, present, err := a.resolveOptionalUint32(ctx, ref, "ProtectionClass", 4)
+		v, present, err := dc.resolveOptionalUint32(ctx, ref, "ProtectionClass", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -419,7 +437,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	}
 	// MBFile "Flags" is BSD stat.st_flags, stored in BSDFlags to prevent confusion with SQLite Files.flags.
 	if ref, ok := fields["Flags"]; ok {
-		v, present, err := a.resolveOptionalUint32(ctx, ref, "Flags", 4)
+		v, present, err := dc.resolveOptionalUint32(ctx, ref, "Flags", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -429,7 +447,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	}
 
 	if ref, ok := fields["RelativePath"]; ok {
-		s, present, err := a.resolveOptionalString(ctx, ref, "RelativePath", 4)
+		s, present, err := dc.resolveOptionalString(ctx, ref, "RelativePath", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -439,7 +457,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["Target"]; ok {
-		s, present, err := a.resolveOptionalString(ctx, ref, "Target", 4)
+		s, present, err := dc.resolveOptionalString(ctx, ref, "Target", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -449,7 +467,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["EncryptionKey"]; ok {
-		b, present, err := a.resolveOptionalData(ctx, ref, "EncryptionKey", 4)
+		b, present, err := dc.resolveOptionalData(ctx, ref, "EncryptionKey", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -459,7 +477,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["Digest"]; ok {
-		b, present, err := a.resolveOptionalData(ctx, ref, "Digest", 4)
+		b, present, err := dc.resolveOptionalData(ctx, ref, "Digest", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -475,8 +493,9 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	return meta, nil
 }
 
-func (a *Archiver) validateMBFileClass(ctx context.Context, classRef objIndex, depth int) error {
-	classVal, err := a.doc.decodeObject(ctx, a.state, classRef, depth)
+func (dc *archiverDecodeCtx) validateMBFileClass(ctx context.Context, classRef objIndex, depth int) error {
+	a := dc.a
+	classVal, err := a.doc.decodeObject(ctx, dc.state, classRef, depth)
 	if err != nil {
 		return err
 	}
@@ -487,28 +506,28 @@ func (a *Archiver) validateMBFileClass(ctx context.Context, classRef objIndex, d
 	if a.isNullUID(uid) {
 		return fmt.Errorf("%w: $class points to $null", ErrInvalidMBFile)
 	}
-	if a.visitingUIDs[uid] {
+	if dc.visitingUIDs[uid] {
 		return fmt.Errorf("%w: $class UID %d", ErrCycleDetected, uid)
 	}
-	a.visitingUIDs[uid] = true
-	defer delete(a.visitingUIDs, uid)
+	dc.visitingUIDs[uid] = true
+	defer delete(dc.visitingUIDs, uid)
 
-	classObjRef, err := a.objectRefForUID(uid)
+	classObjRef, err := a.objectRefForUID(dc.state, uid)
 	if err != nil {
 		return err
 	}
-	descRefs, err := a.doc.readDictRefs(ctx, a.state, classObjRef, depth+1)
+	descRefs, err := a.doc.readDictRefs(ctx, dc.state, classObjRef, depth+1)
 	if err != nil {
 		return wrapArchiveFormatErr(ErrInvalidMBFile, "$class descriptor is not a dictionary", err)
 	}
-	a.state.visiting[classObjRef] = true
-	defer delete(a.state.visiting, classObjRef)
+	dc.state.visiting[classObjRef] = true
+	defer delete(dc.state.visiting, classObjRef)
 
 	nameRef, ok := descRefs["$classname"]
 	if !ok {
 		return fmt.Errorf("%w: $class descriptor missing $classname", ErrInvalidMBFile)
 	}
-	nameVal, err := a.doc.decodeObject(ctx, a.state, nameRef, depth+2)
+	nameVal, err := a.doc.decodeObject(ctx, dc.state, nameRef, depth+2)
 	if err != nil {
 		return err
 	}
@@ -522,7 +541,7 @@ func (a *Archiver) validateMBFileClass(ctx context.Context, classRef objIndex, d
 
 	// Accept subclasses whose $classes hierarchy explicitly includes MBFile.
 	if classesRef, ok := descRefs["$classes"]; ok {
-		classesVal, err := a.doc.decodeObject(ctx, a.state, classesRef, depth+2)
+		classesVal, err := a.doc.decodeObject(ctx, dc.state, classesRef, depth+2)
 		if err != nil {
 			return err
 		}
@@ -544,11 +563,12 @@ func (a *Archiver) validateMBFileClass(ctx context.Context, classRef objIndex, d
 	return fmt.Errorf("%w: root object class %q is not %s", ErrInvalidMBFile, className, mbFileClassName)
 }
 
-func (a *Archiver) resolveOptionalInt64(ctx context.Context, ref objIndex, field string, depth int) (int64, bool, error) {
+func (dc *archiverDecodeCtx) resolveOptionalInt64(ctx context.Context, ref objIndex, field string, depth int) (int64, bool, error) {
+	a := dc.a
 	if depth > a.doc.limits.MaxDepth {
 		return 0, false, fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, a.doc.limits.MaxDepth)
 	}
-	val, err := a.doc.decodeObject(ctx, a.state, ref, depth)
+	val, err := a.doc.decodeObject(ctx, dc.state, ref, depth)
 	if err != nil {
 		return 0, false, err
 	}
@@ -561,23 +581,23 @@ func (a *Archiver) resolveOptionalInt64(ctx context.Context, ref objIndex, field
 		if a.isNullUID(v) {
 			return 0, false, nil
 		}
-		if a.visitingUIDs[v] {
+		if dc.visitingUIDs[v] {
 			return 0, false, fmt.Errorf("%w: archiver UID %d in %s", ErrCycleDetected, v, field)
 		}
-		a.visitingUIDs[v] = true
-		defer delete(a.visitingUIDs, v)
-		targetRef, err := a.objectRefForUID(v)
+		dc.visitingUIDs[v] = true
+		defer delete(dc.visitingUIDs, v)
+		targetRef, err := a.objectRefForUID(dc.state, v)
 		if err != nil {
 			return 0, false, err
 		}
-		return a.resolveOptionalInt64(ctx, targetRef, field, depth+1)
+		return dc.resolveOptionalInt64(ctx, targetRef, field, depth+1)
 	default:
 		return 0, false, fmt.Errorf("%w: %s must be integer, got %T", ErrInvalidMBFile, field, val)
 	}
 }
 
-func (a *Archiver) resolveOptionalNonNegInt64(ctx context.Context, ref objIndex, field string, depth int) (int64, bool, error) {
-	v, ok, err := a.resolveOptionalInt64(ctx, ref, field, depth)
+func (dc *archiverDecodeCtx) resolveOptionalNonNegInt64(ctx context.Context, ref objIndex, field string, depth int) (int64, bool, error) {
+	v, ok, err := dc.resolveOptionalInt64(ctx, ref, field, depth)
 	if err != nil || !ok {
 		return 0, ok, err
 	}
@@ -587,8 +607,8 @@ func (a *Archiver) resolveOptionalNonNegInt64(ctx context.Context, ref objIndex,
 	return v, true, nil
 }
 
-func (a *Archiver) resolveOptionalUint32(ctx context.Context, ref objIndex, field string, depth int) (uint32, bool, error) {
-	v, ok, err := a.resolveOptionalInt64(ctx, ref, field, depth)
+func (dc *archiverDecodeCtx) resolveOptionalUint32(ctx context.Context, ref objIndex, field string, depth int) (uint32, bool, error) {
+	v, ok, err := dc.resolveOptionalInt64(ctx, ref, field, depth)
 	if err != nil || !ok {
 		return 0, ok, err
 	}
@@ -598,11 +618,12 @@ func (a *Archiver) resolveOptionalUint32(ctx context.Context, ref objIndex, fiel
 	return uint32(v), true, nil
 }
 
-func (a *Archiver) resolveOptionalUint64(ctx context.Context, ref objIndex, field string, depth int) (uint64, bool, error) {
+func (dc *archiverDecodeCtx) resolveOptionalUint64(ctx context.Context, ref objIndex, field string, depth int) (uint64, bool, error) {
+	a := dc.a
 	if depth > a.doc.limits.MaxDepth {
 		return 0, false, fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, a.doc.limits.MaxDepth)
 	}
-	val, err := a.doc.decodeObject(ctx, a.state, ref, depth)
+	val, err := a.doc.decodeObject(ctx, dc.state, ref, depth)
 	if err != nil {
 		return 0, false, err
 	}
@@ -620,16 +641,16 @@ func (a *Archiver) resolveOptionalUint64(ctx context.Context, ref objIndex, fiel
 		if a.isNullUID(v) {
 			return 0, false, nil
 		}
-		if a.visitingUIDs[v] {
+		if dc.visitingUIDs[v] {
 			return 0, false, fmt.Errorf("%w: archiver UID %d in %s", ErrCycleDetected, v, field)
 		}
-		a.visitingUIDs[v] = true
-		defer delete(a.visitingUIDs, v)
-		targetRef, err := a.objectRefForUID(v)
+		dc.visitingUIDs[v] = true
+		defer delete(dc.visitingUIDs, v)
+		targetRef, err := a.objectRefForUID(dc.state, v)
 		if err != nil {
 			return 0, false, err
 		}
-		return a.resolveOptionalUint64(ctx, targetRef, field, depth+1)
+		return dc.resolveOptionalUint64(ctx, targetRef, field, depth+1)
 	default:
 		return 0, false, fmt.Errorf("%w: %s must be integer, got %T", ErrInvalidMBFile, field, val)
 	}
@@ -637,11 +658,12 @@ func (a *Archiver) resolveOptionalUint64(ctx context.Context, ref objIndex, fiel
 
 // resolveOptionalData resolves an NSData / NSMutableData field (raw []byte, UID -> []byte,
 // UID -> $null, or dict/UID -> {"NS.data": []byte | UID}). Used for both EncryptionKey and Digest.
-func (a *Archiver) resolveOptionalData(ctx context.Context, ref objIndex, field string, depth int) ([]byte, bool, error) {
+func (dc *archiverDecodeCtx) resolveOptionalData(ctx context.Context, ref objIndex, field string, depth int) ([]byte, bool, error) {
+	a := dc.a
 	if depth > a.doc.limits.MaxDepth {
 		return nil, false, fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, a.doc.limits.MaxDepth)
 	}
-	if a.state.visiting[ref] {
+	if dc.state.visiting[ref] {
 		return nil, false, fmt.Errorf("%w: bplist object %d in %s", ErrCycleDetected, ref, field)
 	}
 	off, err := a.doc.readObjectOffset(ref)
@@ -661,7 +683,7 @@ func (a *Archiver) resolveOptionalData(ctx context.Context, ref objIndex, field 
 		return nil, false, fmt.Errorf("%w: %s has invalid primitive marker 0x%02x", ErrInvalidMBFile, field, marker)
 
 	case 0x4:
-		val, err := a.doc.decodeObject(ctx, a.state, ref, depth)
+		val, err := a.doc.decodeObject(ctx, dc.state, ref, depth)
 		if err != nil {
 			return nil, false, err
 		}
@@ -672,7 +694,7 @@ func (a *Archiver) resolveOptionalData(ctx context.Context, ref objIndex, field 
 		return b, true, nil
 
 	case 0x8:
-		val, err := a.doc.decodeObject(ctx, a.state, ref, depth)
+		val, err := a.doc.decodeObject(ctx, dc.state, ref, depth)
 		if err != nil {
 			return nil, false, err
 		}
@@ -683,20 +705,20 @@ func (a *Archiver) resolveOptionalData(ctx context.Context, ref objIndex, field 
 		if a.isNullUID(uid) {
 			return nil, false, nil
 		}
-		if a.visitingUIDs[uid] {
+		if dc.visitingUIDs[uid] {
 			return nil, false, fmt.Errorf("%w: archiver UID %d in %s", ErrCycleDetected, uid, field)
 		}
-		a.visitingUIDs[uid] = true
-		defer delete(a.visitingUIDs, uid)
-		targetRef, err := a.objectRefForUID(uid)
+		dc.visitingUIDs[uid] = true
+		defer delete(dc.visitingUIDs, uid)
+		targetRef, err := a.objectRefForUID(dc.state, uid)
 		if err != nil {
 			return nil, false, err
 		}
-		return a.resolveOptionalData(ctx, targetRef, field, depth+1)
+		return dc.resolveOptionalData(ctx, targetRef, field, depth+1)
 
 	case 0xd:
 		// NSMutableData / NSData archived wrapper: {"NS.data": <bytes or UID>, "$class": ...}
-		dictRefs, err := a.doc.readDictRefs(ctx, a.state, ref, depth)
+		dictRefs, err := a.doc.readDictRefs(ctx, dc.state, ref, depth)
 		if err != nil {
 			return nil, false, err
 		}
@@ -704,9 +726,9 @@ func (a *Archiver) resolveOptionalData(ctx context.Context, ref objIndex, field 
 		if !ok {
 			return nil, false, fmt.Errorf("%w: %s dictionary missing NS.data", ErrInvalidMBFile, field)
 		}
-		a.state.visiting[ref] = true
-		defer delete(a.state.visiting, ref)
-		b, present, err := a.resolveOptionalData(ctx, dataRef, field+".NS.data", depth+1)
+		dc.state.visiting[ref] = true
+		defer delete(dc.state.visiting, ref)
+		b, present, err := dc.resolveOptionalData(ctx, dataRef, field+".NS.data", depth+1)
 		if err != nil {
 			return nil, false, err
 		}
@@ -722,11 +744,12 @@ func (a *Archiver) resolveOptionalData(ctx context.Context, ref objIndex, field 
 
 // resolveOptionalString resolves an NSString / NSMutableString field (raw string, UID -> string,
 // UID -> $null, or dict/UID -> {"NS.string": string | UID}). Used for RelativePath and Target.
-func (a *Archiver) resolveOptionalString(ctx context.Context, ref objIndex, field string, depth int) (string, bool, error) {
+func (dc *archiverDecodeCtx) resolveOptionalString(ctx context.Context, ref objIndex, field string, depth int) (string, bool, error) {
+	a := dc.a
 	if depth > a.doc.limits.MaxDepth {
 		return "", false, fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, a.doc.limits.MaxDepth)
 	}
-	if a.state.visiting[ref] {
+	if dc.state.visiting[ref] {
 		return "", false, fmt.Errorf("%w: bplist object %d in %s", ErrCycleDetected, ref, field)
 	}
 	off, err := a.doc.readObjectOffset(ref)
@@ -746,7 +769,7 @@ func (a *Archiver) resolveOptionalString(ctx context.Context, ref objIndex, fiel
 		return "", false, fmt.Errorf("%w: %s has invalid primitive marker 0x%02x", ErrInvalidMBFile, field, marker)
 
 	case 0x5, 0x6:
-		val, err := a.doc.decodeObject(ctx, a.state, ref, depth)
+		val, err := a.doc.decodeObject(ctx, dc.state, ref, depth)
 		if err != nil {
 			return "", false, err
 		}
@@ -757,7 +780,7 @@ func (a *Archiver) resolveOptionalString(ctx context.Context, ref objIndex, fiel
 		return s, true, nil
 
 	case 0x8:
-		val, err := a.doc.decodeObject(ctx, a.state, ref, depth)
+		val, err := a.doc.decodeObject(ctx, dc.state, ref, depth)
 		if err != nil {
 			return "", false, err
 		}
@@ -768,20 +791,20 @@ func (a *Archiver) resolveOptionalString(ctx context.Context, ref objIndex, fiel
 		if a.isNullUID(uid) {
 			return "", false, nil
 		}
-		if a.visitingUIDs[uid] {
+		if dc.visitingUIDs[uid] {
 			return "", false, fmt.Errorf("%w: archiver UID %d in %s", ErrCycleDetected, uid, field)
 		}
-		a.visitingUIDs[uid] = true
-		defer delete(a.visitingUIDs, uid)
-		targetRef, err := a.objectRefForUID(uid)
+		dc.visitingUIDs[uid] = true
+		defer delete(dc.visitingUIDs, uid)
+		targetRef, err := a.objectRefForUID(dc.state, uid)
 		if err != nil {
 			return "", false, err
 		}
-		return a.resolveOptionalString(ctx, targetRef, field, depth+1)
+		return dc.resolveOptionalString(ctx, targetRef, field, depth+1)
 
 	case 0xd:
 		// NSMutableString archived wrapper: {"NS.string": <string or UID>, "$class": ...}
-		dictRefs, err := a.doc.readDictRefs(ctx, a.state, ref, depth)
+		dictRefs, err := a.doc.readDictRefs(ctx, dc.state, ref, depth)
 		if err != nil {
 			return "", false, err
 		}
@@ -789,9 +812,9 @@ func (a *Archiver) resolveOptionalString(ctx context.Context, ref objIndex, fiel
 		if !ok {
 			return "", false, fmt.Errorf("%w: %s dictionary missing NS.string", ErrInvalidMBFile, field)
 		}
-		a.state.visiting[ref] = true
-		defer delete(a.state.visiting, ref)
-		s, present, err := a.resolveOptionalString(ctx, strRef, field+".NS.string", depth+1)
+		dc.state.visiting[ref] = true
+		defer delete(dc.state.visiting, ref)
+		s, present, err := dc.resolveOptionalString(ctx, strRef, field+".NS.string", depth+1)
 		if err != nil {
 			return "", false, err
 		}

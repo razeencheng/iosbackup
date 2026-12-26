@@ -435,4 +435,54 @@ func TestArchiverRejectsInvalidEnvelopeOutOfRangeUIDAndUIDCycles(t *testing.T) {
 			t.Fatalf("pre-cancelled DecodeMBFileReaderAt err=%v, want context.Canceled", err)
 		}
 	})
+
+	t.Run("$top cycling back to archive root rejected as ErrCycleDetected", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		top := b.add(nil)
+		o0 := b.add(encASCII("$null"))
+		o1 := b.add(b.encDict([2]int{b.add(encASCII("Size")), b.add(encInt8(1))}))
+		arr := b.add(b.encArray(o0, o1))
+		// $top points directly to top (archive root), which also contains "root" = UID(1)!
+		b.objects[top] = b.encDict(
+			[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+			[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+			[2]int{b.add(encASCII("$top")), top},
+			[2]int{b.add(encASCII("root")), b.add(encUID(1, 1))},
+			[2]int{b.add(encASCII("$objects")), arr},
+		)
+		if _, err := DecodeMBFile(context.Background(), b.build(top), DefaultMBFileLimits()); !errors.Is(err, ErrCycleDetected) {
+			t.Fatalf("$top->root cycle err=%v, want ErrCycleDetected", err)
+		}
+	})
+
+	t.Run("repeated DecodeMBFile on same Archiver isolates per-call budgets", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		top := b.add(nil)
+		o0 := b.add(encASCII("$null"))
+		o1 := b.add(b.encDict([2]int{b.add(encASCII("Digest")), b.add(encData(bytes.Repeat([]byte{0xab}, 20)))}))
+		arr := b.add(b.encArray(o0, o1))
+		topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+		b.objects[top] = b.encDict(
+			[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+			[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+			[2]int{b.add(encASCII("$top")), topDict},
+			[2]int{b.add(encASCII("$objects")), arr},
+		)
+		lim := DefaultMBFileLimits()
+		lim.MaxBlobBytes = 20 // exact fit for 1 call; would fail on 2nd call if state leaked!
+		doc, err := OpenBytes(b.build(top), lim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		arch, err := OpenArchiver(context.Background(), doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3; i++ {
+			meta, err := arch.DecodeMBFile(context.Background())
+			if err != nil || !meta.HasDigest || len(meta.Digest) != 20 {
+				t.Fatalf("call %d failed: meta=%+v err=%v", i, meta, err)
+			}
+		}
+	})
 }

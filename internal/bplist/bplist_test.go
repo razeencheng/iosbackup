@@ -711,6 +711,72 @@ func TestBplistThreeByteWidthsASCIIValidationUTF16StreamingSkipCycleAndIOErrors(
 			t.Fatalf("Builder growth alloc bound err=%v, want ErrSizeLimitExceeded", err)
 		}
 	})
+
+	t.Run("nested cycle inside skipped Applications dict rejected without reading PNG blobs", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 2}
+		root := b.add(nil)
+		pngBlob := b.add(encData(bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 128<<10))) // 512 KiB
+		appDict := b.add(b.encDict(
+			[2]int{b.add(encASCII("PlaceholderIcon")), pngBlob},
+			[2]int{b.add(encASCII("CycleBack")), root},
+		))
+		appsDict := b.add(b.encDict([2]int{b.add(encASCII("com.example.app")), appDict}))
+		b.objects[root] = b.encDict(
+			[2]int{b.add(encASCII("IsEncrypted")), b.add(encFalse())},
+			[2]int{b.add(encASCII("Applications")), appsDict},
+		)
+		raw := b.build(root)
+		counter := &byteCountReaderAt{r: bytes.NewReader(raw)}
+		doc, err := Open(counter, int64(len(raw)), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc.DecodeRootDict(context.Background(), map[string]struct{}{"Applications": {}}); !errors.Is(err, ErrCycleDetected) {
+			t.Fatalf("nested skipped cycle err=%v, want ErrCycleDetected", err)
+		}
+		if readBytes := counter.reads.Load(); readBytes > 8192 {
+			t.Fatalf("skipped container walk read %d bytes (should not read PNG blob)", readBytes)
+		}
+	})
+
+	t.Run("decodeData cancels promptly across blob array without reading remaining blobs", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		blob := b.add(encData(bytes.Repeat([]byte{0x77}, 4096)))
+		refs := make([]int, 100)
+		for i := range refs {
+			refs[i] = blob
+		}
+		top := b.add(b.encArray(refs...))
+		raw := b.build(top)
+		ctx, cancel := context.WithCancel(context.Background())
+		var reads atomic.Int64
+		r := &cancelAfterFirstBlobReaderAt{r: bytes.NewReader(raw), reads: &reads, cancel: cancel}
+		doc, err := Open(r, int64(len(raw)), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc.DecodeRoot(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err=%v, want context.Canceled", err)
+		}
+		if reads.Load() > 32<<10 {
+			t.Fatalf("decodeData kept reading after cancel: %d bytes", reads.Load())
+		}
+	})
+}
+
+type cancelAfterFirstBlobReaderAt struct {
+	r      *bytes.Reader
+	reads  *atomic.Int64
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterFirstBlobReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	c.reads.Add(int64(n))
+	if n >= 4096 {
+		c.cancel()
+	}
+	return n, err
 }
 
 type failingReaderAt struct{ err error }
