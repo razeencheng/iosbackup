@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -435,4 +436,84 @@ func TestBackupBinaryPlistAdversarialInputs(t *testing.T) {
 			t.Fatalf("cancelled err=%v, want context.Canceled", err)
 		}
 	})
+
+	t.Run("cancellation during final ReadAt is not ignored", func(t *testing.T) {
+		b := &synthBplist{refW: 1}
+		root := b.add(b.dict([2]int{b.add(sbASCII("Date")), b.add(sbDate(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))}))
+		raw := b.build(root)
+		ctx, cancel := context.WithCancel(context.Background())
+		r := &cancelAfterOffsetReaderAt{r: bytes.NewReader(raw), cancel: cancel}
+		if _, err := testPlistLimit.parseBackupBinaryPlistReaderAt(ctx, r, int64(len(raw)), nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("late ReadAt cancel err=%v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("skipped Applications cycle rejected by runBackupCheck quick", func(t *testing.T) {
+		_, src, dir := checkFixture(t)
+		b := &synthBplist{refW: 1}
+		top := b.add(nil)
+		b.objs[top] = b.dict(
+			[2]int{b.add(sbASCII("IsEncrypted")), b.add(sbBool(false))},
+			[2]int{b.add(sbASCII("Applications")), top},
+		)
+		if err := os.WriteFile(filepath.Join(dir, "Manifest.plist"), b.build(top), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := testPlistLimit.runBackupCheck(context.Background(), src, "quick", nil, nil)
+		if got.State != "issues" || got.Reason != "metadata_invalid" || got.MetadataComplete {
+			t.Fatalf("root cycle in skipped Applications passed quick check: %+v", got)
+		}
+	})
+
+	t.Run("underlying ReaderAt EIO maps to unavailable/read_failed not corrupt", func(t *testing.T) {
+		_, err := testPlistLimit.parseBackupBinaryPlistReaderAt(context.Background(), errReaderAt{err: syscall.EIO}, 64, nil)
+		if errors.Is(err, errBackupIndexCorrupt) {
+			t.Fatalf("disk EIO misclassified as corrupt: %v", err)
+		}
+		state, reason := backupCheckError(err)
+		if state != "unavailable" || reason != "read_failed" {
+			t.Fatalf("backupCheckError(EIO)=(%s,%s), want (unavailable,read_failed)", state, reason)
+		}
+	})
+
+	t.Run("CF$UID normalization map expansion charged against limit", func(t *testing.T) {
+		b := &synthBplist{refW: 1}
+		uidObj := b.add(sbUID1(1))
+		refs := make([]int, 10_000)
+		for i := range refs {
+			refs[i] = uidObj
+		}
+		arr := b.add(b.arr(refs...))
+		root := b.add(b.dict([2]int{b.add(sbASCII("uids")), arr}))
+		if _, err := testPlistLimit.parseBackupPlist(context.Background(), b.build(root), nil); !errors.Is(err, errPlistTooLarge) {
+			t.Fatalf("UID map fanout err=%v, want errPlistTooLarge", err)
+		}
+	})
+
+	t.Run("unserializable RFC3339 date year rejected as corrupt", func(t *testing.T) {
+		b := &synthBplist{refW: 1}
+		farFuture := binary.BigEndian.AppendUint64([]byte{0x33}, math.Float64bits(3e11)) // year ~11507
+		root := b.add(b.dict([2]int{b.add(sbASCII("Date")), b.add(farFuture)}))
+		if _, err := testPlistLimit.parseBackupPlist(context.Background(), b.build(root), nil); !errors.Is(err, errBackupIndexCorrupt) {
+			t.Fatalf("year > 9999 date err=%v, want errBackupIndexCorrupt", err)
+		}
+	})
 }
+
+type cancelAfterOffsetReaderAt struct {
+	r      *bytes.Reader
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterOffsetReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	// Cancel once payload bytes past the header are read (while leaving trailer reads clean).
+	if off >= 8 && off < c.r.Size()-32 {
+		c.cancel()
+	}
+	return n, err
+}
+
+type errReaderAt struct{ err error }
+
+func (e errReaderAt) ReadAt(p []byte, off int64) (int, error) { return 0, e.err }

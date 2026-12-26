@@ -303,4 +303,109 @@ func TestArchiverRejectsInvalidEnvelopeOutOfRangeUIDAndUIDCycles(t *testing.T) {
 			t.Fatalf("cross-space UID err=%v, want ErrUIDOutOfRange", err)
 		}
 	})
+
+	t.Run("explicit $class validates MBFile and subclasses and rejects non-MBFile or $null", func(t *testing.T) {
+		makeWithClass := func(classObj []byte, useNullClass bool) []byte {
+			b := &rawBplistBuilder{refSize: 1}
+			top := b.add(nil)
+			o0 := b.add(encASCII("$null"))
+			classUID := uint64(2)
+			if useNullClass {
+				classUID = 0
+			}
+			o1 := b.add(b.encDict(
+				[2]int{b.add(encASCII("$class")), b.add(encUID(1, classUID))},
+				[2]int{b.add(encASCII("Size")), b.add(encInt8(7))},
+			))
+			var arr int
+			if useNullClass {
+				arr = b.add(b.encArray(o0, o1))
+			} else {
+				o2 := b.add(classObj)
+				arr = b.add(b.encArray(o0, o1, o2))
+			}
+			topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+			b.objects[top] = b.encDict(
+				[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+				[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+				[2]int{b.add(encASCII("$top")), topDict},
+				[2]int{b.add(encASCII("$objects")), arr},
+			)
+			return b.build(top)
+		}
+
+		// Subclass declaring MBFile in $classes must pass.
+		bSub := &rawBplistBuilder{refSize: 1}
+		topSub := bSub.add(nil)
+		o0 := bSub.add(encASCII("$null"))
+		o1 := bSub.add(bSub.encDict(
+			[2]int{bSub.add(encASCII("$class")), bSub.add(encUID(1, 2))},
+			[2]int{bSub.add(encASCII("Size")), bSub.add(encInt8(7))},
+		))
+		o2 := bSub.add(bSub.encDict(
+			[2]int{bSub.add(encASCII("$classname")), bSub.add(encASCII("CustomMBFile"))},
+			[2]int{bSub.add(encASCII("$classes")), bSub.add(bSub.encArray(bSub.add(encASCII("CustomMBFile")), bSub.add(encASCII("MBFile")), bSub.add(encASCII("NSObject"))))},
+		))
+		arrSub := bSub.add(bSub.encArray(o0, o1, o2))
+		topDictSub := bSub.add(bSub.encDict([2]int{bSub.add(encASCII("root")), bSub.add(encUID(1, 1))}))
+		bSub.objects[topSub] = bSub.encDict(
+			[2]int{bSub.add(encASCII("$archiver")), bSub.add(encASCII("NSKeyedArchiver"))},
+			[2]int{bSub.add(encASCII("$version")), bSub.add(encInt32(100000))},
+			[2]int{bSub.add(encASCII("$top")), topDictSub},
+			[2]int{bSub.add(encASCII("$objects")), arrSub},
+		)
+		if meta, err := DecodeMBFile(context.Background(), bSub.build(topSub), DefaultMBFileLimits()); err != nil || meta.Size == nil || *meta.Size != 7 {
+			t.Fatalf("MBFile subclass rejected: meta=%+v err=%v", meta, err)
+		}
+
+		// $class pointing to NSDictionary must be rejected.
+		bBad := &rawBplistBuilder{refSize: 1}
+		topBad := bBad.add(nil)
+		bo0 := bBad.add(encASCII("$null"))
+		bo1 := bBad.add(bBad.encDict([2]int{bBad.add(encASCII("$class")), bBad.add(encUID(1, 2))}))
+		bo2 := bBad.add(bBad.encDict(
+			[2]int{bBad.add(encASCII("$classname")), bBad.add(encASCII("NSDictionary"))},
+			[2]int{bBad.add(encASCII("$classes")), bBad.add(bBad.encArray(bBad.add(encASCII("NSDictionary")), bBad.add(encASCII("NSObject"))))},
+		))
+		arrBad := bBad.add(bBad.encArray(bo0, bo1, bo2))
+		topDictBad := bBad.add(bBad.encDict([2]int{bBad.add(encASCII("root")), bBad.add(encUID(1, 1))}))
+		bBad.objects[topBad] = bBad.encDict(
+			[2]int{bBad.add(encASCII("$archiver")), bBad.add(encASCII("NSKeyedArchiver"))},
+			[2]int{bBad.add(encASCII("$version")), bBad.add(encInt32(100000))},
+			[2]int{bBad.add(encASCII("$top")), topDictBad},
+			[2]int{bBad.add(encASCII("$objects")), arrBad},
+		)
+		if _, err := DecodeMBFile(context.Background(), bBad.build(topBad), DefaultMBFileLimits()); !errors.Is(err, ErrInvalidMBFile) {
+			t.Fatalf("NSDictionary $class err=%v, want ErrInvalidMBFile", err)
+		}
+
+		// $class pointing to $null must be rejected.
+		if _, err := DecodeMBFile(context.Background(), makeWithClass(nil, true), DefaultMBFileLimits()); !errors.Is(err, ErrInvalidMBFile) {
+			t.Fatalf("$null $class err=%v, want ErrInvalidMBFile", err)
+		}
+	})
+
+	t.Run("preserves ErrLimitExceeded and context.Canceled error chains", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		top := b.add(nil)
+		o0 := b.add(encASCII("$null"))
+		o1 := b.add(b.encDict([2]int{b.add(encASCII("Size")), b.add(encInt8(1))}))
+		arr := b.add(b.encArray(o0, o1))
+		topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+		b.objects[top] = b.encDict(
+			[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+			[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+			[2]int{b.add(encASCII("$top")), topDict},
+			[2]int{b.add(encASCII("$objects")), arr},
+		)
+		raw := b.build(top)
+
+		// Tight MaxVisitedNodes must surface ErrLimitExceeded (NOT ErrInvalidMBFile/ErrInvalidArchiver).
+		lim := DefaultMBFileLimits()
+		lim.MaxVisitedNodes = 8
+		_, err := DecodeMBFile(context.Background(), raw, lim)
+		if !errors.Is(err, ErrLimitExceeded) || errors.Is(err, ErrInvalidMBFile) || errors.Is(err, ErrInvalidArchiver) {
+			t.Fatalf("limit error was masked: %v", err)
+		}
+	})
 }

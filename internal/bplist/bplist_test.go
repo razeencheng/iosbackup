@@ -457,11 +457,13 @@ func TestBplistRejectsOverflowsNonFiniteCyclesAndDAGBombs(t *testing.T) {
 		top := b.add(encTrue())
 		valid := b.build(top)
 
-		// Corrupt offsetIntSize = 3
-		badWidth := bytes.Clone(valid)
-		badWidth[len(badWidth)-32+6] = 3
-		if _, err := OpenBytes(badWidth, DefaultLimits()); !errors.Is(err, ErrInvalidPlist) {
-			t.Fatalf("bad offsetIntSize err=%v", err)
+		// Corrupt offsetIntSize = 0 and 9
+		for _, badW := range []byte{0, 9} {
+			badWidth := bytes.Clone(valid)
+			badWidth[len(badWidth)-32+6] = badW
+			if _, err := OpenBytes(badWidth, DefaultLimits()); !errors.Is(err, ErrInvalidPlist) {
+				t.Fatalf("bad offsetIntSize=%d err=%v", badW, err)
+			}
 		}
 
 		// Overflowing numObjects * offsetIntSize
@@ -529,3 +531,146 @@ func TestDecodeRootDictSkipsGiantApplicationsWithoutReadingPayload(t *testing.T)
 		t.Fatalf("random-access skip read too many bytes: %d (file=%d)", totalRead, len(raw))
 	}
 }
+
+func (b *rawBplistBuilder) buildWithOffsetWidth(top int, offSize uint8) []byte {
+	refSize := b.refSize
+	if refSize == 0 {
+		refSize = 1
+	}
+	body := []byte(bplistMagic)
+	offsets := make([]uint64, len(b.objects))
+	for i, obj := range b.objects {
+		offsets[i] = uint64(len(body))
+		body = append(body, obj...)
+	}
+	offTablePos := uint64(len(body))
+	for _, off := range offsets {
+		raw := make([]byte, offSize)
+		v := off
+		for i := int(offSize) - 1; i >= 0; i-- {
+			raw[i] = byte(v)
+			v >>= 8
+		}
+		body = append(body, raw...)
+	}
+	var trailer [32]byte
+	trailer[6] = offSize
+	trailer[7] = refSize
+	binary.BigEndian.PutUint64(trailer[8:16], uint64(len(b.objects)))
+	binary.BigEndian.PutUint64(trailer[16:24], uint64(top))
+	binary.BigEndian.PutUint64(trailer[24:32], offTablePos)
+	return append(body, trailer[:]...)
+}
+
+func TestBplistThreeByteWidthsASCIIValidationUTF16StreamingSkipCycleAndIOErrors(t *testing.T) {
+	t.Run("3-byte offset and 3-byte ref widths", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 3}
+		root := b.add(nil)
+		// >64 KiB payload so real offsets exceed 2 bytes and genuinely require 3-byte offset width.
+		pad := b.add(encData(bytes.Repeat([]byte{0x42}, 70<<10)))
+		kPad := b.add(encASCII("Pad"))
+		kName := b.add(encASCII("Name"))
+		vName := b.add(encASCII("three-byte-ok"))
+		b.objects[root] = b.encDict([2]int{kPad, pad}, [2]int{kName, vName})
+		raw := b.buildWithOffsetWidth(root, 3)
+
+		doc, err := OpenBytes(raw, DefaultLimits())
+		if err != nil {
+			t.Fatalf("OpenBytes(3-byte width) failed: %v", err)
+		}
+		got, err := doc.DecodeRootDict(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("DecodeRootDict(3-byte width) failed: %v", err)
+		}
+		if got["Name"] != "three-byte-ok" || len(got["Pad"].([]byte)) != 70<<10 {
+			t.Fatalf("unexpected decoded values: name=%v padLen=%d", got["Name"], len(got["Pad"].([]byte)))
+		}
+	})
+
+	t.Run("non-ASCII bytes in 0x5x string rejected", func(t *testing.T) {
+		b := &rawBplistBuilder{}
+		top := b.add([]byte{0x52, 'a', 0xff})
+		doc, err := OpenBytes(b.build(top), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc.DecodeRoot(context.Background()); !errors.Is(err, ErrInvalidPlist) {
+			t.Fatalf("non-ASCII 0x5x err=%v, want ErrInvalidPlist", err)
+		}
+	})
+
+	t.Run("UTF-16BE chunk boundary surrogate pair and incremental budget enforcement", func(t *testing.T) {
+		// Split 🚀 (0xD83D 0xDE80) across the 2048-code-unit chunk boundary (index 2047 and 2048).
+		units := make([]uint16, 0, utf16ChunkUnits+4)
+		for i := 0; i < utf16ChunkUnits-1; i++ {
+			units = append(units, 'a')
+		}
+		units = append(units, 0xD83D, 0xDE80, 'Z')
+		b := &rawBplistBuilder{}
+		top := b.add(encUTF16BERawUnits(units...))
+		doc, err := OpenBytes(b.build(top), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := doc.DecodeRoot(context.Background())
+		if err != nil {
+			t.Fatalf("split-boundary surrogate decode failed: %v", err)
+		}
+		want := strings.Repeat("a", utf16ChunkUnits-1) + "🚀Z"
+		if got != want {
+			t.Fatalf("split-boundary surrogate mismatch: len=%d wantLen=%d", len(got.(string)), len(want))
+		}
+
+		// Oversized CJK UTF-16BE string (each unit = 3 UTF-8 bytes) must stop streaming early
+		// before reading the tail of the string.
+		cjkUnits := make([]uint16, utf16ChunkUnits*4) // 8192 CJK units = 16 KiB raw -> 24 KiB UTF-8
+		for i := range cjkUnits {
+			cjkUnits[i] = 0x4E2D // '中' (3 bytes in UTF-8)
+		}
+		b2 := &rawBplistBuilder{}
+		top2 := b2.add(encUTF16BERawUnits(cjkUnits...))
+		raw2 := b2.build(top2)
+		counter := &byteCountReaderAt{r: bytes.NewReader(raw2)}
+		lim := DefaultLimits()
+		lim.MaxStringBytes = 8192 // allows ~1 chunk (6144B), fails before chunk 3-4!
+		lim.MaxAllocBytes = 16384
+		doc2, err := Open(counter, int64(len(raw2)), lim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc2.DecodeRoot(context.Background()); !errors.Is(err, ErrSizeLimitExceeded) {
+			t.Fatalf("oversized UTF-16BE err=%v, want ErrSizeLimitExceeded", err)
+		}
+		if readBytes := counter.reads.Load(); readBytes >= int64(len(raw2))-4096 {
+			t.Fatalf("streaming UTF-16BE read too much (%d of %d bytes) before tripping budget", readBytes, len(raw2))
+		}
+	})
+
+	t.Run("skipped key pointing to root dict rejected as cycle", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		root := b.add(nil)
+		b.objects[root] = b.encDict(
+			[2]int{b.add(encASCII("IsEncrypted")), b.add(encFalse())},
+			[2]int{b.add(encASCII("Applications")), root},
+		)
+		doc, err := OpenBytes(b.build(root), DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc.DecodeRootDict(context.Background(), map[string]struct{}{"Applications": {}}); !errors.Is(err, ErrCycleDetected) {
+			t.Fatalf("skipped-key cycle err=%v, want ErrCycleDetected", err)
+		}
+	})
+
+	t.Run("underlying IO error preserved unwrapped", func(t *testing.T) {
+		diskErr := errors.New("simulated EIO")
+		_, err := Open(failingReaderAt{err: diskErr}, 64, DefaultLimits())
+		if !errors.Is(err, diskErr) || errors.Is(err, ErrInvalidPlist) {
+			t.Fatalf("IO error was masked: err=%v", err)
+		}
+	})
+}
+
+type failingReaderAt struct{ err error }
+
+func (f failingReaderAt) ReadAt(p []byte, off int64) (int, error) { return 0, f.err }

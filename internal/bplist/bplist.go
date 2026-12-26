@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +19,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 const (
@@ -27,6 +29,10 @@ const (
 	minFileSize   = headerSize + trailerSize
 	appleEpochSec = 978307200 // 2001-01-01T00:00:00Z as Unix seconds
 	maxAbsDateSec = 1e12      // Bounds float64 seconds to avoid int64 overflow in time.Unix
+
+	// Chunk size (in UTF-16 code units) for streaming UTF-16BE decoding so budgets
+	// are charged incrementally before allocating full UTF-8 output.
+	utf16ChunkUnits = 2048
 
 	// Overhead estimates charged against MaxAllocBytes for container structures so
 	// empty/small container DAG bombs cannot exhaust memory either.
@@ -56,6 +62,15 @@ type Limits struct {
 	MaxStringBytes     int64
 	MaxAllocBytes      int64
 	AllowDuplicateKeys bool
+}
+
+// DecodeStats reports cumulative resource usage charged during a decode operation.
+type DecodeStats struct {
+	VisitedNodes int
+	RefEdges     int
+	BlobBytes    int64
+	StringBytes  int64
+	AllocBytes   int64
 }
 
 // DefaultLimits returns conservative general-purpose limits suitable for metadata plists.
@@ -124,6 +139,8 @@ type Document struct {
 
 // Open validates the bplist00 header and 32-byte trailer from r without reading the
 // object payload or loading the entire offset table into memory.
+// Underlying non-EOF I/O errors from r are returned unwrapped so callers can distinguish
+// storage read failures from malformed plist structure.
 func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 	if r == nil {
 		return nil, fmt.Errorf("%w: nil reader", ErrInvalidPlist)
@@ -135,7 +152,7 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 
 	var magic [headerSize]byte
 	if err := readExactAt(r, magic[:], 0); err != nil {
-		return nil, fmt.Errorf("%w: read magic: %v", ErrInvalidPlist, err)
+		return nil, err
 	}
 	if string(magic[:]) != bplistMagic {
 		return nil, fmt.Errorf("%w: unsupported magic", ErrInvalidPlist)
@@ -143,7 +160,7 @@ func Open(r io.ReaderAt, size int64, lim Limits) (*Document, error) {
 
 	var trailer [trailerSize]byte
 	if err := readExactAt(r, trailer[:], size-trailerSize); err != nil {
-		return nil, fmt.Errorf("%w: read trailer: %v", ErrInvalidPlist, err)
+		return nil, err
 	}
 
 	offsetIntSize := trailer[6]
@@ -199,8 +216,11 @@ func OpenBytes(data []byte, lim Limits) (*Document, error) {
 // NumObjects returns the total number of objects declared in the bplist00 trailer.
 func (d *Document) NumObjects() uint64 { return d.numObjects }
 
+// validWidth accepts any big-endian integer width from 1 through 8 bytes (including 3-byte
+// offset table entries emitted by Apple Foundation / plutil and Python plistlib for files
+// between 64 KiB and 16 MiB).
 func validWidth(w uint8) bool {
-	return w == 1 || w == 2 || w == 4 || w == 8
+	return w >= 1 && w <= 8
 }
 
 // decodeState tracks cumulative resource usage and active recursion path across a decode operation.
@@ -218,6 +238,16 @@ func newDecodeState(lim Limits) *decodeState {
 	return &decodeState{
 		limits:   lim,
 		visiting: make(map[objIndex]bool, 16),
+	}
+}
+
+func (s *decodeState) stats() DecodeStats {
+	return DecodeStats{
+		VisitedNodes: s.visitedNodes,
+		RefEdges:     s.refEdges,
+		BlobBytes:    s.blobBytes,
+		StringBytes:  s.stringBytes,
+		AllocBytes:   s.allocBytes,
 	}
 }
 
@@ -292,7 +322,14 @@ func (d *Document) DecodeRoot(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	state := newDecodeState(d.limits)
-	return d.decodeObject(ctx, state, d.topObject, 1)
+	val, err := d.decodeObject(ctx, state, d.topObject, 1)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return val, nil
 }
 
 // DecodeRootDict decodes a root dictionary while optionally skipping materialization of
@@ -300,16 +337,30 @@ func (d *Document) DecodeRoot(ctx context.Context) (any, error) {
 // icon dictionaries in binary Manifest.plist).
 //
 // Even for skipped keys, the root dictionary structure, all root key strings, duplicate-key
-// uniqueness, and the skipped value's object reference and marker header are still validated.
+// uniqueness, active-path cycle rejection, and the skipped value's object header are validated.
 func (d *Document) DecodeRootDict(ctx context.Context, skipKeys map[string]struct{}) (map[string]any, error) {
+	dict, _, err := d.DecodeRootDictWithStats(ctx, skipKeys)
+	return dict, err
+}
+
+// DecodeRootDictWithStats behaves identically to DecodeRootDict and also returns cumulative
+// DecodeStats so callers performing post-processing can account against the same budget.
+func (d *Document) DecodeRootDictWithStats(ctx context.Context, skipKeys map[string]struct{}) (map[string]any, DecodeStats, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, DecodeStats{}, err
 	}
 	state := newDecodeState(d.limits)
-	return d.decodeDictObject(ctx, state, d.topObject, 1, skipKeys)
+	dict, err := d.decodeDictObject(ctx, state, d.topObject, 1, skipKeys)
+	if err != nil {
+		return nil, state.stats(), err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, state.stats(), err
+	}
+	return dict, state.stats(), nil
 }
 
 func (d *Document) readObjectOffset(idx objIndex) (uint64, error) {
@@ -322,7 +373,7 @@ func (d *Document) readObjectOffset(idx objIndex) (uint64, error) {
 	}
 	var raw [8]byte
 	if err := readExactAt(d.r, raw[:d.offsetIntSize], int64(entryPos)); err != nil {
-		return 0, fmt.Errorf("%w: read object offset: %v", ErrInvalidPlist, err)
+		return 0, err
 	}
 	off := decodeBigEndianUint(raw[:d.offsetIntSize])
 	if off < headerSize || off >= d.offsetTableOffset {
@@ -337,7 +388,7 @@ func (d *Document) readMarkerAndLength(off uint64) (marker byte, length uint64, 
 	}
 	var m [1]byte
 	if err := readExactAt(d.r, m[:], int64(off)); err != nil {
-		return 0, 0, 0, fmt.Errorf("%w: read marker: %v", ErrInvalidPlist, err)
+		return 0, 0, 0, err
 	}
 	marker = m[0]
 	hi := marker >> 4
@@ -364,7 +415,7 @@ func (d *Document) readLengthInt(off uint64) (uint64, uint64, error) {
 	}
 	var m [1]byte
 	if err := readExactAt(d.r, m[:], int64(off)); err != nil {
-		return 0, 0, fmt.Errorf("%w: read length marker: %v", ErrInvalidPlist, err)
+		return 0, 0, err
 	}
 	if m[0]>>4 != 0x1 {
 		return 0, 0, fmt.Errorf("%w: extended length marker 0x%02x is not integer", ErrInvalidPlist, m[0])
@@ -379,7 +430,7 @@ func (d *Document) readLengthInt(off uint64) (uint64, uint64, error) {
 	}
 	var raw [16]byte
 	if err := readExactAt(d.r, raw[:nBytes], int64(off+1)); err != nil {
-		return 0, 0, fmt.Errorf("%w: read length integer: %v", ErrInvalidPlist, err)
+		return 0, 0, err
 	}
 	nextOff := off + 1 + nBytes
 	switch exp {
@@ -410,7 +461,7 @@ func (d *Document) readRefAt(pos uint64) (objIndex, error) {
 	}
 	var raw [8]byte
 	if err := readExactAt(d.r, raw[:d.objectRefSize], int64(pos)); err != nil {
-		return 0, fmt.Errorf("%w: read object ref: %v", ErrInvalidPlist, err)
+		return 0, err
 	}
 	ref := decodeBigEndianUint(raw[:d.objectRefSize])
 	if ref >= d.numObjects {
@@ -529,7 +580,7 @@ func (d *Document) decodeObject(ctx context.Context, state *decodeState, idx obj
 		return d.decodeASCIIString(state, length, payloadOff, avail)
 
 	case 0x6:
-		return d.decodeUTF16BEString(state, length, payloadOff, avail)
+		return d.decodeUTF16BEString(ctx, state, length, payloadOff, avail)
 
 	case 0x8:
 		return d.decodeUID(marker&0x0f, payloadOff, avail)
@@ -582,7 +633,7 @@ func (d *Document) decodeInt(exp uint8, payloadOff, avail uint64) (any, error) {
 	}
 	var raw [16]byte
 	if err := readExactAt(d.r, raw[:nBytes], int64(payloadOff)); err != nil {
-		return nil, fmt.Errorf("%w: read integer: %v", ErrInvalidPlist, err)
+		return nil, err
 	}
 	switch exp {
 	case 0, 1, 2:
@@ -618,7 +669,7 @@ func (d *Document) decodeReal(exp uint8, payloadOff, avail uint64) (float64, err
 		}
 		var raw [4]byte
 		if err := readExactAt(d.r, raw[:], int64(payloadOff)); err != nil {
-			return 0, fmt.Errorf("%w: read float32: %v", ErrInvalidPlist, err)
+			return 0, err
 		}
 		v := float64(math.Float32frombits(binary.BigEndian.Uint32(raw[:])))
 		if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -631,7 +682,7 @@ func (d *Document) decodeReal(exp uint8, payloadOff, avail uint64) (float64, err
 		}
 		var raw [8]byte
 		if err := readExactAt(d.r, raw[:], int64(payloadOff)); err != nil {
-			return 0, fmt.Errorf("%w: read float64: %v", ErrInvalidPlist, err)
+			return 0, err
 		}
 		v := math.Float64frombits(binary.BigEndian.Uint64(raw[:]))
 		if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -649,7 +700,7 @@ func (d *Document) decodeDate(payloadOff, avail uint64) (time.Time, error) {
 	}
 	var raw [8]byte
 	if err := readExactAt(d.r, raw[:], int64(payloadOff)); err != nil {
-		return time.Time{}, fmt.Errorf("%w: read date: %v", ErrInvalidPlist, err)
+		return time.Time{}, err
 	}
 	secs := math.Float64frombits(binary.BigEndian.Uint64(raw[:]))
 	if math.IsNaN(secs) || math.IsInf(secs, 0) || math.Abs(secs) > maxAbsDateSec {
@@ -684,7 +735,7 @@ func (d *Document) decodeData(state *decodeState, length, payloadOff, avail uint
 	}
 	out := make([]byte, int(length))
 	if err := readExactAt(d.r, out, int64(payloadOff)); err != nil {
-		return nil, fmt.Errorf("%w: read data: %v", ErrInvalidPlist, err)
+		return nil, err
 	}
 	return out, nil
 }
@@ -704,45 +755,136 @@ func (d *Document) decodeASCIIString(state *decodeState, length, payloadOff, ava
 	}
 	buf := make([]byte, int(length))
 	if err := readExactAt(d.r, buf, int64(payloadOff)); err != nil {
-		return "", fmt.Errorf("%w: read ASCII string: %v", ErrInvalidPlist, err)
+		return "", err
+	}
+	for _, b := range buf {
+		if b >= 0x80 {
+			return "", fmt.Errorf("%w: non-ASCII byte 0x%02x in 0x5x ASCII string", ErrInvalidPlist, b)
+		}
 	}
 	return string(buf), nil
 }
 
-func (d *Document) decodeUTF16BEString(state *decodeState, codeUnits, payloadOff, avail uint64) (string, error) {
+// decodeUTF16BEString stream-decodes UTF-16BE code units in fixed 4 KiB chunks so that
+// decoded UTF-8 byte growth is charged against MaxStringBytes/MaxAllocBytes BEFORE memory
+// is allocated for subsequent chunks. Valid surrogate pairs (including pairs straddling a
+// chunk boundary) decode to their Unicode scalar value; lone high or low surrogates become U+FFFD.
+func (d *Document) decodeUTF16BEString(ctx context.Context, state *decodeState, codeUnits, payloadOff, avail uint64) (string, error) {
 	if codeUnits > avail/2 || codeUnits > uint64(math.MaxInt)/3 {
 		return "", fmt.Errorf("%w: UTF-16BE string length %d out of bounds", ErrInvalidPlist, codeUnits)
-	}
-	rawBytes := codeUnits * 2
-	// Charge raw read buffer before allocating, then charge any extra UTF-8 expansion after decoding.
-	if err := state.chargeString(rawBytes); err != nil {
-		return "", err
 	}
 	if codeUnits == 0 {
 		return "", nil
 	}
-	raw := make([]byte, int(rawBytes))
-	if err := readExactAt(d.r, raw, int64(payloadOff)); err != nil {
-		return "", fmt.Errorf("%w: read UTF-16BE string: %v", ErrInvalidPlist, err)
+	// Every UTF-16 code unit produces at least 1 UTF-8 byte, so fail fast if even the lower
+	// bound already exceeds the remaining string/allocation budget.
+	if codeUnits > uint64(state.limits.MaxStringBytes-state.stringBytes) || codeUnits > uint64(state.limits.MaxAllocBytes-state.allocBytes) {
+		return "", fmt.Errorf("%w: UTF-16BE string minimum length %d exceeds budget", ErrSizeLimitExceeded, codeUnits)
 	}
-	decoded := decodeUTF16BEBytes(raw)
-	if uint64(len(decoded)) > rawBytes {
-		if err := state.chargeString(uint64(len(decoded)) - rawBytes); err != nil {
+
+	var chunkRaw [utf16ChunkUnits * 2]byte
+	var out strings.Builder
+	var pendingHigh uint16
+	hasPendingHigh := false
+
+	remaining := codeUnits
+	curOff := payloadOff
+	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		nUnits := remaining
+		if nUnits > utf16ChunkUnits {
+			nUnits = utf16ChunkUnits
+		}
+		rawSlice := chunkRaw[:nUnits*2]
+		if err := readExactAt(d.r, rawSlice, int64(curOff)); err != nil {
+			return "", err
+		}
+		curOff += nUnits * 2
+		remaining -= nUnits
+
+		// Pass 1: measure exact UTF-8 byte length of this chunk before growing strings.Builder.
+		chunkUTF8Bytes, nextHasHigh, nextHigh := measureUTF16BEChunk(rawSlice, hasPendingHigh, pendingHigh, remaining == 0)
+		if err := state.chargeString(uint64(chunkUTF8Bytes)); err != nil {
+			return "", err
+		}
+
+		// Pass 2: append decoded runes into strings.Builder.
+		out.Grow(chunkUTF8Bytes)
+		appendUTF16BEChunk(&out, rawSlice, hasPendingHigh, pendingHigh, remaining == 0)
+		hasPendingHigh = nextHasHigh
+		pendingHigh = nextHigh
 	}
-	return decoded, nil
+	return out.String(), nil
 }
 
-// decodeUTF16BEBytes decodes big-endian UTF-16 code units into valid UTF-8.
-// Valid surrogate pairs decode to their supplementary Unicode scalar value; lone high
-// surrogates (including at end-of-string or followed by a non-low unit) and stray low
-// surrogates are replaced with U+FFFD without dropping neighboring code units.
-func decodeUTF16BEBytes(raw []byte) string {
+func measureUTF16BEChunk(raw []byte, hasPendingHigh bool, pendingHigh uint16, isLast bool) (utf8Bytes int, nextHasHigh bool, nextHigh uint16) {
 	n := len(raw) / 2
-	var b strings.Builder
-	b.Grow(n)
-	for i := 0; i < n; {
+	i := 0
+	if hasPendingHigh {
+		if n > 0 {
+			first := binary.BigEndian.Uint16(raw[0:2])
+			if first >= 0xdc00 && first <= 0xdfff {
+				utf8Bytes += utf8.RuneLen(utf16.DecodeRune(rune(pendingHigh), rune(first)))
+				i = 1
+			} else {
+				utf8Bytes += utf8.RuneLen(unicode.ReplacementChar)
+			}
+		} else {
+			utf8Bytes += utf8.RuneLen(unicode.ReplacementChar)
+		}
+		hasPendingHigh = false
+	}
+
+	for i < n {
+		r1 := binary.BigEndian.Uint16(raw[i*2 : i*2+2])
+		switch {
+		case r1 >= 0xd800 && r1 <= 0xdbff:
+			if i+1 < n {
+				r2 := binary.BigEndian.Uint16(raw[(i+1)*2 : (i+1)*2+2])
+				if r2 >= 0xdc00 && r2 <= 0xdfff {
+					utf8Bytes += utf8.RuneLen(utf16.DecodeRune(rune(r1), rune(r2)))
+					i += 2
+					continue
+				}
+				utf8Bytes += utf8.RuneLen(unicode.ReplacementChar)
+				i++
+			} else if isLast {
+				utf8Bytes += utf8.RuneLen(unicode.ReplacementChar)
+				i++
+			} else {
+				return utf8Bytes, true, r1
+			}
+		case r1 >= 0xdc00 && r1 <= 0xdfff:
+			utf8Bytes += utf8.RuneLen(unicode.ReplacementChar)
+			i++
+		default:
+			utf8Bytes += utf8.RuneLen(rune(r1))
+			i++
+		}
+	}
+	return utf8Bytes, false, 0
+}
+
+func appendUTF16BEChunk(b *strings.Builder, raw []byte, hasPendingHigh bool, pendingHigh uint16, isLast bool) {
+	n := len(raw) / 2
+	i := 0
+	if hasPendingHigh {
+		if n > 0 {
+			first := binary.BigEndian.Uint16(raw[0:2])
+			if first >= 0xdc00 && first <= 0xdfff {
+				b.WriteRune(utf16.DecodeRune(rune(pendingHigh), rune(first)))
+				i = 1
+			} else {
+				b.WriteRune(unicode.ReplacementChar)
+			}
+		} else {
+			b.WriteRune(unicode.ReplacementChar)
+		}
+	}
+
+	for i < n {
 		r1 := binary.BigEndian.Uint16(raw[i*2 : i*2+2])
 		switch {
 		case r1 >= 0xd800 && r1 <= 0xdbff:
@@ -753,9 +895,14 @@ func decodeUTF16BEBytes(raw []byte) string {
 					i += 2
 					continue
 				}
+				b.WriteRune(unicode.ReplacementChar)
+				i++
+			} else if isLast {
+				b.WriteRune(unicode.ReplacementChar)
+				i++
+			} else {
+				return
 			}
-			b.WriteRune(unicode.ReplacementChar)
-			i++
 		case r1 >= 0xdc00 && r1 <= 0xdfff:
 			b.WriteRune(unicode.ReplacementChar)
 			i++
@@ -764,7 +911,6 @@ func decodeUTF16BEBytes(raw []byte) string {
 			i++
 		}
 	}
-	return b.String()
 }
 
 func (d *Document) decodeUID(lo uint8, payloadOff, avail uint64) (UID, error) {
@@ -776,7 +922,7 @@ func (d *Document) decodeUID(lo uint8, payloadOff, avail uint64) (UID, error) {
 	}
 	var raw [16]byte
 	if err := readExactAt(d.r, raw[:nBytes], int64(payloadOff)); err != nil {
-		return 0, fmt.Errorf("%w: read CF$UID: %v", ErrInvalidPlist, err)
+		return 0, err
 	}
 	if nBytes > 8 {
 		for _, b := range raw[:nBytes-8] {
@@ -871,6 +1017,9 @@ func (d *Document) decodeDictBody(ctx context.Context, state *decodeState, count
 		}
 		if len(skipKeys) > 0 {
 			if _, skip := skipKeys[keyVal]; skip {
+				if state.visiting[valRef] {
+					return nil, fmt.Errorf("%w: bplist object %d", ErrCycleDetected, valRef)
+				}
 				if err := d.validateSkippedObjectHeader(valRef); err != nil {
 					return nil, err
 				}
@@ -912,7 +1061,7 @@ func (d *Document) decodeStringObject(ctx context.Context, state *decodeState, i
 	case 0x5:
 		return d.decodeASCIIString(state, length, payloadOff, avail)
 	case 0x6:
-		return d.decodeUTF16BEString(state, length, payloadOff, avail)
+		return d.decodeUTF16BEString(ctx, state, length, payloadOff, avail)
 	default:
 		return "", fmt.Errorf("%w: dictionary key marker 0x%02x is not string", ErrInvalidPlist, marker)
 	}
@@ -1025,6 +1174,9 @@ func decodeBigEndianUint(b []byte) uint64 {
 	return v
 }
 
+// readExactAt reads exactly len(buf) bytes from r at off. Unexpected EOF is mapped to
+// ErrInvalidPlist (truncated file), while other underlying I/O errors are returned directly
+// so callers can distinguish storage read failures from plist corruption.
 func readExactAt(r io.ReaderAt, buf []byte, off int64) error {
 	if off < 0 {
 		return fmt.Errorf("%w: negative offset %d", ErrInvalidPlist, off)
@@ -1037,12 +1189,15 @@ func readExactAt(r io.ReaderAt, buf []byte, off int64) error {
 		}
 		total += n
 		if total == len(buf) {
-			if err == nil || err == io.EOF {
+			if err == nil || errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err
 		}
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return fmt.Errorf("%w: unexpected EOF at offset %d", ErrInvalidPlist, off)
+			}
 			return err
 		}
 		if n == 0 {

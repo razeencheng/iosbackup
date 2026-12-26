@@ -3,6 +3,7 @@ package bplist
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -12,6 +13,7 @@ const (
 	nsKeyedArchiverName    = "NSKeyedArchiver"
 	nsKeyedArchiverVersion = 100000
 	nsNullSentinel         = "$null"
+	mbFileClassName        = "MBFile"
 )
 
 // Archiver provides lazy, bounded resolution over an NSKeyedArchiver bplist00 document.
@@ -32,6 +34,39 @@ type Archiver struct {
 	visitingUIDs map[UID]bool
 }
 
+// isPassthroughError reports errors whose exact identity must never be masked by
+// ErrInvalidArchiver / ErrInvalidMBFile wrappers (cancellation, limits, cycles, UID bounds,
+// and underlying storage I/O failures).
+func isPassthroughError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrLimitExceeded) ||
+		errors.Is(err, ErrCycleDetected) ||
+		errors.Is(err, ErrUIDOutOfRange) {
+		return true
+	}
+	// Preserve non-bplist underlying I/O errors directly.
+	if !errors.Is(err, ErrInvalidPlist) &&
+		!errors.Is(err, ErrDuplicateKey) &&
+		!errors.Is(err, ErrIntegerOverflow) &&
+		!errors.Is(err, ErrNonFiniteFloat) &&
+		!errors.Is(err, ErrInvalidArchiver) &&
+		!errors.Is(err, ErrInvalidMBFile) {
+		return true
+	}
+	return false
+}
+
+func wrapArchiveFormatErr(base error, msg string, err error) error {
+	if isPassthroughError(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %s: %w", base, msg, err)
+}
+
 // OpenArchiver validates the NSKeyedArchiver envelope ($archiver, $version, $top.root, $objects)
 // lazily without decoding unrelated $objects entries (such as ExtendedAttributes).
 func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
@@ -48,7 +83,7 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	state := newDecodeState(doc.limits)
 	rootRefs, err := doc.readDictRefs(ctx, state, doc.topObject, 1)
 	if err != nil {
-		return nil, err
+		return nil, wrapArchiveFormatErr(ErrInvalidArchiver, "root is not a dictionary", err)
 	}
 
 	archRef, ok := rootRefs["$archiver"]
@@ -81,7 +116,7 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	}
 	objectsBase, objectsCount, err := doc.readArrayBounds(ctx, state, objectsRef, 2)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid $objects: %v", ErrInvalidArchiver, err)
+		return nil, wrapArchiveFormatErr(ErrInvalidArchiver, "invalid $objects", err)
 	}
 	if objectsCount == 0 {
 		return nil, fmt.Errorf("%w: empty $objects array", ErrInvalidArchiver)
@@ -93,7 +128,7 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 	}
 	topDictRefs, err := doc.readDictRefs(ctx, state, topRef, 2)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid $top: %v", ErrInvalidArchiver, err)
+		return nil, wrapArchiveFormatErr(ErrInvalidArchiver, "invalid $top", err)
 	}
 	rootFieldRef, ok := topDictRefs["root"]
 	if !ok {
@@ -144,6 +179,9 @@ func OpenArchiver(ctx context.Context, doc *Document) (*Archiver, error) {
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
@@ -251,26 +289,17 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 	}
 	fields, err := a.doc.readDictRefs(ctx, a.state, rootObjRef, 3)
 	if err != nil {
-		return MBFileMeta{}, fmt.Errorf("%w: root MBFile is not a dictionary: %v", ErrInvalidMBFile, err)
+		return MBFileMeta{}, wrapArchiveFormatErr(ErrInvalidMBFile, "root MBFile is not a dictionary", err)
 	}
 	a.state.visiting[rootObjRef] = true
 	defer delete(a.state.visiting, rootObjRef)
 
-	// Validate $class UID bounds/cycles if present, without rejecting minimal archives lacking $class.
+	// When $class is declared on the root object, validate that it resolves to a class
+	// descriptor whose $classname or $classes inheritance chain includes MBFile.
+	// Minimal fixtures without $class remain accepted.
 	if classRef, ok := fields["$class"]; ok {
-		classVal, err := a.doc.decodeObject(ctx, a.state, classRef, 4)
-		if err != nil {
+		if err := a.validateMBFileClass(ctx, classRef, 4); err != nil {
 			return MBFileMeta{}, err
-		}
-		if uid, ok := classVal.(UID); ok {
-			if a.visitingUIDs[uid] {
-				return MBFileMeta{}, fmt.Errorf("%w: $class UID %d", ErrCycleDetected, uid)
-			}
-			if _, err := a.objectRefForUID(uid); err != nil {
-				return MBFileMeta{}, err
-			}
-		} else {
-			return MBFileMeta{}, fmt.Errorf("%w: $class must be CF$UID, got %T", ErrInvalidMBFile, classVal)
 		}
 	}
 
@@ -409,7 +438,79 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return MBFileMeta{}, err
+	}
 	return meta, nil
+}
+
+func (a *Archiver) validateMBFileClass(ctx context.Context, classRef objIndex, depth int) error {
+	classVal, err := a.doc.decodeObject(ctx, a.state, classRef, depth)
+	if err != nil {
+		return err
+	}
+	uid, ok := classVal.(UID)
+	if !ok {
+		return fmt.Errorf("%w: $class must be CF$UID, got %T", ErrInvalidMBFile, classVal)
+	}
+	if a.isNullUID(uid) {
+		return fmt.Errorf("%w: $class points to $null", ErrInvalidMBFile)
+	}
+	if a.visitingUIDs[uid] {
+		return fmt.Errorf("%w: $class UID %d", ErrCycleDetected, uid)
+	}
+	a.visitingUIDs[uid] = true
+	defer delete(a.visitingUIDs, uid)
+
+	classObjRef, err := a.objectRefForUID(uid)
+	if err != nil {
+		return err
+	}
+	descRefs, err := a.doc.readDictRefs(ctx, a.state, classObjRef, depth+1)
+	if err != nil {
+		return wrapArchiveFormatErr(ErrInvalidMBFile, "$class descriptor is not a dictionary", err)
+	}
+	a.state.visiting[classObjRef] = true
+	defer delete(a.state.visiting, classObjRef)
+
+	nameRef, ok := descRefs["$classname"]
+	if !ok {
+		return fmt.Errorf("%w: $class descriptor missing $classname", ErrInvalidMBFile)
+	}
+	nameVal, err := a.doc.decodeObject(ctx, a.state, nameRef, depth+2)
+	if err != nil {
+		return err
+	}
+	className, ok := nameVal.(string)
+	if !ok || className == "" {
+		return fmt.Errorf("%w: $classname must be non-empty string", ErrInvalidMBFile)
+	}
+	if className == mbFileClassName {
+		return nil
+	}
+
+	// Accept subclasses whose $classes hierarchy explicitly includes MBFile.
+	if classesRef, ok := descRefs["$classes"]; ok {
+		classesVal, err := a.doc.decodeObject(ctx, a.state, classesRef, depth+2)
+		if err != nil {
+			return err
+		}
+		arr, ok := classesVal.([]any)
+		if !ok {
+			return fmt.Errorf("%w: $classes must be array", ErrInvalidMBFile)
+		}
+		for _, elem := range arr {
+			s, ok := elem.(string)
+			if !ok {
+				return fmt.Errorf("%w: $classes element must be string", ErrInvalidMBFile)
+			}
+			if s == mbFileClassName {
+				return nil
+			}
+		}
+	}
+
+	return fmt.Errorf("%w: root object class %q is not %s", ErrInvalidMBFile, className, mbFileClassName)
 }
 
 func (a *Archiver) resolveOptionalInt64(ctx context.Context, ref objIndex, field string, depth int) (int64, bool, error) {

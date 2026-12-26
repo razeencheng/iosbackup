@@ -269,21 +269,32 @@ func (limit plistReadLimit) binaryPlistLimits() bplist.Limits {
 	}
 }
 
+const uidMapAllocCost int64 = 256
+
 func (limit plistReadLimit) parseBackupBinaryPlistReaderAt(ctx context.Context, r io.ReaderAt, size int64, skipKeys map[string]struct{}) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	doc, err := bplist.Open(r, size, limit.binaryPlistLimits())
+	lim := limit.binaryPlistLimits()
+	doc, err := bplist.Open(r, size, lim)
 	if err != nil {
 		return nil, mapBinaryPlistError(err)
 	}
-	values, err := doc.DecodeRootDict(ctx, skipKeys)
+	values, stats, err := doc.DecodeRootDictWithStats(ctx, skipKeys)
 	if err != nil {
 		return nil, mapBinaryPlistError(err)
 	}
-	normalized, err := normalizeBinaryPlistValue(values, 1)
+	remaining := lim.MaxAllocBytes - stats.AllocBytes
+	if remaining < 0 {
+		remaining = 0
+	}
+	visited := 0
+	normalized, err := normalizeBinaryPlistValue(ctx, values, 1, &remaining, &visited)
 	if err != nil {
 		return nil, mapBinaryPlistError(err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	dict, ok := normalized.(map[string]any)
 	if !ok {
@@ -293,25 +304,44 @@ func (limit plistReadLimit) parseBackupBinaryPlistReaderAt(ctx context.Context, 
 }
 
 // normalizeBinaryPlistValue aligns bplist00 decoded Go types with the XML plist parser:
-// CF$UID becomes {"CF$UID": int64|uint64} (matching plistutil -f xml), and bplist null (0x00)
-// is rejected because XML property lists cannot represent null.
-func normalizeBinaryPlistValue(value any, depth int) (any, error) {
+//   - CF$UID becomes {"CF$UID": int64|uint64} (matching plistutil -f xml), charged against
+//     the remaining allocation budget before creating each map.
+//   - bplist null (0x00) is rejected because XML property lists cannot represent null.
+//   - time.Time outside RFC 3339 / JSON-serializable years [0000, 9999] is rejected so
+//     downstream index publication cannot fail on json.Marshal.
+func normalizeBinaryPlistValue(ctx context.Context, value any, depth int, remaining *int64, visited *int) (any, error) {
 	if depth > 32 {
 		return nil, bplist.ErrDepthLimitExceeded
 	}
+	if (*visited)&0xff == 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	*visited++
+
 	switch v := value.(type) {
 	case nil:
 		return nil, fmt.Errorf("%w: XML-incompatible null object", bplist.ErrInvalidPlist)
-	case bool, string, []byte, int64, uint64, float64, time.Time:
+	case bool, string, []byte, int64, uint64, float64:
+		return v, nil
+	case time.Time:
+		if y := v.Year(); y < 0 || y > 9999 {
+			return nil, fmt.Errorf("%w: date year %d outside RFC3339 range [0,9999]", bplist.ErrNonFiniteFloat, y)
+		}
 		return v, nil
 	case bplist.UID:
+		if *remaining < uidMapAllocCost {
+			return nil, fmt.Errorf("%w: CF$UID normalization exceeds memory budget", bplist.ErrSizeLimitExceeded)
+		}
+		*remaining -= uidMapAllocCost
 		if uint64(v) <= math.MaxInt64 {
 			return map[string]any{"CF$UID": int64(v)}, nil
 		}
 		return map[string]any{"CF$UID": uint64(v)}, nil
 	case []any:
 		for i := range v {
-			elem, err := normalizeBinaryPlistValue(v[i], depth+1)
+			elem, err := normalizeBinaryPlistValue(ctx, v[i], depth+1, remaining, visited)
 			if err != nil {
 				return nil, err
 			}
@@ -320,7 +350,7 @@ func normalizeBinaryPlistValue(value any, depth int) (any, error) {
 		return v, nil
 	case map[string]any:
 		for k, elem := range v {
-			norm, err := normalizeBinaryPlistValue(elem, depth+1)
+			norm, err := normalizeBinaryPlistValue(ctx, elem, depth+1, remaining, visited)
 			if err != nil {
 				return nil, err
 			}
@@ -340,8 +370,19 @@ func mapBinaryPlistError(err error) error {
 		return indexReadError(i18n.BackupIndexLimit, errPlistTooLarge, nil)
 	case errors.Is(err, bplist.ErrLimitExceeded):
 		return indexReadError(i18n.BackupIndexLimit, errBackupIndexLimit, nil)
-	default:
+	case errors.Is(err, bplist.ErrInvalidPlist),
+		errors.Is(err, bplist.ErrCycleDetected),
+		errors.Is(err, bplist.ErrDuplicateKey),
+		errors.Is(err, bplist.ErrIntegerOverflow),
+		errors.Is(err, bplist.ErrNonFiniteFloat),
+		errors.Is(err, bplist.ErrInvalidArchiver),
+		errors.Is(err, bplist.ErrUIDOutOfRange),
+		errors.Is(err, bplist.ErrInvalidMBFile):
 		return plistCorrupt(err)
+	default:
+		// Preserve underlying storage I/O failures (e.g. EIO, permission errors) so
+		// backupCheckError reports unavailable/read_failed rather than metadata_invalid.
+		return err
 	}
 }
 
