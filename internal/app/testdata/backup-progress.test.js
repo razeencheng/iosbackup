@@ -274,3 +274,13 @@ assert.equal(app.context.document.title,'🔐 '+catalogs.en['page.console'],'loc
 assert.equal(guideUI.get('backupCurrentFile').hidden,true,'next backup starts without stale file progress row');
 assert.equal(guideUI.get('backupProgressValue').textContent,'12%');
 console.log('onboarding wizard step 4 displays shared backup progress, current file, activity time, and locale updates');
+
+const wifiProgress={state:'running',phase:'receiving',receive_bytes_per_second:2500000,last_activity_at:'2026-12-23T13:00:02Z'};
+const wifiView=p=>app.context.IOSBKBackupProgress.resolve({...base,backup_progress:p},p,{});
+assert.match(wifiView(wifiProgress).activityText,/2[.,]5 MB\/s/);
+for(const phase of ['waiting_device','waiting_authorization']) {
+ const waiting=wifiView({...wifiProgress,phase,overall_percent:0});
+ assert.equal(waiting.percentText,'');
+ assert.doesNotMatch(waiting.activityText,/MB\/s/);
+ assert.equal(wifiView({...wifiProgress,phase,overall_percent:19}).percentText,'19%');
+}

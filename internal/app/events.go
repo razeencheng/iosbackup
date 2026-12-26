@@ -122,6 +122,7 @@ type deviceStatusDTO struct {
 }
 
 type backupProgressDTO struct {
+	ReceiveRate        int64                `json:"receive_bytes_per_second,omitempty"`
 	Local              *backupLocalProgress `json:"local,omitempty"`
 	State              string               `json:"state"`
 	Phase              string               `json:"phase"`
@@ -219,6 +220,7 @@ func (app *application) buildStatusSnapshot() statusSnapshot {
 				lastActivityAt = app.inDeploymentTime(progress.LastActivityAt).Format(time.RFC3339)
 			}
 			progressDTO = &backupProgressDTO{
+				ReceiveRate:        progress.ReceiveRate,
 				Local:              snapshotLocalProgress(progress.Local, app.nowTime(), operationState.BackupState),
 				LastActivityAt:     lastActivityAt,
 				State:              string(progress.State),

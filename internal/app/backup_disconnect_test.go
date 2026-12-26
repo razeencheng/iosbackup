@@ -109,3 +109,35 @@ func TestNetworkBackupStaysHealthyWhenUSBAlsoAppears(t *testing.T) {
 	default:
 	}
 }
+
+func TestWiFiDiscoveryGapWhileReceiving(t *testing.T) {
+	cfg := defaultRuntimeConfig()
+	cfg.DeviceDisconnectGrace = 30 * time.Second
+	app := newApplicationWithRuntime(context.Background(), cfg)
+	const id = "wifi-test"
+	app.devices[id] = &device{UDID: id, IsOnline: true, Connection: connectionTypeDesc(connectTypeNetwork)}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	defer app.registerActiveDeviceCommand(id, connectTypeNetwork, cancel)()
+	t0 := time.Now()
+	app.startBackupProgress(id, t0)
+	a := &backupActivity{}
+	missing := func(sec int) { app.applyPresenceSnapshot(map[string]*device{}, t0.Add(time.Duration(sec)*time.Second)) }
+	event := func(sec int, s string) {
+		at := t0.Add(time.Duration(sec) * time.Second)
+		u, _ := a.observe(s, "STDERR", at)
+		app.applyBackupProgressUpdate(id, u, at)
+	}
+	missing(0)
+	event(28, "IOSBK_ACTIVITY 12000 receiving")
+	missing(30)
+	if ctx.Err() != nil || !app.devices[id].IsOnline {
+		t.Fatal("active transfer cancelled by discovery gap")
+	}
+	event(45, "IOSBK_ACTIVITY 12000 receiving")
+	event(56, "IOSBK_ACTIVITY 12001 waiting_device")
+	missing(60)
+	if !errors.Is(context.Cause(ctx), errDeviceDisconnected) {
+		t.Fatal("duplicate or control event hid real disconnect")
+	}
+}

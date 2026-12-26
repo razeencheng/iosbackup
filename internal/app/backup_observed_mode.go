@@ -8,7 +8,10 @@ func (app *application) observeBackupMode(udid, id, line, stream string) {
 		return
 	}
 	mode := ""
-	switch strings.TrimSpace(ansiRE.ReplaceAllString(line, "")) {
+	if strings.ContainsRune(line, '\x1b') {
+		line = ansiRE.ReplaceAllString(line, "")
+	}
+	switch strings.TrimSpace(line) {
 	case "Full backup mode.":
 		mode = "full"
 	case "Incremental backup mode.":
