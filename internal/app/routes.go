@@ -783,6 +783,7 @@ func (app *application) handleBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job, err := app.beginBackupJobWithOptions(udid, "", "", backupJobOptions{
+		ctx:              r.Context(),
 		automatic:        false,
 		source:           "manual",
 		resumeHold:       true,

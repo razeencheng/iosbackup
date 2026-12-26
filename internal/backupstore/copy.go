@@ -27,12 +27,14 @@ type ImmutableSourceHint struct {
 }
 
 type CopyOptions struct {
-	PreferClone     bool
-	RequireClone    bool
-	ReserveBytes    uint64
-	Concurrency     int
-	ImmutableSource *ImmutableSourceHint
-	Progress        func(CopyReport)
+	PreferClone        bool
+	RequireClone       bool
+	EnsureWritableDirs bool
+	ReserveBytes       uint64
+	Concurrency        int
+	ImmutableSource    *ImmutableSourceHint
+	Capacity           func(string) (Capacity, error)
+	Progress           func(CopyReport)
 }
 type CopyReport struct {
 	Phase          string
@@ -285,7 +287,11 @@ func below(path, parent string) bool {
 // CopyTree 只创建新的目标。错误时留下未发布副本，由持有工作事务的调用方清理。
 // 不使用硬链接；普通复制和克隆失败均不会改写来源。
 func CopyTree(ctx context.Context, source, destination string, options CopyOptions) (CopyReport, error) {
-	return copyTreeWith(ctx, source, destination, options, StorageCapacity, cloneFile)
+	capFn := options.Capacity
+	if capFn == nil {
+		capFn = StorageCapacity
+	}
+	return copyTreeWith(ctx, source, destination, options, capFn, cloneFile)
 }
 
 const immutableFastMinFreeInodes uint64 = 262144
@@ -468,6 +474,47 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 		return report, err
 	}
 
+	const inodeSafetyReserve uint64 = 32
+	trackInodes := immutableFast && cap.InodesKnown
+	var inodeMu sync.Mutex
+	var inodeBudget uint64
+	if trackInodes && cap.Inodes > inodeSafetyReserve {
+		inodeBudget = cap.Inodes - inodeSafetyReserve
+	}
+	var inodeSinceRefresh uint64
+	consumeInode := func() error {
+		if !trackInodes {
+			return nil
+		}
+		inodeMu.Lock()
+		defer inodeMu.Unlock()
+		if inodeBudget == 0 {
+			return ErrCapacity
+		}
+		if inodeSinceRefresh >= 1024 || (inodeBudget <= 1024 && inodeSinceRefresh >= 64) {
+			fresh, capErr := capacity(parent)
+			if capErr != nil {
+				return capErr
+			}
+			inodeSinceRefresh = 0
+			if fresh.InodesKnown {
+				var freshBudget uint64
+				if fresh.Inodes > inodeSafetyReserve {
+					freshBudget = fresh.Inodes - inodeSafetyReserve
+				}
+				if freshBudget < inodeBudget {
+					inodeBudget = freshBudget
+				}
+				if inodeBudget == 0 {
+					return ErrCapacity
+				}
+			}
+		}
+		inodeBudget--
+		inodeSinceRefresh++
+		return nil
+	}
+
 	reportMu.Lock()
 	report.Phase = "copying"
 	reportMu.Unlock()
@@ -495,6 +542,9 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 		if initial.Size() < 0 {
 			return ErrCapacity
 		}
+		if err := consumeInode(); err != nil {
+			return err
+		}
 		out, err := dstDir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 		if err != nil {
 			return err
@@ -506,7 +556,10 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 			cloned = err == nil
 			if err != nil {
 				if options.RequireClone {
-					return ErrCloneRequired
+					if isCloneUnsupportedError(err) {
+						return errors.Join(ErrCloneRequired, err)
+					}
+					return err
 				}
 				if err = out.Truncate(0); err != nil {
 					return err
@@ -679,6 +732,10 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 					childRel = filepath.Join(relDir, name)
 				}
 				if info.IsDir() {
+					if err := consumeInode(); err != nil {
+						df.Close()
+						return err
+					}
 					if err := dstDir.Mkdir(name, 0700); err != nil {
 						df.Close()
 						return err
@@ -770,6 +827,10 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 					return report, ErrUnsafe
 				}
 				if info.IsDir() {
+					if err := consumeInode(); err != nil {
+						rootFile.Close()
+						return report, err
+					}
 					if err := dst.Mkdir(name, 0700); err != nil {
 						rootFile.Close()
 						return report, err
@@ -898,7 +959,11 @@ func copyTreeWith(ctx context.Context, source, destination string, options CopyO
 		if openErr != nil {
 			return report, openErr
 		}
-		if chmodErr := f.Chmod(d.perm); chmodErr != nil {
+		perm := d.perm
+		if options.EnsureWritableDirs {
+			perm |= 0700
+		}
+		if chmodErr := f.Chmod(perm); chmodErr != nil {
 			f.Close()
 			return report, chmodErr
 		}
@@ -980,6 +1045,16 @@ func SupportsClone(dir string) (bool, error) {
 	return probeClone(root)
 }
 
+func isCloneUnsupportedError(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.ENOTTY) ||
+		errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.EXDEV) ||
+		errors.Is(err, syscall.ENOSYS) ||
+		errors.Is(err, syscall.EPERM) ||
+		errors.Is(err, syscall.EACCES)
+}
+
 // probeClone 在实际目标目录创建探针，确认改写、截断和删除后的源字节不变。
 func probeClone(root *os.Root) (bool, error) { return probeCloneWith(root, cloneFile, root.Remove) }
 func probeCloneWith(root *os.Root, clone func(*os.File, *os.File) error, remove func(string) error) (supported bool, retErr error) {
@@ -1016,7 +1091,7 @@ func probeCloneWith(root *os.Root, clone func(*os.File, *os.File) error, remove 
 		return false, err
 	}
 	if err = clone(target, source); err != nil {
-		if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOTTY) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		if isCloneUnsupportedError(err) {
 			return false, nil
 		}
 		return false, err

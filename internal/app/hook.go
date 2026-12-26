@@ -608,7 +608,7 @@ func (app *application) handleHookBackup(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	job, err := app.beginShortcutBackupJob(ref.UDID, request)
+	job, err := app.beginShortcutBackupJobWithContext(r.Context(), ref.UDID, request)
 	if err != nil {
 		status := http.StatusConflict
 		payload := operationErrorPayload(w, err, i18n.OperationFailed)

@@ -279,3 +279,133 @@ func TestCopyTreeRequireCloneAndConcurrentFallbackCapacityAndReadOnlyDir(t *test
 		t.Fatalf("copied ro dir perm = %o, want 500", info.Mode().Perm())
 	}
 }
+
+func TestCopyTreeImmutableFastEnforcesInodeSafetyReserve(t *testing.T) {
+	src := t.TempDir()
+	var totalBytes int64
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("f-%02d.bin", i)
+		payload := []byte("inode-budget-test")
+		if err := os.WriteFile(filepath.Join(src, name), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		totalBytes += int64(len(payload))
+	}
+
+	var calls atomic.Int32
+	capFn := func(string) (Capacity, error) {
+		if calls.Add(1) == 1 {
+			return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: immutableFastMinFreeInodes, InodesKnown: true}, nil
+		}
+		return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: 40, InodesKnown: true}, nil
+	}
+	dst := filepath.Join(t.TempDir(), "dst-inodes")
+	_, err := copyTreeWith(context.Background(), src, dst, CopyOptions{
+		ImmutableSource: &ImmutableSourceHint{Bytes: totalBytes, BytesKnown: true},
+	}, capFn, cloneFile)
+	if !errors.Is(err, ErrCapacity) {
+		t.Fatalf("expected ErrCapacity when single-pass copy would breach 32-inode reserve, got %v", err)
+	}
+}
+
+func TestCopyTreeEnsureWritableDirsAndAbortWorkReadOnlySubdir(t *testing.T) {
+	src := t.TempDir()
+	roDir := filepath.Join(src, "0a", "ro")
+	if err := os.MkdirAll(roDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(roDir, "inner.txt"), []byte("readonly"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(roDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+
+	storeID, err := NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Create(filepath.Join(t.TempDir(), "store"), "UDID-RO", storeID, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// 1. CopyTree with EnsureWritableDirs makes copied workdir writable while leaving source 0500 untouched.
+	work1, err := store.NewWork("warm-ro-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = CopyTree(context.Background(), src, work1.Directory, CopyOptions{
+		EnsureWritableDirs: true,
+		Capacity: func(string) (Capacity, error) {
+			return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("CopyTree EnsureWritableDirs failed: %v", err)
+	}
+	if srcInfo, err := os.Stat(roDir); err != nil || srcInfo.Mode().Perm() != 0o500 {
+		t.Fatalf("source roDir perm changed: %v %o", err, srcInfo.Mode().Perm())
+	}
+	if dstInfo, err := os.Stat(filepath.Join(work1.Directory, "0a", "ro")); err != nil || dstInfo.Mode().Perm()&0o700 != 0o700 {
+		t.Fatalf("copied work roDir should be owner-writable, err=%v perm=%o", err, dstInfo.Mode().Perm())
+	}
+	if err := store.AbortWork(context.Background(), work1.ID); err != nil {
+		t.Fatalf("AbortWork on EnsureWritableDirs work failed: %v", err)
+	}
+
+	// 2. Defense-in-depth: AbortWork also cleanly removes a workdir that itself has a 0500 subdirectory.
+	work2, err := store.NewWork("cold-ro-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = CopyTree(context.Background(), src, work2.Directory, CopyOptions{
+		Capacity: func(string) (Capacity, error) {
+			return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("CopyTree default failed: %v", err)
+	}
+	if err := store.AbortWork(context.Background(), work2.ID); err != nil {
+		t.Fatalf("AbortWork on 0500 subdir work must succeed without ErrUncertain, got: %v", err)
+	}
+	if _, err := store.Snapshot(); err != nil {
+		t.Fatalf("store became uncertain after AbortWork: %v", err)
+	}
+}
+
+func TestCopyTreeRequireClonePreservesTransientENOSPC(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "a.bin"), []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var probeDone atomic.Bool
+	_, err := copyTreeWith(
+		context.Background(),
+		src,
+		filepath.Join(t.TempDir(), "dst-enospc"),
+		CopyOptions{PreferClone: true, RequireClone: true},
+		func(string) (Capacity, error) {
+			return Capacity{Bytes: 1 << 30, BytesKnown: true, Inodes: 1_000_000, InodesKnown: true}, nil
+		},
+		func(dstF, srcF *os.File) error {
+			if !probeDone.Swap(true) {
+				if _, err := srcF.Seek(0, 0); err != nil {
+					return err
+				}
+				_, err := io.Copy(dstF, srcF)
+				return err
+			}
+			return syscall.ENOSPC
+		},
+	)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("expected transient syscall.ENOSPC to be preserved, got %v", err)
+	}
+	if errors.Is(err, ErrCloneRequired) {
+		t.Fatalf("transient ENOSPC must not be misclassified as ErrCloneRequired: %v", err)
+	}
+}

@@ -388,7 +388,14 @@ func (m *backupStorage) prepare(ctx context.Context, id, job, baseline string, o
 	return m.prepareFrom(ctx, id, job, id, baseline, options)
 }
 func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions) (backupstore.Work, backupstore.CopyReport, error) {
+	return m.prepareFromWithLeaseHook(ctx, id, job, sourceID, baseline, options, nil)
+}
+
+func (m *backupStorage) prepareFromWithLeaseHook(ctx context.Context, id, job, sourceID, baseline string, options backupstore.CopyOptions, onAcquire func(storeID, pointID string) func()) (backupstore.Work, backupstore.CopyReport, error) {
 	var report backupstore.CopyReport
+	if options.Capacity == nil && preBackupStorageCapacity != nil {
+		options.Capacity = preBackupStorageCapacity
+	}
 	// 实例共用一个大 I/O 槽；队列等待期间仍可取消。
 	if options.Progress != nil {
 		options.Progress(backupstore.CopyReport{Phase: "waiting"})
@@ -434,7 +441,16 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		if err != nil {
 			return backupstore.Work{}, report, err
 		}
-		defer source.Close()
+		var releaseLeaseHook func()
+		if onAcquire != nil {
+			releaseLeaseHook = onAcquire(sourceID, baseline)
+		}
+		defer func() {
+			if releaseLeaseHook != nil {
+				releaseLeaseHook()
+			}
+			source.Close()
+		}()
 	}
 	work, err := store.NewWork(job)
 	if err != nil {
@@ -445,8 +461,12 @@ func (m *backupStorage) prepareFrom(ctx context.Context, id, job, sourceID, base
 		if reserve == 0 {
 			reserve = 16 << 20
 		}
+		capFn := options.Capacity
+		if capFn == nil {
+			capFn = backupstore.StorageCapacity
+		}
 		var capacity backupstore.Capacity
-		capacity, err = backupstore.StorageCapacity(work.Parent)
+		capacity, err = capFn(work.Parent)
 		if err == nil && (capacity.BytesKnown && capacity.Bytes < reserve || capacity.InodesKnown && capacity.Inodes < 33) {
 			err = backupstore.ErrCapacity
 		}
@@ -512,6 +532,7 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 	sort.Strings(udids)
 	app.sealingController().reset()
 	app.warmController().reset()
+	warmEligible := make(map[string]bool, len(udids))
 	for _, udid := range udids {
 		if _, hasDevice := storage.locations.Devices[udid]; hasDevice {
 			if _, err := storage.reconcileHistoryLatest(udid); err != nil {
@@ -522,6 +543,8 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 				app.addErrorLog(udid, fmt.Sprintf("event=backup.history_reconcile_unavailable error=%v", err))
 			} else if err := storage.reclaimHistoryWork(ctx, udid); err != nil {
 				app.addErrorLog(udid, fmt.Sprintf("event=backup.history_cleanup_unavailable error=%v", err))
+			} else {
+				warmEligible[udid] = true
 			}
 		}
 		if scan, err := storage.scanSealingWork(ctx, udid, false); err == nil {
@@ -535,8 +558,11 @@ func (app *application) recoverBackupStorage(ctx context.Context) error {
 	app.mu.Lock()
 	app.backupStorage = storage
 	app.mu.Unlock()
-	// 启动或重建恢复完成后，为已具备活跃基线的设备排入闲时重热队列（loop 未启动的单元测试无副作用）。
+	// 启动或重建恢复完成后，仅为完成对账与回收且具备活跃基线的设备排入闲时重热队列（loop 未启动的单元测试无副作用）。
 	for _, udid := range udids {
+		if !warmEligible[udid] {
+			continue
+		}
 		if st, ok := storage.locations.Devices[udid]; ok && st.Phase == "active" && !st.CurrentDeleted && st.LatestPoint != "" {
 			app.warmController().schedule(udid)
 		}

@@ -171,7 +171,7 @@ func (w *historyWarmCoordinator) popReady(udid string) (warmWorkEntry, bool) {
 	return entry, ok
 }
 
-func (w *historyWarmCoordinator) popAllReady() []warmWorkEntry {
+func (w *historyWarmCoordinator) popAllReadyExcept(keepUDID string) []warmWorkEntry {
 	if w == nil {
 		return nil
 	}
@@ -182,6 +182,9 @@ func (w *historyWarmCoordinator) popAllReady() []warmWorkEntry {
 	}
 	entries := make([]warmWorkEntry, 0, len(w.ready))
 	for udid, entry := range w.ready {
+		if keepUDID != "" && udid == keepUDID {
+			continue
+		}
 		entries = append(entries, entry)
 		delete(w.ready, udid)
 	}
@@ -191,7 +194,11 @@ func (w *historyWarmCoordinator) popAllReady() []warmWorkEntry {
 
 // evictReadyWarmWorkdirs 回收其他设备可丢弃的就绪热副本，为容量受限的前台正式备份让路。
 func (app *application) evictReadyWarmWorkdirs(ctx context.Context) int {
-	entries := app.warmController().popAllReady()
+	return app.evictReadyWarmWorkdirsExcept(ctx, "")
+}
+
+func (app *application) evictReadyWarmWorkdirsExcept(ctx context.Context, keepUDID string) int {
+	entries := app.warmController().popAllReadyExcept(keepUDID)
 	for _, entry := range entries {
 		app.addInfoLog(entry.UDID, fmt.Sprintf("event=backup.history_warm_evicted reason=foreground_capacity work_id=%s", entry.WorkID))
 		app.abortWarmEntry(ctx, entry)
@@ -437,10 +444,11 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 	var backupsRoot string
 	app.mu.RLock()
 	checkBusy := app.checkInProgress[udid]
+	otherBackupBusy := len(app.backupInProgress) > 0 && !app.backupInProgress[udid]
 	hardBusy := app.backupInProgress[udid] ||
 		app.sealingInProgress[udid] ||
 		app.deviceRemovalBlockedUnsafe(udid) != nil
-	busy := hardBusy || checkBusy
+	busy := hardBusy || checkBusy || otherBackupBusy
 	if !busy && app.configs[udid] != nil {
 		cp := *app.configs[udid]
 		cfgCopy = &cp
@@ -449,8 +457,8 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 	m = app.backupStorage
 	if m != nil && !hardBusy {
 		w.mu.Lock()
-		if checkBusy {
-			// 自动备份收尾阶段 checkInProgress 尚未释放时保留待办，待 checkAndBackup defer 唤醒。
+		if checkBusy || otherBackupBusy {
+			// 自动备份收尾阶段 checkInProgress 尚未释放，或其他设备正在前台传输时保留待办，待结束后唤醒。
 			if w.blocked[udid] == 0 {
 				w.pending[udid] = true
 			}
@@ -485,8 +493,15 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 		if w.running[udid] == run {
 			delete(w.running, udid)
 		}
+		shouldWake := w.blockedAll == 0 && len(w.pending) > 0
 		w.mu.Unlock()
 		close(run.done)
+		if shouldWake {
+			select {
+			case w.wakeCh <- struct{}{}:
+			default:
+			}
+		}
 	}()
 
 	if app.sealingController().hasPendingOrActive(udid) {
@@ -633,15 +648,21 @@ func (app *application) prepareWarmWorkForDevice(parentCtx context.Context, udid
 
 	// 使用合法的 jobPattern 前缀 "warm-"（不含冒号），被真实任务认领时通过 RebindWorkJob 原子改绑为 bkp-xxx。
 	// auto 模式以及仅按克隆门槛放行的 always 模式均传 RequireClone=true，杜绝探针通过但逐文件回退物理拷贝绕过物理容量门禁。
-	w.setRunningBaseline(udid, run, point.StoreID, point.ID)
+	// EnsureWritableDirs=true 确保自有工作副本内只读子目录对属主可写，保证非特权回收及回滚 v1.6.1 均可安全删除而不改动已发布来源。
 	warmJobID := "warm-" + point.ID
-	work, report, err := m.prepareFrom(runCtx, st.StoreID, warmJobID, point.StoreID, point.ID, backupstore.CopyOptions{
-		PreferClone:  true,
-		RequireClone: mode == "auto" || supportsClone,
-		ReserveBytes: reserveBytes,
-		Concurrency:  app.runtimeConfig.CopyConcurrency,
+	work, report, err := m.prepareFromWithLeaseHook(runCtx, st.StoreID, warmJobID, point.StoreID, point.ID, backupstore.CopyOptions{
+		PreferClone:        true,
+		RequireClone:       mode == "auto" || supportsClone,
+		EnsureWritableDirs: true,
+		ReserveBytes:       reserveBytes,
+		Concurrency:        app.runtimeConfig.CopyConcurrency,
+		Capacity:           capFn,
+	}, func(storeID, pointID string) func() {
+		w.setRunningBaseline(udid, run, storeID, pointID)
+		return func() {
+			w.setRunningBaseline(udid, run, "", "")
+		}
 	})
-	w.setRunningBaseline(udid, run, "", "")
 	if err != nil {
 		if errors.Is(err, backupstore.ErrCloneRequired) {
 			w.mu.Lock()

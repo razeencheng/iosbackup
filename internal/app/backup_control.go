@@ -50,6 +50,7 @@ func (job *backupJob) storageMode() string {
 }
 
 type backupJobOptions struct {
+	ctx                 context.Context
 	automatic           bool
 	source              string
 	resumeHold          bool
@@ -82,7 +83,12 @@ func (app *application) beginBackupJob(udid, connection, sessionID string, autom
 // beginShortcutBackupJob 以独立来源“shortcut”登记备份任务。
 // 与控制台手动触发不同，它不会解除管理员暂停的自动备份计划，并排斥正在进行的调度检查。
 func (app *application) beginShortcutBackupJob(udid string, request backupRequest) (*backupJob, error) {
+	return app.beginShortcutBackupJobWithContext(nil, udid, request)
+}
+
+func (app *application) beginShortcutBackupJobWithContext(ctx context.Context, udid string, request backupRequest) (*backupJob, error) {
 	return app.beginBackupJobWithOptions(udid, "", "", backupJobOptions{
+		ctx:              ctx,
 		automatic:        false,
 		source:           "shortcut",
 		resumeHold:       false,
@@ -181,16 +187,16 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 		}
 	}()
 
-	preemptCtx := app.rootCtx
-	if preemptCtx == nil {
-		preemptCtx = context.Background()
+	// 不在登记 backupJob 前同步阻塞等待在途预热 AbortWork，避免 HTTP 启动请求无法返回任务 ID 或阻断 mux 恢复；
+	// backupInProgress[udid] 已阻断新预热启动，runBackupJob 启动后立即在可停止的 job.ctx 下抢占在途预热。
+	admitCtx := opts.ctx
+	if admitCtx == nil {
+		admitCtx = app.rootCtx
 	}
-	releaseWarm, wErr := app.warmController().blockAndPreempt(preemptCtx, udid)
-	if wErr != nil {
-		return nil, wErr
+	if admitCtx == nil {
+		admitCtx = context.Background()
 	}
-	defer releaseWarm()
-	if err := app.checkDeviceSealingAdmission(app.rootCtx, udid, true, !cfg.History.Enabled); err != nil {
+	if err := app.checkDeviceSealingAdmission(admitCtx, udid, true, !cfg.History.Enabled); err != nil {
 		return nil, err
 	}
 

@@ -409,8 +409,13 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		return nil, err
 	}
 	if baseline != "" && job.request.Mode != "full" {
-		if work, _, hit := app.claimWarmWork(ctx, m, job, id, sourceStore, baseline, gen, root); hit {
-			return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true}, nil
+		if _, hasWarm := app.warmController().peekReady(job.udid); hasWarm {
+			if err := app.ensureWarmClaimCapacity(ctx, m, job.udid, id, st, gen, gcDeferred); err != nil {
+				return nil, err
+			}
+			if work, _, hit := app.claimWarmWork(ctx, m, job, id, sourceStore, baseline, gen, root); hit {
+				return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true}, nil
+			}
 		}
 	} else if entry, ok := app.warmController().popReady(job.udid); ok {
 		app.abortWarmEntry(ctx, entry)
@@ -420,27 +425,93 @@ func (app *application) prepareBackupHistory(job *backupJob, root string) (*back
 		return nil, err
 	}
 	defer releaseAllWarm()
-	work, _, err := prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+	firstOpts, emitDeferredFailed := app.historyCopyOptionsForAttempt(job, true)
+	work, _, err := prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, firstOpts)
 	if err != nil && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
 		evicted := app.evictReadyWarmWorkdirs(ctx)
 		if gcDeferred || warmReady || evicted > 0 {
 			app.addWarnLog(job.udid, fmt.Sprintf("event=backup.history_prepare_capacity_retry evicted_warm=%d error=%v", evicted, err))
+			app.reportHistoryPreparationWithMeta(job, backupstore.CopyReport{Phase: "waiting"}, "cold", nil)
 			if gcDeferred || warmReady {
 				if gcErr := app.collectBackupHistory(ctx, job.udid, st, gen); gcErr != nil {
+					emitDeferredFailed()
 					return nil, gcErr
 				}
 			}
 			baseline, sourceStore, err = app.selectHistoryBaseline(ctx, m, job.udid, st, gen, job.request.Mode)
 			if err != nil {
+				emitDeferredFailed()
 				return nil, err
 			}
 			work, _, err = prepareBackupHistoryFrom(m, ctx, id, job.id, sourceStore, baseline, app.historyCopyOptions(job))
+		} else {
+			emitDeferredFailed()
 		}
+	} else if err != nil {
+		emitDeferredFailed()
 	}
 	if err != nil {
 		return nil, err
 	}
 	return &backupHistoryRun{state: st, store: store, work: work, generation: gen, active: true, forceFull: baseline == ""}, nil
+}
+
+// ensureWarmClaimCapacity 在热工作副本 O(1) 认领前复核最低可写字节与 inode 事务余量，
+// 防止空间已耗尽时跳过冷准备门禁直接进入手机传输；不足时优先驱逐其他设备热副本并补跑延后 GC。
+func (app *application) ensureWarmClaimCapacity(ctx context.Context, m *backupStorage, udid, storeID string, st historyDeviceState, gen backupstore.Generation, gcDeferred bool) error {
+	storePath, ok := m.storePath(storeID)
+	if !ok {
+		return backupstore.ErrUncertain
+	}
+	capFn := preBackupStorageCapacity
+	if capFn == nil {
+		capFn = backupstore.StorageCapacity
+	}
+	minBytes := uint64(16 << 20)
+	if app.runtimeConfig.MinFreeBytes > minBytes {
+		minBytes = app.runtimeConfig.MinFreeBytes
+	}
+	const minInodes uint64 = 33
+	sufficient := func() (bool, error) {
+		c, err := capFn(storePath)
+		if err != nil {
+			return false, err
+		}
+		if c.BytesKnown && c.Bytes < minBytes {
+			return false, nil
+		}
+		if c.InodesKnown && c.Inodes < minInodes {
+			return false, nil
+		}
+		return true, nil
+	}
+	okCap, err := sufficient()
+	if err != nil {
+		return err
+	}
+	if okCap {
+		return nil
+	}
+	evicted := app.evictReadyWarmWorkdirsExcept(ctx, udid)
+	if evicted > 0 || gcDeferred {
+		app.addWarnLog(udid, fmt.Sprintf("event=backup.history_warm_claim_capacity_retry evicted_warm=%d gc_deferred=%t", evicted, gcDeferred))
+		if gcDeferred {
+			if gcErr := app.collectBackupHistory(ctx, udid, st, gen); gcErr != nil {
+				return gcErr
+			}
+		}
+		okCap, err = sufficient()
+		if err != nil {
+			return err
+		}
+		if okCap {
+			return nil
+		}
+	}
+	if entry, had := app.warmController().popReady(udid); had {
+		app.abortWarmEntry(ctx, entry)
+	}
+	return backupstore.ErrCapacity
 }
 
 func (app *application) selectHistoryBaseline(ctx context.Context, m *backupStorage, udid string, st historyDeviceState, gen backupstore.Generation, mode string) (string, string, error) {
@@ -1241,18 +1312,45 @@ func (app *application) prepareHistoryRestore(ctx context.Context, udid, configu
 			app.addErrorLog(udid, fmt.Sprintf("event=backup.history_cleanup_failed error=%v", err))
 		}
 	}
-	select {
-	case m.slot <- struct{}{}:
-	case <-ctx.Done():
-		cleanup()
-		return "", nil, ctx.Err()
+	copyRestore := func(w backupstore.Work) error {
+		select {
+		case m.slot <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		_, copyErr := backupstore.CopyTree(ctx, filepath.Join(sourceRoot, udid), w.Directory, backupstore.CopyOptions{
+			PreferClone: true,
+			Concurrency: app.runtimeConfig.CopyConcurrency,
+			Capacity:    preBackupStorageCapacity,
+		})
+		<-m.slot
+		return copyErr
 	}
-	_, err = backupstore.CopyTree(ctx, filepath.Join(sourceRoot, udid), work.Directory, backupstore.CopyOptions{
-		PreferClone: true,
-		Concurrency: app.runtimeConfig.CopyConcurrency,
-	})
-	<-m.slot
-	if err != nil {
+	err = copyRestore(work)
+	if err != nil && isHistoryCapacityError(err) && !errors.Is(err, backupstore.ErrUncertain) {
+		cleanup()
+		if evicted := app.evictReadyWarmWorkdirs(ctx); evicted > 0 {
+			app.addWarnLog(udid, fmt.Sprintf("event=backup.history_restore_capacity_retry evicted_warm=%d error=%v", evicted, err))
+			work, err = s.NewWork(newBackupSessionID())
+			if err != nil {
+				return "", nil, err
+			}
+			cleanup = func() {
+				ctx, cancel := context.WithTimeout(context.Background(), historyIOTimeout)
+				defer cancel()
+				if err := s.AbortWork(ctx, work.ID); err != nil {
+					app.addErrorLog(udid, fmt.Sprintf("event=backup.history_cleanup_failed error=%v", err))
+				}
+			}
+			err = copyRestore(work)
+			if err != nil {
+				cleanup()
+				return "", nil, err
+			}
+		} else {
+			return "", nil, err
+		}
+	} else if err != nil {
 		cleanup()
 		return "", nil, err
 	}
