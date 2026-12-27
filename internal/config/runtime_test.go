@@ -311,6 +311,7 @@ func TestNewPathsDerivesAllWritablePaths(t *testing.T) {
 		BackupBase:               "/srv/backup",
 		BackupConfigFile:         "/srv/config/backup_configs.json",
 		BackupConfigLastGoodFile: "/srv/config/backup_configs.json.last-good",
+		SLAAlertsFile:            "/srv/config/sla_alerts.json",
 		NotificationConfigFile:   "/srv/config/notification_configs.json",
 		SecretsFile:              "/srv/config/secrets.enc",
 		AuthCredentialsFile:      "/srv/config/auth_credentials.json",

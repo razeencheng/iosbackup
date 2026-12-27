@@ -68,6 +68,8 @@ func TestPublicAllowlistTargetsNewPackageLayoutAndGateAssets(t *testing.T) {
 		"include\tscripts/read_release_manifest_test.sh\t",
 		"include\tscripts/check_public_repo.sh\t",
 		"include\tscripts/check_public_repo_test.sh\t",
+		"include\tscripts/check_pr.sh\t",
+		"include\tscripts/check_pr_test.sh\t",
 		"include\tscripts/check_sensitive_content.sh\t",
 		"include\tscripts/sensitive-content-patterns.txt\t",
 		"include\tscripts/sensitive-content-fixture-exceptions.tsv\t",
@@ -113,7 +115,7 @@ func TestReleaseManifestIsTheToolingMetadataSource(t *testing.T) {
 		t.Fatalf("release manifest unexpectedly returned a frozen commit: %s", output)
 	}
 
-	for _, name := range []string{"Dockerfile", "Makefile", ".github/workflows/ci.yml", "scripts/check_public_repo.sh", "scripts/verify_licensing.sh"} {
+	for _, name := range []string{"Dockerfile", "Makefile", ".github/workflows/ci.yml", "scripts/check_public_repo.sh", "scripts/check_pr.sh", "scripts/verify_licensing.sh"} {
 		text := readRepoFile(t, name)
 		if name != "Dockerfile" && !strings.Contains(text, "release/manifest.env") {
 			t.Errorf("%s does not read release/manifest.env", name)
