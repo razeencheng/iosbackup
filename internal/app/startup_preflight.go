@@ -79,6 +79,7 @@ func (app *application) runStartupStoragePreflight() error {
 			paths.BackupConfigLastGoodFile,
 			paths.SLAAlertsFile,
 			paths.NotificationConfigFile,
+			paths.AutoAuthConfigFile,
 			paths.SecretsFile,
 			paths.AuthCredentialsFile,
 			paths.CSRFSecretFile,

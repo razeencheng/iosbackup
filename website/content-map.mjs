@@ -1,7 +1,7 @@
 // 只收录公开用户文档；新页面必须显式登记，不能递归导入 docs/。
 export const groups = [
   {en:'Get started', zh:'开始使用', ids:['getting-started','overview','synology','installation','quickstart']},
-  {en:'Back up devices', zh:'备份设备', ids:['usb-backup','connector','wifi','scheduling','shortcuts','encryption','backup-browser','backup-history','notifications','states']},
+  {en:'Back up devices', zh:'备份设备', ids:['usb-backup','connector','wifi','scheduling','shortcuts','unlock-companion','encryption','backup-browser','backup-history','notifications','states']},
   {en:'Restore data', zh:'恢复数据', ids:['restore','restore-finder','restore-apple-devices','experimental','inspection']},
   {en:'Maintain your deployment', zh:'维护部署', ids:['device-storage','upgrade','instance-recovery','troubleshooting','wifi-nat']},
   {en:'Reference', zh:'参考', ids:['configuration','feature-status','operations']},
@@ -13,6 +13,7 @@ const labels = {
   connector:['Remote USB connector','远程 USB 连接器'],
   wifi:['Wi-Fi backups','Wi-Fi 备份'], scheduling:['Automatic schedules','自动计划'],
   shortcuts:['Shortcut triggers','快捷指令触发'],
+  'unlock-companion':['Unlock Companion','解锁伴侣'],
   encryption:['Encryption and passwords','加密与密码'], 'backup-browser':['Browse local backups','查看本地备份'], notifications:['Notifications','通知'],
   'backup-history':['Historical restore points','历史恢复点'],
   states:['States and progress','状态与进度'], restore:['Restore overview','恢复总览'],
@@ -32,7 +33,8 @@ export const pages = Object.entries(labels).flatMap(([id, label]) => ['en','zh-c
 export const publicReferences = new Set([
   'README.md','README.zh-CN.md','CONTRIBUTING.md','SECURITY.md','SUPPORT.md','CODE_OF_CONDUCT.md',
   'LICENSE','NOTICE','TRADEMARKS.md','THIRD_PARTY_NOTICES.md','CHANGELOG.md','compose.yaml',
-  'docs/PRIVACY.md','docs/LICENSING.md','docs/DEVELOPMENT.md','docs/DEVELOPMENT.zh-CN.md',
+  'docs/PRIVACY.md','docs/LICENSING.md','docs/AUTO_AUTH_PROTOCOL.md','docs/AUTO_AUTH_PROTOCOL.zh-CN.md',
+  'docs/DEVELOPMENT.md','docs/DEVELOPMENT.zh-CN.md',
   'docs/TESTING_GUIDE.md','docs/TESTING_GUIDE.en.md','docs/WEBHOOK_GUIDE.md','docs/WEBHOOK_GUIDE.en.md',
   'docs/NOTIFICATION_SYSTEM.md','docs/NOTIFICATION_SYSTEM.en.md',
   'docs/NOTIFICATION_SECURITY.md','docs/NOTIFICATION_SECURITY.en.md','docs/images/tutorial/README.md',
