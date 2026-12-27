@@ -184,3 +184,42 @@ func TestClientRejectsWrongSPKIRedirectsAndDoesNotRetryTimeout(t *testing.T) {
 		t.Fatal("error leaked Share_B")
 	}
 }
+
+func TestClientConfirmedRejectsEmptyMalformedOrIncompleteBodies(t *testing.T) {
+	hmacKey, _ := webhooksig.ParseSecret("whsec_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=")
+	devHash := DeviceIDHash("demo-iphone-rfc17-vector-01")
+
+	bodies := []struct {
+		name string
+		body string
+	}{
+		{name: "empty", body: ""},
+		{name: "null", body: "null"},
+		{name: "empty_object", body: "{}"},
+		{name: "missing_fuse_fields", body: `{"status":"ok"}`},
+		{name: "missing_status", body: `{"fuse_count":0,"fuse_locked":false}`},
+		{name: "error_status", body: `{"status":"error","fuse_count":0,"fuse_locked":false}`},
+		{name: "negative_fuse_count", body: `{"status":"ok","fuse_count":-1,"fuse_locked":false}`},
+	}
+
+	for _, tc := range bodies {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/auth/confirmed" {
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(tc.body))
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer srv.Close()
+
+			c := newTestReceiverClient(t, srv, serverSPKIPin(t, srv), ReplayModeTimestamp, hmacKey)
+			if resp, err := c.Confirmed(context.Background(), ConfirmedRequest{
+				JobID: "job-bad-confirm", DeviceIDHash: devHash, Trigger: TriggerTransferStarted,
+			}); err == nil {
+				t.Fatalf("Confirmed(%s) unexpectedly succeeded with %+v", tc.name, resp)
+			}
+		})
+	}
+}

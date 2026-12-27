@@ -36,6 +36,7 @@ type backupActivity struct {
 	success         bool
 	deviceLocked    bool
 	sawUnknownError bool
+	timedOutPhase   string
 	// awaitingAuth 仅在非原生（无 IOSBK_ACTIVITY）模式下跟踪是否仍停在授权等待阶段；
 	// 原生模式以 stderr 的权威协议阶段 a.phase 为准，不受延迟到达的 stdout 文本影响。
 	awaitingAuth bool
@@ -90,7 +91,7 @@ func formatStructuredDeviceErrorCode(code int, line string) string {
 // matchBackupDiagnosticLine 仅接受已知工具/设备错误前缀，并跳过文件传输与进度行，
 // 防止备份内容伪造诊断或泄露用户文件路径。
 func matchBackupDiagnosticLine(line string) (string, bool) {
-	if line == "" || strings.HasPrefix(line, "IOSBK_ACTIVITY ") {
+	if line == "" || strings.HasPrefix(line, "IOSBK_ACTIVITY ") || strings.HasPrefix(line, "IOSBK_PAYLOAD ") {
 		return "", false
 	}
 	if backupDirectionRE.MatchString(line) || backupOverallProgressRE.MatchString(line) || backupFileProgressRE.MatchString(line) {
@@ -275,6 +276,12 @@ func (a *backupActivity) diagnosedDeviceLocked() bool {
 	return a.awaitingAuth
 }
 
+func (a *backupActivity) timedOutInPhase(phase string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.timedOutPhase == phase
+}
+
 func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgressUpdate, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -292,34 +299,56 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			return backupProgressUpdate{}, true
 		}
 	}
+	terminal := a.success || a.deviceLocked || a.sawUnknownError
 	// Keep only a known terminal diagnostic; never persist raw tool output.
 	if !backupDirectionRE.MatchString(line) {
 		if code, ok := parseExplicitDeviceErrorCode(line); ok && code == 208 {
 			a.deviceLocked = true
+			a.awaitingAuth = false
+			terminal = true
 		}
 	}
 	if line == mobilebackup2UnknownErrorLine {
 		a.sawUnknownError = true
+		terminal = true
 	}
 	if diagLine, ok := matchBackupDiagnosticLine(line); ok {
 		a.appendDiagnosticUnsafe(diagLine)
 	}
+	if stream == "STDERR" && strings.HasPrefix(line, "IOSBK_PAYLOAD ") {
+		parts := strings.Fields(line)
+		if len(parts) != 2 {
+			return backupProgressUpdate{Terminal: terminal}, true
+		}
+		n, err := strconv.ParseUint(parts[1], 10, 64)
+		if err != nil || n == 0 {
+			return backupProgressUpdate{Terminal: terminal}, true
+		}
+		a.native = true
+		a.last = at
+		return backupProgressUpdate{
+			NativeTransfer:   true,
+			TransferObserved: true,
+			Terminal:         terminal,
+			LastActivityAt:   at,
+		}, true
+	}
 	if stream == "STDERR" && strings.HasPrefix(line, "IOSBK_ACTIVITY ") {
 		parts := strings.Fields(line)
 		if len(parts) != 3 {
-			return backupProgressUpdate{}, true
+			return backupProgressUpdate{Terminal: terminal}, true
 		}
 		seq, err := strconv.ParseUint(parts[1], 10, 64)
 		if err != nil {
-			return backupProgressUpdate{}, true
+			return backupProgressUpdate{Terminal: terminal}, true
 		}
 		switch parts[2] {
 		case "preparing", "waiting_authorization", "waiting_device", "sending", "receiving":
 		default:
-			return backupProgressUpdate{}, true
+			return backupProgressUpdate{Terminal: terminal}, true
 		}
 		if seq < a.sequence {
-			return backupProgressUpdate{}, true
+			return backupProgressUpdate{Terminal: terminal}, true
 		}
 		a.native = true
 		prevPhase := a.phase
@@ -342,9 +371,11 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			a.phaseStarted = at
 		}
 		a.phase = parts[2]
-		update := backupProgressUpdate{Phase: a.phase, ReceiveRate: rate}
+		update := backupProgressUpdate{Phase: a.phase, ReceiveRate: rate, Terminal: terminal}
+		if terminal && update.Phase == "waiting_authorization" {
+			update.Phase = ""
+		}
 		if seq > a.sequence {
-			prevSeq := a.sequence
 			a.sequence = seq
 			a.last = at
 			update.LastActivityAt = at
@@ -353,10 +384,6 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 			// advance while already in waiting_device and do not count as transfer.
 			update.NativeTransfer = a.phase == "receiving" || a.phase == "sending" ||
 				(a.phase == "waiting_device" && (prevPhase == "receiving" || prevPhase == "sending"))
-			// Require actual payload byte progress while inside receiving/sending, or a
-			// sub-second byte flush (>1 to exclude bare +1 receive_message) when exiting transfer.
-			update.TransferObserved = ((a.phase == "receiving" || a.phase == "sending") && prevPhase == a.phase) ||
-				(a.phase == "waiting_device" && (prevPhase == "receiving" || prevPhase == "sending") && seq-prevSeq > 1)
 		} else if phaseChanged {
 			// 同阶段重复 seq==0 不会续期；实际发生阶段切换时刷新对外展示活动时间与 phaseStarted（由 timeout() 取 max(a.last, a.phaseStarted)）。
 			update.LastActivityAt = at
@@ -364,12 +391,15 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		return update, true
 	}
 	if stream != "STDOUT" {
-		return backupProgressUpdate{}, false
+		return backupProgressUpdate{Terminal: terminal}, false
 	}
 	if line == "Backup Successful." {
 		a.success = true
+		a.awaitingAuth = false
+		terminal = true
 	}
 	update, ok := parseBackupProgressLine(line)
+	update.Terminal = terminal
 	if a.native {
 		update.Phase = "" // stderr 的协议阶段优先；延迟的显示刷新不能覆盖它。
 		if update.OverallPercent != nil && strings.HasPrefix(line, "Backup ") && len(line) <= 128 {
@@ -378,7 +408,7 @@ func (a *backupActivity) observe(line, stream string, at time.Time) (backupProgr
 		return update, ok
 	}
 	wasAwaiting := a.awaitingAuth
-	if isAuthorizationPromptLine(line) {
+	if !terminal && isAuthorizationPromptLine(line) {
 		a.awaitingAuth = true
 		update.Phase = "waiting_authorization"
 		ok = true
@@ -450,6 +480,7 @@ func (a *backupActivity) timeout(cfg runtimeConfig, at time.Time) error {
 	if at.Sub(since) < limit {
 		return nil
 	}
+	a.timedOutPhase = a.phase
 	return fmt.Errorf("%w (phase %s, inactive for %s)", errBackupStalled, a.phase, limit)
 }
 
@@ -554,7 +585,9 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 				at := time.Now()
 				app.observeBackupMode(udid, sessionID, line, kind)
 				update, internal := activity.observe(line, kind, at)
-				if update.Phase == "waiting_authorization" && ctx.Err() == nil {
+				if update.Terminal {
+					authSession.onTerminalObserved()
+				} else if update.Phase == "waiting_authorization" && ctx.Err() == nil {
 					if authNotified.CompareAndSwap(false, true) {
 						app.sendBackupWaitingAuthorization(device, sessionID)
 					}
@@ -676,7 +709,7 @@ func (app *application) runBackupCommandOutcome(ctx context.Context, cancel cont
 		abortReason = "user_stopped"
 	case activity.diagnosedDeviceLocked():
 		abortReason = "device_locked"
-	case errors.Is(finalErr, errBackupStalled):
+	case errors.Is(finalErr, errBackupStalled) && activity.timedOutInPhase("waiting_authorization"):
 		abortReason = "authorization_timeout"
 	}
 	locked := activity.diagnosedDeviceLocked()

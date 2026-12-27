@@ -107,6 +107,7 @@ type autoAuthManager struct {
 	configs        map[string]autoAuthDeviceConfig
 	runtime        map[string]autoAuthRuntimeState
 	bindingCancels map[string]context.CancelFunc
+	bindingDone    map[string]chan struct{}
 }
 
 func newAutoAuthManager(path string, secrets secretStore, allowCIDRs []netip.Prefix, now func() time.Time) *autoAuthManager {
@@ -122,6 +123,7 @@ func newAutoAuthManager(path string, secrets secretStore, allowCIDRs []netip.Pre
 		configs:        make(map[string]autoAuthDeviceConfig),
 		runtime:        make(map[string]autoAuthRuntimeState),
 		bindingCancels: make(map[string]context.CancelFunc),
+		bindingDone:    make(map[string]chan struct{}),
 	}
 }
 
@@ -154,6 +156,44 @@ func (m *autoAuthManager) cancelInFlightLocked(udid string) {
 		cancel()
 		delete(m.bindingCancels, udid)
 	}
+}
+
+func (m *autoAuthManager) closeBindingLifecycleLocked(udid string) {
+	m.cancelInFlightLocked(udid)
+	if ch := m.bindingDone[udid]; ch != nil {
+		close(ch)
+		delete(m.bindingDone, udid)
+	}
+}
+
+func (m *autoAuthManager) bindingDoneLocked(udid string) <-chan struct{} {
+	if m.bindingDone == nil {
+		m.bindingDone = make(map[string]chan struct{})
+	}
+	ch := m.bindingDone[udid]
+	if ch == nil {
+		ch = make(chan struct{})
+		m.bindingDone[udid] = ch
+	}
+	return ch
+}
+
+// diskReferencesBinding checks whether auto_auth_configs.json on disk already
+// points to bindingID (e.g. after WriteFileAtomic renamed the file but dir sync failed).
+func (m *autoAuthManager) diskReferencesBinding(udid, bindingID string) bool {
+	if m.path == "" || bindingID == "" {
+		return false
+	}
+	raw, err := os.ReadFile(m.path)
+	if err != nil {
+		return false
+	}
+	var file autoAuthConfigFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return false
+	}
+	cur, ok := file.Devices[udid]
+	return ok && cur.BindingID == bindingID
 }
 
 func (m *autoAuthManager) deleteSecretsLocked(udid, bindingID string) error {
@@ -425,15 +465,17 @@ func (m *autoAuthManager) importBundle(udid string, req autoAuthImportRequest) (
 	}
 	m.configs[udid] = cfg
 	if err := m.saveLocked(); err != nil {
-		if hadPrev {
-			m.configs[udid] = prev
-		} else {
-			delete(m.configs, udid)
+		if !m.diskReferencesBinding(udid, cfg.BindingID) {
+			if hadPrev {
+				m.configs[udid] = prev
+			} else {
+				delete(m.configs, udid)
+			}
+			_ = m.deleteSecretsLocked(udid, cfg.BindingID)
 		}
-		_ = m.deleteSecretsLocked(udid, cfg.BindingID)
 		return autoAuthDeviceConfig{}, i18n.NewError(i18n.AutoAuthSaveFailed, nil)
 	}
-	m.cancelInFlightLocked(udid)
+	m.closeBindingLifecycleLocked(udid)
 	rt := autoAuthRuntimeState{FuseMax: 2}
 	if cfg.CooldownUntil != nil && now.Before(*cfg.CooldownUntil) {
 		rt.CooldownUntil = *cfg.CooldownUntil
@@ -548,7 +590,7 @@ func (m *autoAuthManager) revokeDevice(udid string) error {
 	if !ok {
 		return i18n.NewError(i18n.AutoAuthNotConfigured, nil)
 	}
-	m.cancelInFlightLocked(udid)
+	m.closeBindingLifecycleLocked(udid)
 	// Delete secrets FIRST (RT-06) so Share_B is never silently left behind.
 	if err := m.deleteSecretsLocked(udid, prev.BindingID); err != nil {
 		return i18n.NewError(i18n.AutoAuthSaveFailed, nil)
@@ -682,6 +724,7 @@ type autoAuthSession struct {
 	dispatched           bool
 	dispatchedCfg        autoAuthDeviceConfig
 	skippedDueToCooldown bool
+	terminal             bool
 	transferObserved     bool
 	confirmInFlight      bool
 	confirmSucceeded     bool
@@ -744,7 +787,7 @@ func (s *autoAuthSession) onWaitingAuthorization(parentCtx context.Context) {
 	}
 
 	s.mu.Lock()
-	if s.timerActive || s.dispatchStarted || s.transferObserved {
+	if s.terminal || s.timerActive || s.dispatchStarted || s.transferObserved {
 		s.mu.Unlock()
 		return
 	}
@@ -783,7 +826,7 @@ func (s *autoAuthSession) onWaitingAuthorization(parentCtx context.Context) {
 		if s.timerGen == myGen {
 			s.timerActive = false
 		}
-		if authCtx.Err() != nil || s.transferObserved || s.dispatchStarted {
+		if authCtx.Err() != nil || s.terminal || s.transferObserved || s.dispatchStarted {
 			s.mu.Unlock()
 			return
 		}
@@ -914,13 +957,24 @@ func (s *autoAuthSession) dispatchUnlock(authCtx context.Context, expectedBindin
 			return
 		}
 	} else if resp != nil {
+		fuseMax := max(resp.FuseMax, 2)
+		lockedNow := resp.FuseCount >= fuseMax
 		m.mu.Lock()
 		if cur, exists := m.configs[s.udid]; exists && cur.BindingID == cfg.BindingID {
 			rt := m.runtime[s.udid]
 			rt.FuseCount = resp.FuseCount
-			rt.FuseMax = max(resp.FuseMax, 2)
+			rt.FuseMax = fuseMax
 			rt.LastErrorCode = ""
+			if lockedNow {
+				rt.FuseLocked = true
+			}
 			m.runtime[s.udid] = rt
+			if cur.FuseCount != rt.FuseCount || cur.FuseLocked != rt.FuseLocked {
+				cur.FuseCount = rt.FuseCount
+				cur.FuseLocked = rt.FuseLocked
+				m.configs[s.udid] = cur
+				_ = m.saveLocked()
+			}
 		}
 		m.mu.Unlock()
 	}
@@ -935,6 +989,24 @@ func (s *autoAuthSession) dispatchUnlock(authCtx context.Context, expectedBindin
 	s.mu.Unlock()
 	if shouldConfirm {
 		s.sendConfirmed(cfg, autoauth.TriggerTransferStarted, autoAuthMaxTransferConfirms)
+	}
+}
+
+// onTerminalObserved permanently blocks further unlock dispatch for this backup session
+// once terminal completion or failure output has been observed.
+func (s *autoAuthSession) onTerminalObserved() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.terminal = true
+	cancel := s.authCancel
+	if !s.dispatchStarted {
+		s.timerActive = false
+	}
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -1111,14 +1183,15 @@ func (s *autoAuthSession) sendConfirmed(cfg autoAuthDeviceConfig, trigger string
 		s.mu.Unlock()
 	}()
 	m := s.app.autoAuth
-	m.mu.RLock()
+	m.mu.Lock()
 	cur, ok := m.configs[s.udid]
 	if !ok || cur.BindingID != cfg.BindingID {
-		m.mu.RUnlock()
+		m.mu.Unlock()
 		return false
 	}
 	primary, secondary, err := m.loadHMACSecretsLocked(s.udid, cur.BindingID, cur.HasSecondaryHMAC)
-	m.mu.RUnlock()
+	doneCh := m.bindingDoneLocked(s.udid)
+	m.mu.Unlock()
 	if err != nil {
 		return false
 	}
@@ -1126,9 +1199,26 @@ func (s *autoAuthSession) sendConfirmed(cfg autoAuthDeviceConfig, trigger string
 	if err != nil {
 		return false
 	}
-	baseCtx := s.callbackBaseCtx()
+	baseCtx, cancelBinding := context.WithCancel(s.callbackBaseCtx())
+	defer cancelBinding()
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-doneCh:
+			cancelBinding()
+		case <-baseCtx.Done():
+		case <-stopWatch:
+		}
+	}()
 	for attempt := 0; attempt < maxTries; attempt++ {
 		if baseCtx.Err() != nil {
+			return false
+		}
+		m.mu.RLock()
+		latestCheck, stillBound := m.configs[s.udid]
+		m.mu.RUnlock()
+		if !stillBound || latestCheck.BindingID != cfg.BindingID {
 			return false
 		}
 		s.mu.Lock()
@@ -1201,6 +1291,9 @@ func (s *autoAuthSession) sendConfirmed(cfg autoAuthDeviceConfig, trigger string
 			timer := time.NewTimer(time.Duration(attempt+1) * m.confirmRetry)
 			select {
 			case <-timer.C:
+			case <-doneCh:
+				timer.Stop()
+				return false
 			case <-baseCtx.Done():
 				timer.Stop()
 				return false

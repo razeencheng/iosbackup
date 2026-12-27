@@ -40,6 +40,7 @@ type backupProgressUpdate struct {
 	NativeTransfer     bool
 	TransferObserved   bool
 	LeftWaitingAuth    bool
+	Terminal           bool
 	ReceiveRate        int64
 	LastActivityAt     time.Time
 	Phase              string

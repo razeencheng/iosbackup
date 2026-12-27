@@ -1,6 +1,6 @@
 --- a/tools/idevicebackup2.c
 +++ b/tools/idevicebackup2.c
-@@ -72,6 +72,59 @@
+@@ -72,6 +72,82 @@
  #define CODE_ERROR_LOCAL 0x06
  #define CODE_ERROR_REMOTE 0x0b
  #define CODE_FILE_DATA 0x0c
@@ -14,6 +14,7 @@
 +static const char *iosbk_activity_phase = "preparing";
 +static const char *iosbk_activity_emitted_phase = NULL;
 +static time_t iosbk_activity_emitted_second = 0;
++static int iosbk_payload_emitted = 0;
 +
 +static void iosbk_activity(const char *phase, uint32_t bytes, int force)
 +{
@@ -31,6 +32,14 @@
 +	}
 +}
 +
++static void iosbk_payload_transferred(uint32_t bytes)
++{
++	if (!iosbk_activity_enabled || !bytes || iosbk_payload_emitted) return;
++	iosbk_payload_emitted = 1;
++	fprintf(stderr, "IOSBK_PAYLOAD %u\n", (unsigned int)bytes);
++	fflush(stderr);
++}
++
 +static mobilebackup2_error_t iosbk_send_raw(mobilebackup2_client_t client, const char *data, uint32_t length, uint32_t *sent)
 +{
 +	iosbk_activity("sending", 0, 0);
@@ -40,12 +49,26 @@
 +	return result;
 +}
 +
++static mobilebackup2_error_t iosbk_send_payload_raw(mobilebackup2_client_t client, const char *data, uint32_t length, uint32_t *sent)
++{
++	mobilebackup2_error_t result = iosbk_send_raw(client, data, length, sent);
++	if (result == MOBILEBACKUP2_E_SUCCESS && *sent > 0) iosbk_payload_transferred(*sent);
++	return result;
++}
++
 +static mobilebackup2_error_t iosbk_receive_raw(mobilebackup2_client_t client, char *data, uint32_t length, uint32_t *received)
 +{
 +	iosbk_activity("receiving", 0, 0);
 +	*received = 0;
 +	mobilebackup2_error_t result = mobilebackup2_receive_raw(client, data, length, received);
 +	iosbk_activity("receiving", *received, 0);
++	return result;
++}
++
++static mobilebackup2_error_t iosbk_receive_payload_raw(mobilebackup2_client_t client, char *data, uint32_t length, uint32_t *received)
++{
++	mobilebackup2_error_t result = iosbk_receive_raw(client, data, length, received);
++	if (result == MOBILEBACKUP2_E_SUCCESS && *received > 0) iosbk_payload_transferred(*received);
 +	return result;
 +}
 +
@@ -60,7 +83,7 @@
  
  static int verbose = 1;
  static int quit_flag = 0;
-@@ -998,7 +1051,7 @@
+@@ -998,7 +1074,7 @@
  
  	/* send path length */
  	nlen = htobe32(pathlen);
@@ -69,7 +92,7 @@
  	if (err != MOBILEBACKUP2_E_SUCCESS) {
  		goto leave_proto_err;
  	}
-@@ -1008,7 +1061,7 @@
+@@ -1008,7 +1084,7 @@
  	}
  
  	/* send path */
@@ -78,7 +101,7 @@
  	if (err != MOBILEBACKUP2_E_SUCCESS) {
  		goto leave_proto_err;
  	}
-@@ -1055,7 +1108,7 @@
+@@ -1055,7 +1131,7 @@
  		nlen = htobe32(length+1);
  		memcpy(buf, &nlen, sizeof(nlen));
  		buf[4] = CODE_FILE_DATA;
@@ -87,16 +110,16 @@
  		if (err != MOBILEBACKUP2_E_SUCCESS) {
  			goto leave_proto_err;
  		}
-@@ -1070,7 +1123,7 @@
+@@ -1070,7 +1146,7 @@
  			errcode = errno;
  			goto leave;
  		}
 -		err = mobilebackup2_send_raw(mobilebackup2, buf, r, &bytes);
-+		err = iosbk_send_raw(mobilebackup2, buf, r, &bytes);
++		err = iosbk_send_payload_raw(mobilebackup2, buf, r, &bytes);
  		if (err != MOBILEBACKUP2_E_SUCCESS) {
  			goto leave_proto_err;
  		}
-@@ -1092,7 +1145,7 @@
+@@ -1092,7 +1168,7 @@
  		nlen = htobe32(nlen);
  		memcpy(buf, &nlen, 4);
  		buf[4] = CODE_SUCCESS;
@@ -105,7 +128,7 @@
  	} else {
  		if (!*errplist) {
  			*errplist = plist_new_dict();
-@@ -1107,7 +1160,7 @@
+@@ -1107,7 +1183,7 @@
  		slen = 5;
  		memcpy(buf+slen, errdesc, length);
  		slen += length;
@@ -114,7 +137,7 @@
  		if (err != MOBILEBACKUP2_E_SUCCESS) {
  			progress_printf("could not send message\n");
  		}
-@@ -1158,7 +1211,7 @@
+@@ -1158,7 +1234,7 @@
  
  	/* send terminating 0 dword */
  	uint32_t zero = 0;
@@ -123,7 +146,7 @@
  
  	if (!errplist) {
  		plist_t emptydict = plist_new_dict();
-@@ -1178,7 +1231,7 @@
+@@ -1178,7 +1254,7 @@
  	do {
  		nlen = 0;
  		rlen = 0;
@@ -132,7 +155,7 @@
  		nlen = be32toh(nlen);
  
  		if ((nlen == 0) && (rlen == 4)) {
-@@ -1203,7 +1256,7 @@
+@@ -1203,7 +1279,7 @@
  		*filename = (char*)malloc(nlen+1);
  
  		rlen = 0;
@@ -141,7 +164,7 @@
  		if (rlen != nlen) {
  			progress_printf("ERROR: %s: could not read filename\n", __func__);
  			return 0;
-@@ -1284,7 +1337,7 @@
+@@ -1284,7 +1360,7 @@
  
  		r = 0;
  		nlen = 0;
@@ -150,7 +173,7 @@
  		if (r != 4) {
  			progress_printf("ERROR: %s: could not receive code length!\n", __func__);
  			break;
-@@ -1294,7 +1347,7 @@
+@@ -1294,7 +1370,7 @@
  		last_code = code;
  		code = 0;
  
@@ -159,16 +182,16 @@
  		if (r != 1) {
  			progress_printf("ERROR: %s: could not receive code!\n", __func__);
  			break;
-@@ -1317,7 +1370,7 @@
+@@ -1317,7 +1393,7 @@
  				} else {
  					rlen = sizeof(buf);
  				}
 -				mobilebackup2_receive_raw(mobilebackup2, buf, rlen, &r);
-+				iosbk_receive_raw(mobilebackup2, buf, rlen, &r);
++				iosbk_receive_payload_raw(mobilebackup2, buf, rlen, &r);
  				if ((int)r <= 0) {
  					break;
  				}
-@@ -1333,11 +1386,11 @@
+@@ -1333,11 +1409,11 @@
  			if (quit_flag)
  				break;
  			nlen = 0;
@@ -182,7 +205,7 @@
  			} else {
  				break;
  			}
-@@ -1359,7 +1412,7 @@
+@@ -1359,7 +1435,7 @@
  		if (code == CODE_ERROR_REMOTE) {
  			/* error message */
  			char *msg = (char*)malloc(nlen);
@@ -191,7 +214,7 @@
  			msg[r] = 0;
  			/* If sent using CODE_FILE_DATA, end marker will be CODE_ERROR_REMOTE which is not an error! */
  			if (last_code != CODE_FILE_DATA) {
-@@ -1376,7 +1429,7 @@
+@@ -1376,7 +1452,7 @@
  	if ((int)nlen-1 > 0) {
  		progress_printf("Discarding current data hunk.\n");
  		fname = (char*)malloc(nlen-1);
@@ -200,7 +223,7 @@
  		free(fname);
  		remove_file(bname);
  	}
-@@ -1690,6 +1743,9 @@
+@@ -1690,6 +1766,9 @@
  
  int main(int argc, char *argv[])
  {
@@ -210,7 +233,7 @@
  	idevice_error_t ret = IDEVICE_E_UNKNOWN_ERROR;
  	lockdownd_error_t ldret = LOCKDOWN_E_UNKNOWN_ERROR;
  	int i = 0;
-@@ -2274,6 +2330,7 @@
+@@ -2274,6 +2353,7 @@
  						usleep(100000);
  					}
  					if (passcode_requested) {
@@ -218,7 +241,7 @@
  						printf("*** Waiting for passcode to be entered on the device ***\n");
  					}
  				}
-@@ -2504,7 +2561,7 @@
+@@ -2504,7 +2584,7 @@
  			do {
  				free(dlmsg);
  				dlmsg = NULL;

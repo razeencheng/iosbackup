@@ -248,6 +248,8 @@ func (c *Client) Unlock(ctx context.Context, req UnlockRequest, shareB []byte) (
 }
 
 // Confirmed calls POST /v1/auth/confirmed (never carries Share_B).
+// Requires an explicit JSON acknowledgement with valid status, fuse_count, and fuse_locked
+// so empty or malformed 200 responses cannot clear cooldown protection.
 func (c *Client) Confirmed(ctx context.Context, req ConfirmedRequest) (*ConfirmedResponse, error) {
 	req.Event = EventAuthConfirmed
 	req.ProtocolVersion = ProtocolVersion
@@ -258,11 +260,31 @@ func (c *Client) Confirmed(ctx context.Context, req ConfirmedRequest) (*Confirme
 		}
 		req.Challenge = ch.Challenge
 	}
-	var resp ConfirmedResponse
-	if _, err := c.doSigned(ctx, http.MethodPost, "/v1/auth/confirmed", req, "", &resp); err != nil {
+	var raw struct {
+		Status     *string `json:"status"`
+		FuseCount  *int    `json:"fuse_count"`
+		FuseLocked *bool   `json:"fuse_locked"`
+	}
+	if _, err := c.doSigned(ctx, http.MethodPost, "/v1/auth/confirmed", req, "", &raw); err != nil {
 		return nil, err
 	}
-	return &resp, nil
+	if raw.Status == nil || raw.FuseCount == nil || raw.FuseLocked == nil {
+		return nil, errors.New("autoauth: incomplete confirmation response from receiver")
+	}
+	status := strings.ToLower(strings.TrimSpace(*raw.Status))
+	switch status {
+	case "ok", "confirmed", "accepted":
+	default:
+		return nil, fmt.Errorf("autoauth: unexpected confirmation status %q", *raw.Status)
+	}
+	if *raw.FuseCount < 0 {
+		return nil, errors.New("autoauth: negative fuse_count in confirmation response")
+	}
+	return &ConfirmedResponse{
+		Status:     status,
+		FuseCount:  *raw.FuseCount,
+		FuseLocked: *raw.FuseLocked,
+	}, nil
 }
 
 // Aborted calls POST /v1/auth/aborted (advisory only, never carries Share_B).
@@ -362,8 +384,12 @@ func (c *Client) doSigned(ctx context.Context, method, path string, payload any,
 		}
 		return wrote.Load(), rErr
 	}
-	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
+	if out != nil {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return wrote.Load(), errors.New("autoauth: empty response body from receiver")
+		}
+		if err := json.Unmarshal(trimmed, out); err != nil {
 			return wrote.Load(), err
 		}
 	}

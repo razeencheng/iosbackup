@@ -463,7 +463,8 @@ func TestAutoAuthWatchdogPrimaryTransferAndZeroDeltaConfirmAndManualSkip(t *test
 			"printf 'IOSBK_ACTIVITY 0 waiting_authorization\\n' >&2\n" +
 			"sleep 0.2\n" +
 			"printf 'IOSBK_ACTIVITY 1 receiving\\n' >&2\n" +
-			"printf 'IOSBK_ACTIVITY 1024 receiving\\n' >&2\n" +
+			"printf 'IOSBK_PAYLOAD 1024\\n' >&2\n" +
+			"printf 'IOSBK_ACTIVITY 1025 receiving\\n' >&2\n" +
 			"printf 'Backup Successful.\\n'\n"
 		if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 			t.Fatal(err)
@@ -909,6 +910,254 @@ func TestAutoAuthReviewRegressions(t *testing.T) {
 		}
 		if !reloaded.runtime["CONTROL"].FuseLocked || reloaded.runtime["CONTROL"].FuseCount != 2 {
 			t.Fatalf("reloaded fuse state = %+v, want FuseLocked=true FuseCount=2", reloaded.runtime["CONTROL"])
+		}
+	})
+
+	t.Run("empty_batch_framing_1_receiving_to_5_waiting_device_never_confirms", func(t *testing.T) {
+		recv := newMockAutoAuthReceiver(t)
+		app := newAutoAuthTestApp(t, recv)
+		app.paths.BackupBase = t.TempDir()
+		app.runtimeConfig.BackupAuthorizationTimeout = 2 * time.Minute
+
+		delay := 0
+		if _, err := app.autoAuth.importBundle("CONTROL", autoAuthImportRequest{
+			Bundle:            sampleBundle("CONTROL", recv),
+			RiskAcknowledged:  true,
+			PreUnlockDelaySec: &delay,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		job := &backupJob{id: "job-empty-batch", udid: "CONTROL", source: autoauth.SourceAutomatic}
+		app.mu.Lock()
+		app.backupJobs["CONTROL"] = job
+		app.mu.Unlock()
+
+		script := filepath.Join(t.TempDir(), "empty-batch.sh")
+		body := "#!/bin/sh\n" +
+			"printf 'IOSBK_ACTIVITY 0 waiting_authorization\\n' >&2\n" +
+			"sleep 0.2\n" +
+			"printf 'IOSBK_ACTIVITY 1 receiving\\n' >&2\n" +
+			"printf 'IOSBK_ACTIVITY 5 waiting_device\\n' >&2\n" +
+			"printf 'ErrorCode 208: Device locked (MBErrorDomain/208)\\n'\n" +
+			"exit 1\n"
+		if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
+			return newExecCmd(ctx, script)
+		}
+
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		out := app.runBackupCommandOutcome(ctx, cancel, &device{UDID: "CONTROL", Name: "Night iPhone"}, job.id, t.TempDir())
+		if out.finalizeAutoAuth != nil {
+			out.finalizeAutoAuth()
+		}
+		if recv.confirmCount.Load() != 0 || recv.abortCount.Load() != 1 {
+			t.Fatalf("empty batch framing confirmed=%d aborted=%d, want 0 and 1", recv.confirmCount.Load(), recv.abortCount.Load())
+		}
+	})
+
+	t.Run("terminal_backup_successful_cancels_pending_grace_unlock", func(t *testing.T) {
+		recv := newMockAutoAuthReceiver(t)
+		app := newAutoAuthTestApp(t, recv)
+		app.paths.BackupBase = t.TempDir()
+		app.runtimeConfig.BackupAuthorizationTimeout = 2 * time.Minute
+
+		delay := 1
+		if _, err := app.autoAuth.importBundle("CONTROL", autoAuthImportRequest{
+			Bundle:            sampleBundle("CONTROL", recv),
+			RiskAcknowledged:  true,
+			PreUnlockDelaySec: &delay,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		job := &backupJob{id: "job-terminal-cancel", udid: "CONTROL", source: autoauth.SourceAutomatic}
+		app.mu.Lock()
+		app.backupJobs["CONTROL"] = job
+		app.mu.Unlock()
+
+		// Non-native output prints passcode prompt then immediately Backup Successful.,
+		// but process cleanup takes longer than the 1s grace delay.
+		script := filepath.Join(t.TempDir(), "terminal-cancel.sh")
+		body := "#!/bin/sh\n" +
+			"printf '*** Waiting for passcode to be entered on the device ***\\n'\n" +
+			"printf 'Backup Successful.\\n'\n" +
+			"sleep 1.3\n"
+		if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
+			return newExecCmd(ctx, script)
+		}
+
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		out := app.runBackupCommandOutcome(ctx, cancel, &device{UDID: "CONTROL", Name: "Night iPhone"}, job.id, t.TempDir())
+		if out.finalizeAutoAuth != nil {
+			out.finalizeAutoAuth()
+		}
+		if recv.unlockCount.Load() != 0 {
+			t.Fatalf("unlock dispatched %d times after Backup Successful., want 0", recv.unlockCount.Load())
+		}
+	})
+
+	t.Run("waiting_device_stall_aborts_with_backup_failed_not_authorization_timeout", func(t *testing.T) {
+		recv := newMockAutoAuthReceiver(t)
+		app := newAutoAuthTestApp(t, recv)
+		app.paths.BackupBase = t.TempDir()
+		app.runtimeConfig.BackupPreparationTimeout = 600 * time.Millisecond
+		app.runtimeConfig.BackupAuthorizationTimeout = 2 * time.Minute
+		app.runtimeConfig.BackupInactivityTimeout = 2 * time.Minute
+
+		delay := 0
+		if _, err := app.autoAuth.importBundle("CONTROL", autoAuthImportRequest{
+			Bundle:            sampleBundle("CONTROL", recv),
+			RiskAcknowledged:  true,
+			PreUnlockDelaySec: &delay,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		job := &backupJob{id: "job-waitdev-stall", udid: "CONTROL", source: autoauth.SourceAutomatic}
+		app.mu.Lock()
+		app.backupJobs["CONTROL"] = job
+		app.mu.Unlock()
+
+		script := filepath.Join(t.TempDir(), "waitdev-stall.sh")
+		body := "#!/bin/sh\n" +
+			"printf 'IOSBK_ACTIVITY 0 waiting_authorization\\n' >&2\n" +
+			"sleep 0.4\n" +
+			"printf 'IOSBK_ACTIVITY 1 waiting_device\\n' >&2\n" +
+			"sleep 5\n"
+		if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		app.backupCommand = func(ctx context.Context, _ string, _ ...string) *execCmd {
+			return newExecCmd(ctx, script)
+		}
+
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		out := app.runBackupCommandOutcome(ctx, cancel, &device{UDID: "CONTROL", Name: "Night iPhone"}, job.id, t.TempDir())
+		if out.finalizeAutoAuth != nil {
+			out.finalizeAutoAuth()
+		}
+		recv.mu.Lock()
+		reason := recv.lastAbortReason
+		recv.mu.Unlock()
+		if reason != autoauth.AbortReasonBackupFailed {
+			t.Fatalf("waiting_device stall abort reason = %q (err=%v unlock=%d abort=%d), want %q", reason, out.Err, recv.unlockCount.Load(), recv.abortCount.Load(), autoauth.AbortReasonBackupFailed)
+		}
+	})
+
+	t.Run("unlock_response_fuse_count_2_persists_locked_state_immediately", func(t *testing.T) {
+		recv := newMockAutoAuthReceiver(t)
+		recv.mu.Lock()
+		recv.fuseCount = 1 // next accepted unlock will return fuse_count=2
+		recv.mu.Unlock()
+		app := newAutoAuthTestApp(t, recv)
+		delay := 0
+		if _, err := app.autoAuth.importBundle("CONTROL", autoAuthImportRequest{
+			Bundle:            sampleBundle("CONTROL", recv),
+			RiskAcknowledged:  true,
+			PreUnlockDelaySec: &delay,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s := app.newAutoAuthSession(&device{UDID: "CONTROL", Name: "Night iPhone"}, "job-fuse2")
+		s.source = autoauth.SourceAutomatic
+		s.onWaitingAuthorization(context.Background())
+		select {
+		case <-recv.unlockNotifyCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for unlock dispatch")
+		}
+		s.wg.Wait()
+
+		reloaded := newAutoAuthManager(app.paths.AutoAuthConfigFile, app.secretStore, app.autoAuth.allowCIDRs, nil)
+		if err := reloaded.load(); err != nil {
+			t.Fatal(err)
+		}
+		rt := reloaded.runtime["CONTROL"]
+		if !rt.FuseLocked || rt.FuseCount != 2 {
+			t.Fatalf("persisted fuse state after unlock fuse_count=2 = %+v, want FuseLocked=true FuseCount=2", rt)
+		}
+	})
+
+	t.Run("revoke_during_confirm_retry_stops_old_companion_callbacks", func(t *testing.T) {
+		hmacKey, _ := webhooksig.ParseSecret(testAutoAuthHMAC)
+		var confirmHits atomic.Int32
+		firstHit := make(chan struct{}, 1)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/auth/confirmed" {
+				if confirmHits.Add(1) == 1 {
+					select {
+					case firstHit <- struct{}{}:
+					default:
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(autoauth.ConfirmedResponse{Status: "ok", FuseCount: 0, FuseLocked: false})
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+		spki := netguard.FormatSPKIPin(sum)
+		u, _ := url.Parse(srv.URL)
+		app := newAutoAuthTestApp(t, nil)
+		app.autoAuth.confirmRetry = 250 * time.Millisecond
+		app.autoAuth.clientFactory = func(cc autoauth.ClientConfig) (*autoauth.Client, error) {
+			cc.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, network, u.Host)
+			}
+			return autoauth.NewClient(cc)
+		}
+		_ = hmacKey
+		b := autoauth.PairingBundle{
+			SchemaVersion: 1,
+			Receiver:      "esp32c3-ble-hid",
+			Endpoint:      "https://192.168.50.42:" + u.Port(),
+			TLSMode:       autoauth.TLSModePinnedSPKI,
+			SPKISHA256:    spki,
+			ReplayMode:    autoauth.ReplayModeTimestamp,
+			DeviceIDHash:  autoauth.DeviceIDHash("CONTROL"),
+			KeyID:         "k1",
+			PasscodeMode:  autoauth.PasscodeModeNumeric6,
+			ShareB:        testAutoAuthShareB,
+			HMACSecret:    testAutoAuthHMAC,
+		}
+		cfg, err := app.autoAuth.importBundle("CONTROL", autoAuthImportRequest{Bundle: b, RiskAcknowledged: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := app.newAutoAuthSession(&device{UDID: "CONTROL", Name: "Night iPhone"}, "job-revoke-retry")
+		done := make(chan bool, 1)
+		go func() {
+			done <- s.sendConfirmed(cfg, autoauth.TriggerTransferStarted, 3)
+		}()
+		select {
+		case <-firstHit:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for first confirm attempt")
+		}
+		if err := app.autoAuth.revokeDevice("CONTROL"); err != nil {
+			t.Fatalf("revokeDevice: %v", err)
+		}
+		select {
+		case ok := <-done:
+			if ok {
+				t.Fatal("sendConfirmed unexpectedly succeeded after revoke")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("sendConfirmed did not cancel promptly on revoke")
+		}
+		if got := confirmHits.Load(); got != 1 {
+			t.Fatalf("confirmHits = %d, want 1 (no retry after revoke)", got)
 		}
 	})
 }
