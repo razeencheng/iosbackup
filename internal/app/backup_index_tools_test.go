@@ -53,9 +53,18 @@ func TestBackupIndexSQLiteToolIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	called = 0
-	err = streamBackupManifestFileRows(ctx, binary, file, func(row backupManifestRow) error { called++; return nil })
+	err = streamBackupManifestFileRows(ctx, binary, file, "", func(row backupManifestRow) error { called++; return nil })
 	if err != nil || called != 1 {
 		t.Fatalf("descriptor reopened replaced path: %d %v", called, err)
+	}
+	customTmp := filepath.Join(t.TempDir(), "sqlite-tmp")
+	if err := os.MkdirAll(customTmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	called = 0
+	err = streamBackupManifestFileRows(ctx, binary, file, customTmp, func(row backupManifestRow) error { called++; return nil })
+	if err != nil || called != 1 {
+		t.Fatalf("custom tmpDir sqlite stream failed: %d %v", called, err)
 	}
 	badDB := filepath.Join(t.TempDir(), "Corrupt.db")
 	if err := os.WriteFile(badDB, []byte("SQLite format 3\x00synthetic corrupt body"), 0600); err != nil {

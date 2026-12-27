@@ -16,6 +16,39 @@ import (
 var udidPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 
 func validateBackupConfig(cfg backupConfig, allowedRoots []string) error {
+	return validateBackupConfigWithOptions(cfg, allowedRoots, false)
+}
+
+// validateBackupConfigForLoad 用于启动加载既有持久化配置：
+// 当 /backups 或单个设备目录因权限收紧/尚未授权给当前 UID 而返回 EACCES 时，
+// 退回到最近可访问祖先解析符号链接并校验词法包含关系，避免把合法配置误判为损坏而阻断启动；
+// 但若路径本身是符号链接或逃逸 allowedRoots，仍严格拒绝。写入路径（Put/Replace/API）始终走严格的 validateBackupConfig。
+func validateBackupConfigForLoad(cfg backupConfig, allowedRoots []string) error {
+	return validateBackupConfigWithOptions(cfg, allowedRoots, true)
+}
+
+// ensureBackupDirectoryVerified 对启动阶段因权限不足而走降级校验的备份目录执行严格重验，
+// 防止挂载权限恢复后经由未解析的符号链接写入或读取 allowedRoots 之外的路径。
+func (app *application) ensureBackupDirectoryVerified(udid string, cfg backupConfig) error {
+	if !cfg.backupDirValidationDeferred {
+		return nil
+	}
+	allowedRoots := []string{app.paths.BackupsRoot}
+	if app.configStore != nil && len(app.configStore.allowedRoots) > 0 {
+		allowedRoots = app.configStore.allowedRoots
+	}
+	if err := validateBackupConfig(cfg, allowedRoots); err != nil {
+		return err
+	}
+	app.mu.Lock()
+	if cur := app.configs[udid]; cur != nil && cur.BackupDirectory == cfg.BackupDirectory {
+		cur.backupDirValidationDeferred = false
+	}
+	app.mu.Unlock()
+	return nil
+}
+
+func validateBackupConfigWithOptions(cfg backupConfig, allowedRoots []string, allowPermissionFallback bool) error {
 	if _, err := cfg.History.Normalize(); err != nil {
 		return i18n.NewError(i18n.ConfigInvalid, nil)
 	}
@@ -34,7 +67,7 @@ func validateBackupConfig(cfg backupConfig, allowedRoots []string) error {
 	if cfg.MinBatteryLevel < 0 || cfg.MinBatteryLevel > 100 {
 		return i18n.NewError(i18n.BatteryLevelRange, map[string]any{"min": 0, "max": 100})
 	}
-	if cfg.BackupDirectory == "" || !safeBackupRoot(cfg.BackupDirectory) || !pathWithinRoots(cfg.BackupDirectory, allowedRoots) {
+	if cfg.BackupDirectory == "" || !safeBackupRootWithOptions(cfg.BackupDirectory, allowPermissionFallback) || !pathWithinRootsWithOptions(cfg.BackupDirectory, allowedRoots, allowPermissionFallback) {
 		return i18n.NewError(i18n.BackupDirectoryNotAllowed, nil)
 	}
 	if cfg.NetworkAddress != "" {
@@ -68,12 +101,16 @@ func validateClock(field, value string) error {
 }
 
 func pathWithinRoots(path string, roots []string) bool {
-	path, err := resolvePathForContainment(path)
+	return pathWithinRootsWithOptions(path, roots, false)
+}
+
+func pathWithinRootsWithOptions(path string, roots []string, allowPermissionFallback bool) bool {
+	path, err := resolvePathForContainmentWithOptions(path, allowPermissionFallback)
 	if err != nil {
 		return false
 	}
 	for _, root := range roots {
-		root, err = resolvePathForContainment(root)
+		root, err = resolvePathForContainmentWithOptions(root, allowPermissionFallback)
 		if err != nil {
 			continue
 		}
@@ -87,6 +124,10 @@ func pathWithinRoots(path string, roots []string) bool {
 
 // resolvePathForContainment 解析已存在路径段中的符号链接，同时允许最终目录尚未创建。
 func resolvePathForContainment(path string) (string, error) {
+	return resolvePathForContainmentWithOptions(path, false)
+}
+
+func resolvePathForContainmentWithOptions(path string, allowPermissionFallback bool) (string, error) {
 	current, err := filepath.Abs(filepath.Clean(path))
 	if err != nil {
 		return "", err
@@ -100,7 +141,14 @@ func resolvePathForContainment(path string) (string, error) {
 			}
 			return filepath.Clean(resolved), nil
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) {
+			// 允许目标目录尚未创建，继续向上解析。
+		} else if allowPermissionFallback && errors.Is(err, os.ErrPermission) {
+			// 若 current 本身是符号链接（例如指向不可遍历的外部目录），绝不能跳过它。
+			if info, lerr := os.Lstat(current); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+				return "", err
+			}
+		} else {
 			return "", err
 		}
 		parent := filepath.Dir(current)
@@ -114,7 +162,11 @@ func resolvePathForContainment(path string) (string, error) {
 
 // Managed object namespaces must never be selected as an ordinary writable root.
 func safeBackupRoot(path string) bool {
-	resolved, err := resolvePathForContainment(path)
+	return safeBackupRootWithOptions(path, false)
+}
+
+func safeBackupRootWithOptions(path string, allowPermissionFallback bool) bool {
+	resolved, err := resolvePathForContainmentWithOptions(path, allowPermissionFallback)
 	if err != nil {
 		return false
 	}

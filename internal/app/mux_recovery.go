@@ -30,6 +30,9 @@ func (app *application) connectionAdmissionUnsafe(d *device) error {
 		if d.remoteConnection {
 			backend = connectionRemote
 		}
+		if backend == connectionUSB && app.effectiveUSBMode() == usbModeDisabled {
+			return errUSBDisabled
+		}
 		s := app.connectionServices[backend]
 		if backend == connectionUSB && (app.usbMuxConflict || (app.usbMuxManaged && !app.usbMuxProcessUp)) {
 			return errConnectionUnavailable
@@ -75,6 +78,9 @@ func (app *application) connectionBusyUnsafe() bool {
 }
 
 func (app *application) connectionTargets() []int {
+	if app.effectiveUSBMode() != usbModeLocal {
+		return []int{connectionWiFi}
+	}
 	return []int{connectionUSB, connectionWiFi}
 }
 
@@ -463,6 +469,9 @@ func (app *application) restartConnectionsSync(targets []int) error {
 }
 
 func (app *application) RestartUSBMuxD() error {
+	if app.effectiveUSBMode() != usbModeLocal {
+		return nil
+	}
 	return app.restartConnectionsSync([]int{connectionUSB})
 }
 func (app *application) RestartNetmuxd() {

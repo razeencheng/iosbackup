@@ -252,6 +252,8 @@ func pairingFailureToI18nCode(code string) string {
 }
 
 // 一次校验/配对流程，供手动操作和信任重试共用。网络连接始终只校验。
+// 本地 USB 设备仅在 local 模式允许发起 idevicepair pair；external 模式下由宿主机托管 usbmuxd/lockdown，
+// 热插拔/刷新/手动配对均只执行只读 validate；远程连接器设备（remoteConnection=true）继续保留隧道配对能力。
 func (app *application) attemptPairingInTask(device *device, setState func(string, string, string, string) bool, allowPair bool) (string, string) {
 	output, err := app.runIdeviceCmd(app.rootCtx, cmdKindShort, device, cmdIdevicePair, "validate")
 	if err == nil {
@@ -264,7 +266,7 @@ func (app *application) attemptPairingInTask(device *device, setState func(strin
 		return "", ""
 	}
 	failure := classifyPairingFailure(output, err, true)
-	if !allowPair || device.Connection != connectionTypeDesc(connectTypeUSB) || failure.code != "pairing_required" {
+	if !allowPair || device.Connection != connectionTypeDesc(connectTypeUSB) || (!device.remoteConnection && app.effectiveUSBMode() != usbModeLocal) || failure.code != "pairing_required" {
 		return app.publishPairingFailure(device, setState, failure, output, err)
 	}
 

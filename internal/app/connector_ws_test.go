@@ -7,11 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -521,4 +524,97 @@ func (t *testTunnel) readAppFrame() (byte, []byte, error) {
 		}
 		return ft, body, nil
 	}
+}
+
+func TestConnectorTunnelRemoteSocketPermissionsLifecycle(t *testing.T) {
+	app := newConnectorTestApplication(t)
+	app.csrfManager = newEphemeralCSRFManager()
+	app.cmdRunner = func(context.Context, string, []string, []string) ([]byte, error) { return nil, nil }
+
+	// 使用嵌套子目录，确保建连前既无父目录也无 socket。
+	baseDir, err := os.MkdirTemp("/tmp", "iosbk-wsperm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(baseDir) })
+	parentDir := filepath.Join(baseDir, "iosbk-remote")
+	sockPath := filepath.Join(parentDir, "usbmuxd-remote")
+	app.remoteSocketPath = sockPath
+
+	wsDone := make(chan struct{}, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() { wsDone <- struct{}{} }()
+		app.handleConnectorWS(w, r)
+	}))
+	defer srv.Close()
+	base := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	connectAndVerify := func(round int) {
+		sid, code, _, err := app.connector.CreateSession(time.Now())
+		if err != nil {
+			t.Fatalf("round %d CreateSession: %v", round, err)
+		}
+		_, token, err := app.connector.ExchangeCode(code, time.Now())
+		if err != nil {
+			t.Fatalf("round %d ExchangeCode: %v", round, err)
+		}
+		conn, _, err := wsTestDial(base+"/connector/ws", token)
+		if err != nil {
+			t.Fatalf("round %d ws dial: %v", round, err)
+		}
+		// 隧道升级完成但在发送 Claim 前，remoteSocket 不得提前创建。
+		if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
+			_ = conn.Close()
+			t.Fatalf("round %d socket must not exist before tunnel claim: %v", round, err)
+		}
+
+		tunnel := &testTunnel{ws: conn}
+		claimBody, _ := json.Marshal(connector.ClaimPayload{SessionID: sid, ProtocolVersion: connector.ProtocolVersion})
+		if err := tunnel.writeAppFrame(connector.FrameClaim, claimBody); err != nil {
+			_ = conn.Close()
+			t.Fatalf("round %d send claim: %v", round, err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		ft, _, err := tunnel.readAppFrame()
+		if err != nil || ft != connector.FramePong {
+			_ = conn.Close()
+			t.Fatalf("round %d await claim ack: ft=%d err=%v", round, ft, err)
+		}
+
+		// 等待 bridge.Start 创建并收紧 socket 至 0600，随后校验 0700 父目录与 0600 socket。
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if info, statErr := os.Lstat(sockPath); statErr == nil && info.Mode()&os.ModeSocket != 0 && info.Mode().Perm() == 0o600 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		parentInfo, err := os.Lstat(parentDir)
+		if err != nil || parentInfo.Mode().Perm() != 0o700 {
+			_ = conn.Close()
+			t.Fatalf("round %d parent dir perm = %v err=%v, want 0700", round, parentInfo, err)
+		}
+		sockInfo, err := os.Lstat(sockPath)
+		if err != nil || sockInfo.Mode()&os.ModeSocket == 0 || sockInfo.Mode().Perm() != 0o600 {
+			_ = conn.Close()
+			t.Fatalf("round %d socket perm = %v err=%v, want socket 0600", round, sockInfo, err)
+		}
+
+		// 断连并等待 handleConnectorWS（含 FinishDetachTunnel）彻底退出后再开启下一轮连接。
+		_ = conn.Close()
+		select {
+		case <-wsDone:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("round %d timed out waiting for handleConnectorWS FinishDetachTunnel", round)
+		}
+		if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("round %d socket remained after disconnect: %v", round, err)
+		}
+	}
+
+	connectAndVerify(1)
+	if err := os.Chmod(parentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	connectAndVerify(2)
 }

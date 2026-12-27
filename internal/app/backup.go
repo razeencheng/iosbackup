@@ -224,6 +224,11 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	if backupDir == "" {
 		backupDir = app.paths.BackupsRoot
 	}
+	if cfg != nil {
+		if err := app.ensureBackupDirectoryVerified(udid, *cfg); err != nil {
+			return err
+		}
+	}
 	// 先停止旧索引扫描，备份进程才能修改这份备份。
 	app.beginBackupIndexWrite(udid, backupDir, true)
 	var warmErr error

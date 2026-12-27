@@ -320,7 +320,7 @@ func streamBackupManifestRowsCommand(ctx context.Context, binary, manifestPath s
 		return err
 	}
 	defer file.Close()
-	if err := streamBackupManifestFileRows(ctx, binary, file, onRow); err != nil {
+	if err := streamBackupManifestFileRows(ctx, binary, file, "", onRow); err != nil {
 		return err
 	}
 	return requireStableBackupManifest(root, filepath.Base(manifestPath))
@@ -328,11 +328,26 @@ func streamBackupManifestRowsCommand(ctx context.Context, binary, manifestPath s
 
 // streamBackupManifestFileRows 只读取继承的文件描述符，不重新打开可能被替换的来源路径。
 // 调用方必须已排除本应用写入；发布前后仍需比较来源指纹以检测外部修改。
-func streamBackupManifestFileRows(ctx context.Context, binary string, file *os.File, onRow func(backupManifestRow) error) error {
+// tmpDir 非空时显式覆盖 TMPDIR 与 SQLITE_TMPDIR；为空时保留既有非空 SQLITE_TMPDIR，否则回退 os.TempDir()；
+// 始终传入 -init /dev/null 避免 HOME=/nonexistent 读取初始化脚本。
+func streamBackupManifestFileRows(ctx context.Context, binary string, file *os.File, tmpDir string, onRow func(backupManifestRow) error) error {
 	query := "SELECT fileID, domain, relativePath, flags FROM Files ORDER BY domain, relativePath;"
 	cmdCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := newExecCmd(cmdCtx, binary, "-readonly", "-batch", "-noheader", "-csv", "file:/dev/fd/3?mode=ro&immutable=1", query)
+	cmd := newExecCmd(cmdCtx, binary, "-init", "/dev/null", "-readonly", "-batch", "-noheader", "-csv", "file:/dev/fd/3?mode=ro&immutable=1", query)
+	env := baseSubprocessEnv()
+	if tmpDir != "" {
+		env = withEnvOverride(env, "TMPDIR", tmpDir)
+		env = withEnvOverride(env, "SQLITE_TMPDIR", tmpDir)
+	} else {
+		sqliteTmp := strings.TrimSpace(os.Getenv("SQLITE_TMPDIR"))
+		if sqliteTmp == "" {
+			sqliteTmp = os.TempDir()
+		}
+		env = withEnvOverride(env, "TMPDIR", os.TempDir())
+		env = withEnvOverride(env, "SQLITE_TMPDIR", sqliteTmp)
+	}
+	cmd.SetEnv(env)
 	cmd.cmd.ExtraFiles = []*os.File{file}
 	cmd.SetGracefulCancel(time.Second)
 	stdout, err := cmd.cmd.StdoutPipe()

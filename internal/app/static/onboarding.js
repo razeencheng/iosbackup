@@ -3,6 +3,7 @@
 
   var body = document.body;
   var csrf = body.dataset.csrf || '';
+  var connectorEnabled = body.dataset.connectorEnabled !== 'false';
 
   var active = Number(IOSBKI18n.readStorage('iosbk_guide_step') || 0);
   var wifiConfirmed = IOSBKI18n.readStorage('iosbk_guide_wifi') === 'done';
@@ -47,14 +48,18 @@
 
   function connectionProblem() {
     var service=(snapshot.connection_services||[]).find(function(item){return item.connection==='usb';});
-    if(!service) return '';
+    if(!service || service.health==='disabled') return '';
     if(service.recovery==='restarting') return tr('guide.connectionProblem.restarting');
     if(service.recovery==='waiting_busy') return tr('guide.connectionProblem.waitingBusy');
     if(service.recovery==='manual_required') return service.error_code==='socket_occupied' ? tr('guide.connectionProblem.socketOccupied') : tr('guide.connectionProblem.manualRequired');
     if(service.recovery==='backoff') return tr('guide.connectionProblem.backoff');
     if(service.health==='unknown') return tr('guide.connectionProblem.checking');
-    if(service.health!=='healthy') return tr('guide.connectionProblem.unavailable');
+    if(service.health!=='healthy') return service.backend==='external' ? tr('guide.connectionProblem.externalUnavailable') : tr('guide.connectionProblem.unavailable');
     return '';
+  }
+  function isLocalUSBDisabled() {
+    var service=(snapshot.connection_services||[]).find(function(item){return item.connection==='usb';});
+    return !!(service && service.health==='disabled');
   }
   function selectedDevice() { return snapshot.devices.find(function (device) { return device.udid === selectedUDID; }) || null; }
   function usbDevices() { return snapshot.devices.filter(function (device) { return device.online && device.conn === 'usb'; }); }
@@ -127,7 +132,7 @@
     if (state === 'checking') { title = c.pairChecking; badge = c.checking; }
     if (state === 'paired') { title = c.pairPaired; detail = device.name || ''; badge = c.paired; }
     if (state === 'failed') { title = c.pairFailed; detail = IOSBKI18n.message({code:'api.'+(device.pairing_error_code||'')},'guide.pairingFailed'); badge = c.failed; }
-    var problem=connectionProblem();
+    var problem = (device && device.online && device.presence_known !== false && device.operations_available === true) ? '' : connectionProblem();
     if(problem){ title=tr('guide.connectionUnavailable');detail=problem;badge=c.failed; }
     document.getElementById('checkPair').disabled=!!problem || !device || device.operations_available===false;
     document.querySelector('.password-grid').hidden=!!problem;
@@ -277,15 +282,21 @@
     text('progressCount', completed >= 4 ? c.done : tr('guide.progressCount',{completed:completed,total:4}));
 
     renderDeviceChoices(devices);
+    var usbDisabled = isLocalUSBDisabled();
     if (devices.length) {
       text('usbTitle', c.usbFound);
       text('usbDetail', devices.length > 1 ? c.choose : (devices[0].name || devices[0].udid));
       text('usbState', c.done);
+    } else if (usbDisabled) {
+      text('usbTitle', tr('guide.usbDisabledTitle'));
+      text('usbDetail', tr(connectorEnabled ? 'guide.usbDisabledDetail' : 'guide.usbAndConnectorDisabledDetail'));
+      text('usbState', tr('guide.disabled'));
     } else {
       text('usbTitle', c.usbWaiting); text('usbDetail', c.usbWaitingDetail); text('usbState', c.listening);
     }
-    var problem=connectionProblem();
-    if(problem){ text('usbTitle',tr('guide.connectionUnavailable'));text('usbDetail',problem);text('usbState',c.failed);text('s2Lead',problem); } else {text('s2Lead',c.s2Lead);}
+    var hasOperableDevice = devices.some(function (d) { return d.online && d.presence_known !== false && d.operations_available === true; });
+    var problem = hasOperableDevice ? '' : connectionProblem();
+    if(problem){ text('usbTitle',tr('guide.connectionUnavailable'));text('usbDetail',problem);text('usbState',c.failed);text('s2Lead',problem); } else if (usbDisabled && !devices.length) { text('s2Lead', tr(connectorEnabled ? 'guide.usbDisabledLead' : 'guide.usbAndConnectorDisabledLead')); } else {text('s2Lead',c.s2Lead);}
     pairingMessage(device);
     text('deviceName', device ? (device.name || c.deviceFallback) : c.deviceFallback);
     text('deviceMeta', device ? ((device.device_type || 'iOS') + ' · ' + (device.battery || 0) + '%') : c.deviceWaiting);
