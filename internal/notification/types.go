@@ -11,6 +11,7 @@ type Type string
 const (
 	BackupStart                Type = "backup_start"
 	BackupWaitingAuthorization Type = "backup_waiting_authorization"
+	BackupStale                Type = "backup_stale"
 	BackupSuccess              Type = "backup_success"
 	BackupFailed               Type = "backup_failed"
 	BackupCheckAttention       Type = "backup_check_attention"

@@ -14,7 +14,7 @@ func MigrateBackupOutcomeRules(rules map[string][]string) map[string][]string {
 	if result == nil {
 		result = make(map[string][]string)
 	}
-	for _, kind := range []Type{BackupWaitingAuthorization, BackupCheckAttention, BackupHistoryAttention} {
+	for _, kind := range []Type{BackupWaitingAuthorization, BackupStale, BackupCheckAttention, BackupHistoryAttention} {
 		if _, ok := result[string(kind)]; !ok {
 			result[string(kind)] = append([]string{}, result[string(BackupFailed)]...)
 		}

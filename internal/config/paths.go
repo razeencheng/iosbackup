@@ -9,6 +9,7 @@ type Paths struct {
 	BackupsRoot            string
 	BackupBase             string
 	BackupConfigFile       string
+	SLAAlertsFile          string
 	NotificationConfigFile string
 	SecretsFile            string
 	AuthCredentialsFile    string
@@ -26,6 +27,7 @@ func NewPaths(cfg Runtime) Paths {
 		BackupsRoot:            cfg.BackupsRoot,
 		BackupBase:             cfg.BackupsRoot,
 		BackupConfigFile:       filepath.Join(cfg.ConfigsRoot, "backup_configs.json"),
+		SLAAlertsFile:          filepath.Join(cfg.ConfigsRoot, "sla_alerts.json"),
 		NotificationConfigFile: filepath.Join(cfg.ConfigsRoot, "notification_configs.json"),
 		SecretsFile:            filepath.Join(cfg.ConfigsRoot, "secrets.enc"),
 		AuthCredentialsFile:    filepath.Join(cfg.ConfigsRoot, "auth_credentials.json"),

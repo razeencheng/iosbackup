@@ -303,6 +303,7 @@ func TestNewPathsDerivesAllWritablePaths(t *testing.T) {
 		BackupsRoot:            "/srv/backup",
 		BackupBase:             "/srv/backup",
 		BackupConfigFile:       "/srv/config/backup_configs.json",
+		SLAAlertsFile:          "/srv/config/sla_alerts.json",
 		NotificationConfigFile: "/srv/config/notification_configs.json",
 		SecretsFile:            "/srv/config/secrets.enc",
 		AuthCredentialsFile:    "/srv/config/auth_credentials.json",

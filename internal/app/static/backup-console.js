@@ -2,10 +2,10 @@
   'use strict';
   var doc = global.document;
   var groups = {
-    schedule: ['start_time', 'end_time', 'backup_interval', 'min_battery_level', 'only_when_charging', 'auto_backup_enabled'],
+    schedule: ['start_time', 'end_time', 'backup_interval', 'min_battery_level', 'only_when_charging', 'auto_backup_enabled', 'stale_alert_days'],
     connection: ['backup_directory', 'network_address']
   };
-  var fields = {start_time:'startTime',end_time:'endTime',backup_interval:'backupInterval',min_battery_level:'minBattery',only_when_charging:'chargingToggle',auto_backup_enabled:'autoBackupToggle',backup_directory:'backupDir',network_address:'networkAddress'};
+  var fields = {start_time:'startTime',end_time:'endTime',backup_interval:'backupInterval',min_battery_level:'minBattery',only_when_charging:'chargingToggle',auto_backup_enabled:'autoBackupToggle',stale_alert_days:'staleAlertDays',backup_directory:'backupDir',network_address:'networkAddress'};
   var saved = {}, history = {}, layers = [], sequence = 0, recent = {};
   var pageStorageKey = 'iosbk.console.page.v1', pageStorageValue = '';
   function isBackupRunning(device) { return !!device.backing_up && (!device.active_operation || device.active_operation === 'backup'); }
@@ -13,7 +13,9 @@
   function configPayload(group, config) {
     if (!groups[group]) throw new Error('Unknown settings group');
     var result = {};
-    groups[group].forEach(function (key) { result[key] = config[key]; });
+    groups[group].forEach(function (key) {
+      if (config[key] !== undefined) result[key] = config[key];
+    });
     return result;
   }
   function needsAttention(job) {
@@ -70,24 +72,38 @@
     try { dialog.focus({ preventScroll: true }); } catch (_) { dialog.focus(); }
     return entry;
   }
+  function updateStaleAlertWarning(u, config) {
+    var warn = get('staleAlertWarn-' + u);
+    if (!warn) return;
+    var days = Number(config && config.stale_alert_days);
+    var hours = Number(config && config.backup_interval);
+    var show = Number.isFinite(days) && days > 0 && Number.isFinite(hours) && hours > 0 && days * 24 <= hours;
+    warn.classList.toggle('hidden', !show);
+    warn.textContent = show ? tr('bset.staleAlertIntervalWarn', {hours: hours}) : '';
+  }
   function readConfig(u) {
     var config = {};
     Object.keys(fields).forEach(function (key) {
       var n = get(fields[key] + '-' + u);
+      if (!n) return;
       config[key] = /Toggle$/.test(fields[key]) ? n.classList.contains('on') : n.value;
-      if (key === 'backup_interval' || key === 'min_battery_level') config[key] = Number(config[key]);
+      if (key === 'backup_interval' || key === 'min_battery_level' || key === 'stale_alert_days') {
+        config[key] = config[key] === '' ? 0 : Number(config[key]);
+      }
     });
-    config.network_address = config.network_address.trim();
+    if (typeof config.network_address === 'string') config.network_address = config.network_address.trim();
     return config;
   }
   function restoreConfig(u, group) {
     groups[group].forEach(function (key) {
       var n = get(fields[key] + '-' + u), value = saved[u][key];
+      if (!n || value === undefined) return;
       if (/Toggle$/.test(fields[key])) { n.classList.toggle('on', value); n.setAttribute('aria-checked', String(value)); }
       else n.value = value;
     });
     text('minBatLabel-' + u, saved[u].min_battery_level + '%');
     get('autoNote-' + u).classList.toggle('hidden', !saved[u].auto_backup_enabled);
+    updateStaleAlertWarning(u, saved[u]);
     if(group==='connection')global.clearConnectionResults(u);
     changed(get('setting-'+group+'-'+u));
   }
@@ -95,7 +111,9 @@
     var content=target&&target.closest?target.closest('[data-settings-group]'):null;
     if(!content)return;
     var u=content.dataset.udid,group=content.dataset.settingsGroup,hint=content.querySelector('[data-group-dirty]');
-    if(hint)hint.classList.toggle('hidden',JSON.stringify(configPayload(group,readConfig(u)))===JSON.stringify(configPayload(group,saved[u])));
+    var current=readConfig(u);
+    if(group==='schedule')updateStaleAlertWarning(u,current);
+    if(hint)hint.classList.toggle('hidden',JSON.stringify(configPayload(group,current))===JSON.stringify(configPayload(group,saved[u])));
   }
   function settingsSummary(u) {
     var config = saved[u]; if (!config) return;
@@ -299,7 +317,7 @@
   function init() {
     var state = readPageState(), expanded = '';
     doc.querySelectorAll('[data-udid-card]').forEach(function (card) {
-      var u = card.dataset.udidCard; saved[u] = readConfig(u); settingsSummary(u);
+      var u = card.dataset.udidCard; saved[u] = readConfig(u); settingsSummary(u); updateStaleAlertWarning(u, saved[u]);
       card.querySelectorAll('.tgl').forEach(function (toggle) { toggle.setAttribute('role','switch'); toggle.setAttribute('aria-checked',String(toggle.classList.contains('on'))); });
       var head=card.querySelector('[data-card-toggle]'); if(head)head.setAttribute('aria-expanded','false');
       // 先恢复页签外观，只有实际展开的设备才发起数据请求。
@@ -326,10 +344,16 @@
   global.addEventListener('iosbk:localechange',function(){
     Object.keys(saved).forEach(settingsSummary);
     Object.keys(recent).forEach(renderRecent);
+    if (doc && doc.querySelectorAll) {
+      doc.querySelectorAll('[data-custom-hours]').forEach(function (opt) {
+        opt.textContent = tr('bset.hoursCustom', {hours: opt.getAttribute('data-custom-hours')});
+      });
+    }
     var closeLabel = tr('console.close');
     layers.forEach(function (entry) {
       if (entry.titleKey && entry.heading) entry.heading.textContent = tr(entry.titleKey);
       if (entry.closeButton) { entry.closeButton.setAttribute('aria-label', closeLabel); entry.closeButton.setAttribute('title', closeLabel); }
+      if (entry.settingsGroup === 'schedule' && entry.settingsDevice) updateStaleAlertWarning(entry.settingsDevice, readConfig(entry.settingsDevice));
       if (entry.dialog && global.IOSBKI18n && typeof global.IOSBKI18n.apply === 'function') global.IOSBKI18n.apply(entry.dialog);
     });
   });
