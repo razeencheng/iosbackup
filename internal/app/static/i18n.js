@@ -76,7 +76,9 @@
     root = root || global.document;
     [['data-i18n', 'textContent'], ['data-i18n-ph', 'placeholder'], ['data-i18n-title', 'title'], ['data-i18n-href', 'href'], ['data-i18n-alt', 'alt'], ['data-i18n-aria', 'aria-label']].forEach(function (pair) {
       root.querySelectorAll('[' + pair[0] + ']').forEach(function (node) {
-        var value = t(node.getAttribute(pair[0]));
+        var params = null, rawParams = pair[0] === 'data-i18n' ? node.getAttribute('data-i18n-params') : null;
+        if (rawParams) { try { params = JSON.parse(rawParams); } catch (_) {} }
+        var value = t(node.getAttribute(pair[0]), params);
         if (pair[1] === 'textContent') node.textContent = value;
         else node.setAttribute(pair[1], value);
       });

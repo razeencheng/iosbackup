@@ -91,7 +91,7 @@
           <label class="field"><span class="field-label" data-i18n="login.password">{{t $.Locale "login.password"}}</span><span class="input-wrap password"><input id="password" name="password" type="password" maxlength="4096" autocomplete="current-password" required data-i18n-ph="login.passwordPlaceholder" placeholder="{{t $.Locale "login.passwordPlaceholder"}}"><button id="togglePassword" class="toggle" type="button" data-i18n="login.showPassword">{{t $.Locale "login.showPassword"}}</button></span></label>
           <button id="submitButton" class="submit" type="submit"><span class="button-label" data-i18n="login.submit">{{t $.Locale "login.submit"}}</span><span class="spinner" aria-hidden="true"></span></button>
         </form>
-        {{if .Error}}<div class="alert error" role="alert" data-i18n="{{.ErrorCode}}">{{.Error}}</div>{{end}}
+        {{if .Error}}<div id="loginError" class="alert error" role="alert" data-error-code="{{.ErrorCode}}"{{if .ErrorParams}} data-error-params="{{.ErrorParams}}"{{end}}>{{.Error}}</div>{{end}}
         {{if .Insecure}}<div class="alert warning"><span class="dot"></span><span data-i18n="login.insecure">{{t $.Locale "login.insecure"}}</span></div>{{else}}<div class="alert secure"><span class="dot"></span><span data-i18n="login.secure">{{t $.Locale "login.secure"}}</span></div>{{end}}
         <div class="trust"><span>iOS Backup {{.Version}} · <a href="{{.SourceURL}}/tree/{{.Commit}}" rel="noreferrer"><span data-i18n="common.source">{{t $.Locale "common.source"}}</span> {{.Commit}}</a> · AGPL-3.0-only</span><b data-i18n="login.serviceOnline">{{t $.Locale "login.serviceOnline"}}</b></div>
       </div>
@@ -102,7 +102,16 @@
 (function(){
   var password=document.getElementById('password'),toggle=document.getElementById('togglePassword');
   function renderPasswordToggle(){ toggle.setAttribute('data-i18n',password.type==='text'?'login.hidePassword':'login.showPassword'); toggle.textContent=IOSBKI18n.t(password.type==='text'?'login.hidePassword':'login.showPassword'); toggle.setAttribute('aria-pressed',password.type==='text'?'true':'false'); }
-  function applyLanguage(){ IOSBKI18n.apply(); renderPasswordToggle(); }
+  function renderLoginError(){
+    var el=document.getElementById('loginError');
+    if(!el) return;
+    var code=el.getAttribute('data-error-code');
+    if(!code) return;
+    var params=null,raw=el.getAttribute('data-error-params');
+    if(raw){ try { params=JSON.parse(raw); } catch(_) {} }
+    el.textContent=IOSBKI18n.t(code,params);
+  }
+  function applyLanguage(){ IOSBKI18n.apply(); renderPasswordToggle(); renderLoginError(); }
   document.querySelectorAll('[data-lang]').forEach(function(button){button.addEventListener('click',function(){IOSBKI18n.setLocale(button.getAttribute('data-lang'));});});
   toggle.addEventListener('click',function(){password.type=password.type==='text'?'password':'text';renderPasswordToggle();});
   window.addEventListener('iosbk:localechange',applyLanguage);
