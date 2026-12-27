@@ -114,14 +114,22 @@ func (s *backupConfigStore) Replace(configs map[string]backupConfig) error {
 		if cfg.History.Count == 0 {
 			cfg.History.Count = 2
 		}
-		validate := validateBackupConfig
 		if prev, existed := s.configs[key]; existed && prev.BackupDirectory == cfg.BackupDirectory {
 			// 允许原样保留已加载且目录未变更的降级设备配置，避免单设备目录不可遍历阻断其他健康设备的持久化保存；
 			// 新增设备或修改 BackupDirectory 仍必须走严格的 validateBackupConfig。
-			validate = validateBackupConfigForLoad
-		}
-		if err := validate(cfg, s.allowedRoots); err != nil {
-			return fmt.Errorf("configuration %s: %w", key, err)
+			if err := validateBackupConfig(cfg, s.allowedRoots); err != nil {
+				if loadErr := validateBackupConfigForLoad(cfg, s.allowedRoots); loadErr != nil {
+					return fmt.Errorf("configuration %s: %w", key, loadErr)
+				}
+				cfg.backupDirValidationDeferred = true
+			} else {
+				cfg.backupDirValidationDeferred = false
+			}
+		} else {
+			if err := validateBackupConfig(cfg, s.allowedRoots); err != nil {
+				return fmt.Errorf("configuration %s: %w", key, err)
+			}
+			cfg.backupDirValidationDeferred = false
 		}
 		next[key] = cfg
 	}
@@ -173,10 +181,15 @@ func (s *backupConfigStore) validateMap(configs map[string]backupConfig) error {
 		if cfg.History.Count == 0 {
 			cfg.History.Count = 2
 		}
-		configs[key] = cfg
-		if err := validateBackupConfigForLoad(cfg, s.allowedRoots); err != nil {
-			return fmt.Errorf("configuration %s: %w", key, err)
+		if err := validateBackupConfig(cfg, s.allowedRoots); err != nil {
+			if loadErr := validateBackupConfigForLoad(cfg, s.allowedRoots); loadErr != nil {
+				return fmt.Errorf("configuration %s: %w", key, loadErr)
+			}
+			cfg.backupDirValidationDeferred = true
+		} else {
+			cfg.backupDirValidationDeferred = false
 		}
+		configs[key] = cfg
 	}
 	return nil
 }

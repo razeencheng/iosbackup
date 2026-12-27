@@ -27,6 +27,27 @@ func validateBackupConfigForLoad(cfg backupConfig, allowedRoots []string) error 
 	return validateBackupConfigWithOptions(cfg, allowedRoots, true)
 }
 
+// ensureBackupDirectoryVerified 对启动阶段因权限不足而走降级校验的备份目录执行严格重验，
+// 防止挂载权限恢复后经由未解析的符号链接写入或读取 allowedRoots 之外的路径。
+func (app *application) ensureBackupDirectoryVerified(udid string, cfg backupConfig) error {
+	if !cfg.backupDirValidationDeferred {
+		return nil
+	}
+	allowedRoots := []string{app.paths.BackupsRoot}
+	if app.configStore != nil && len(app.configStore.allowedRoots) > 0 {
+		allowedRoots = app.configStore.allowedRoots
+	}
+	if err := validateBackupConfig(cfg, allowedRoots); err != nil {
+		return err
+	}
+	app.mu.Lock()
+	if cur := app.configs[udid]; cur != nil && cur.BackupDirectory == cfg.BackupDirectory {
+		cur.backupDirValidationDeferred = false
+	}
+	app.mu.Unlock()
+	return nil
+}
+
 func validateBackupConfigWithOptions(cfg backupConfig, allowedRoots []string, allowPermissionFallback bool) error {
 	if _, err := cfg.History.Normalize(); err != nil {
 		return i18n.NewError(i18n.ConfigInvalid, nil)

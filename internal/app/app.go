@@ -68,6 +68,9 @@ type backupConfig struct {
 	LastBackupConnection  string             `json:"last_backup_connection,omitempty"` // 上次备份的连接类型（usb/network）；零值安全
 	RestoreEnabled        bool               `json:"restore_enabled,omitempty"`        // 每设备恢复开关，默认 false（关时 restore 端点 403）
 	RemovedAt             *time.Time         `json:"removed_at,omitempty"`             // 可恢复移除时间；非空时不发现、不展示、不执行任务
+
+	// 启动加载因权限降级暂未完成符号链接严格校验时置 true，首次实际读写前强制重验。
+	backupDirValidationDeferred bool
 }
 
 // BackupLog 备份日志结构

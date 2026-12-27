@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 
 func TestRemoteBridgeDefaultSocketPathUsesTempDir(t *testing.T) {
 	app := newApplication()
-	want := filepath.Join(os.TempDir(), "iosbk-remote", "usbmuxd-remote")
+	want := filepath.Join(os.TempDir(), fmt.Sprintf("iosbk-remote-%d", os.Geteuid()), "usbmuxd-remote")
 	if got := app.remoteBridgeSocketPath(); got != want {
 		t.Fatalf("remoteBridgeSocketPath() = %q, want %q", got, want)
 	}
@@ -179,6 +180,31 @@ func TestBackupIndexSQLiteTmpDirCleanupAndHeadroomProtection(t *testing.T) {
 	}
 	if data, err := os.ReadFile(overlapManifest); err != nil || string(data) != "precious-backup" {
 		t.Fatalf("overlapping backup data must remain untouched: data=%q err=%v", string(data), err)
+	}
+
+	// 反方向重叠：当 BackupsRoot 包含 ConfigsRoot（例如 /data 与 /data/configs），
+	// 且合法设备的 backup_directory 指向 .tmp/sqlite-phone 时，启动清理也必须拒绝且不得误删。
+	reverseRoot := t.TempDir()
+	reverseCfg := defaultRuntimeConfig()
+	reverseCfg.BackupsRoot = reverseRoot
+	reverseCfg.ConfigsRoot = filepath.Join(reverseRoot, "configs")
+	reverseApp := newApplicationWithRuntime(context.Background(), reverseCfg)
+	reverseDevDir := filepath.Join(reverseCfg.ConfigsRoot, "backup-index", ".tmp", "sqlite-phone")
+	reverseManifest := filepath.Join(reverseDevDir, "PHONE-1", "Manifest.plist")
+	if err := os.MkdirAll(filepath.Dir(reverseManifest), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reverseManifest, []byte("reverse-precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reverseApp.mu.Lock()
+	reverseApp.configs["PHONE-1"] = &backupConfig{UDID: "PHONE-1", BackupDirectory: reverseDevDir}
+	reverseApp.mu.Unlock()
+	if err := reverseApp.cleanupBackupIndexTmpDir(); err == nil {
+		t.Fatal("cleanupBackupIndexTmpDir must refuse when BackupsRoot contains .tmp")
+	}
+	if data, err := os.ReadFile(reverseManifest); err != nil || string(data) != "reverse-precious" {
+		t.Fatalf("reverse-overlapping backup data must remain untouched: data=%q err=%v", string(data), err)
 	}
 
 	// 空间低于 PR #86 预留门槛（字节或 inode）时拒绝分配暂存目录。

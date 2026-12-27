@@ -505,6 +505,16 @@ RUN set -eu; \
         '8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  /final/usr/share/licenses/iosbackup/third_party/GPL-3.0.txt' \
         | sha256sum -c - >/dev/null
 
+# 准备 :nonroot 专用持久化目录属主（10001:10001），供匿名卷或首次初始化的空命名卷继承；
+# 必须在宣告 VOLUME 之前复制进 nonroot 阶段，避免 Docker VOLUME 不可变性丢弃属主变更。
+RUN mkdir -p /nonroot-dirs/configs /nonroot-dirs/backups /nonroot-dirs/var/lib/lockdown \
+    && chmod 0755 /nonroot-dirs/var /nonroot-dirs/var/lib /nonroot-dirs/backups \
+    && chmod 0700 /nonroot-dirs/configs /nonroot-dirs/var/lib/lockdown \
+    && chown 10001:10001 /nonroot-dirs/configs /nonroot-dirs/backups /nonroot-dirs/var/lib/lockdown \
+    && test "$(stat -c '%u:%g %a' /nonroot-dirs/configs)" = "10001:10001 700" \
+    && test "$(stat -c '%u:%g %a' /nonroot-dirs/var/lib/lockdown)" = "10001:10001 700" \
+    && test "$(stat -c '%u:%g %a' /nonroot-dirs/backups)" = "10001:10001 755"
+
 # -----------------------------------------------------------------------------
 # Stage 6: Final runtime image
 # -----------------------------------------------------------------------------
@@ -542,19 +552,19 @@ WORKDIR /app
 # Expose port
 EXPOSE ${PORT}
 
-# Set volumes
-# /var/lib/lockdown: usbmuxd 与 netmuxd 都从此读配对记录, 必须持久化(否则重建容器丢配对)
-VOLUME ["/backups"]
-VOLUME ["/configs"]
-VOLUME ["/var/lib/lockdown"]
-
 # Start command
 ENTRYPOINT ["/app/iosbackup"]
 
 # 非 Root 运行目标（置前于默认 final 目标，复用完全一致的 runtime rootfs）。
+# 镜像内持久化目录属主为 10001:10001（匿名卷与空命名卷开箱可用）；
 # 宿主机 bind mount 不会继承镜像内置属主，部署前须将挂载目录授权给运行 UID/GID（默认 10001:10001）。
 FROM runtime AS nonroot
+COPY --from=runtime-verify /nonroot-dirs/ /
 USER 10001:10001
+# /var/lib/lockdown: usbmuxd 与 netmuxd 都从此读配对记录, 必须持久化(否则重建容器丢配对)
+VOLUME ["/backups"]
+VOLUME ["/configs"]
+VOLUME ["/var/lib/lockdown"]
 
 # 仅供显式测试目标：在最终 scratch 文件系统中验证动态库闭包和真实工具行为。
 FROM go-builder AS index-test-builder
@@ -567,3 +577,7 @@ RUN ["/index-tools.test", "-test.run", "^TestBackupIndex(SQLiteToolIntegration|P
 
 # 默认发布目标仍保持 USER 0:0 与既有运行时行为（对外零破坏），不携带测试程序或测试环境变量。
 FROM runtime AS final
+# /var/lib/lockdown: usbmuxd 与 netmuxd 都从此读配对记录, 必须持久化(否则重建容器丢配对)
+VOLUME ["/backups"]
+VOLUME ["/configs"]
+VOLUME ["/var/lib/lockdown"]

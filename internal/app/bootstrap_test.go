@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +130,46 @@ func TestRunVersionFlagExitsWithoutBootingService(t *testing.T) {
 	}
 	if got, want := string(data), buildinfo.Version+"\n"; got != want {
 		t.Fatalf("Run(--version) stdout = %q, want %q", got, want)
+	}
+}
+
+func TestRunClosesNotificationManagerOnConfigLoadFailure(t *testing.T) {
+	t.Cleanup(func() { applyRuntimeConfig(defaultRuntimeConfig()) })
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	backupsDir := filepath.Join(base, "backups")
+	if err := os.MkdirAll(configsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(backupsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configsDir, "backup_configs.json"), []byte(`{"broken`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := defaultRuntimeConfig()
+	cfg.ConfigsRoot = configsDir
+	cfg.BackupsRoot = backupsDir
+
+	// 预热一次消除一次性初始化带来的基线漂移。
+	if err := run(context.Background(), cfg); err == nil {
+		t.Fatal("expected corrupt config to fail run()")
+	}
+	runtime.GC()
+	before := runtime.NumGoroutine()
+
+	for i := 0; i < 3; i++ {
+		if err := run(context.Background(), cfg); err == nil {
+			t.Fatalf("iteration %d: expected corrupt config to fail run()", i)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > before+2 && time.Now().Before(deadline) {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if after := runtime.NumGoroutine(); after > before+2 {
+		t.Fatalf("notification workers leaked across failed run() calls: before=%d after=%d", before, after)
 	}
 }

@@ -166,8 +166,21 @@ func (app *application) cleanupBackupIndexTmpDir() error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("unsafe backup index temp directory: %s", tmpRoot)
 	}
-	if pathContainsOrEquals(tmpRoot, app.paths.BackupsRoot) {
+	if pathsOverlap(tmpRoot, app.paths.BackupsRoot) {
 		return fmt.Errorf("refusing to clean backup index temp directory %s overlapping backups root %s", tmpRoot, app.paths.BackupsRoot)
+	}
+	app.mu.RLock()
+	var configuredDirs []string
+	for _, cfg := range app.configs {
+		if cfg != nil && cfg.BackupDirectory != "" {
+			configuredDirs = append(configuredDirs, cfg.BackupDirectory)
+		}
+	}
+	app.mu.RUnlock()
+	for _, dir := range configuredDirs {
+		if pathsOverlap(tmpRoot, dir) {
+			return fmt.Errorf("refusing to clean backup index temp directory %s overlapping configured backup directory %s", tmpRoot, dir)
+		}
 	}
 	root, err := os.OpenRoot(tmpRoot)
 	if err != nil {
@@ -191,6 +204,10 @@ func (app *application) cleanupBackupIndexTmpDir() error {
 		}
 	}
 	return nil
+}
+
+func pathsOverlap(a, b string) bool {
+	return pathContainsOrEquals(a, b) || pathContainsOrEquals(b, a)
 }
 
 func pathContainsOrEquals(parent, child string) bool {

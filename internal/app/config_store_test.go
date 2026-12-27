@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -390,6 +391,74 @@ func TestBackupConfigStoreLoadAllowsNonTraversableBackupRootButStillRejectsEscap
 		store := newBackupConfigStore(path, []string{root})
 		if _, err := store.Load(); err == nil {
 			t.Fatal("Load() must still reject symlink pointing into non-traversable outside directory")
+		}
+	})
+
+	t.Run("deferred permission-fallback dir is strictly re-validated before backup write or index read", func(t *testing.T) {
+		base := t.TempDir()
+		configsDir := filepath.Join(base, "configs")
+		backupsDir := filepath.Join(base, "backups")
+		outsideDir := filepath.Join(base, "outside")
+		sealedAncestor := filepath.Join(backupsDir, "sealed")
+		if err := os.MkdirAll(configsDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(sealedAncestor, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(outsideDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		escapeLink := filepath.Join(sealedAncestor, "escape")
+		if err := os.Symlink(outsideDir, escapeLink); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		// 启动前先封禁祖先目录权限，使 Load 走降级校验。
+		if err := os.Chmod(sealedAncestor, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(sealedAncestor, 0o700) })
+
+		cfg := validBackupConfig(backupsDir)
+		cfg.UDID = "DEFERRED-001"
+		cfg.BackupDirectory = filepath.Join(escapeLink, "device-out")
+		raw, err := json.Marshal(backupConfigEnvelope{
+			SchemaVersion: backupConfigSchemaVersion,
+			Configs:       map[string]backupConfig{cfg.UDID: cfg},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(configsDir, "backup_configs.json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rt := defaultRuntimeConfig()
+		rt.ConfigsRoot = configsDir
+		rt.BackupsRoot = backupsDir
+		app := newApplicationWithRuntime(context.Background(), rt)
+		if err := app.loadConfigs(); err != nil {
+			t.Fatalf("loadConfigs with non-traversable ancestor must succeed in degraded mode: %v", err)
+		}
+		app.mu.RLock()
+		loadedCfg := *app.configs[cfg.UDID]
+		app.mu.RUnlock()
+		if !loadedCfg.backupDirValidationDeferred {
+			t.Fatal("expected backupDirValidationDeferred=true for permission-fallback loaded config")
+		}
+
+		// 挂载权限恢复后，首次实际校验/索引/备份前必须发现符号链接逃逸并拒绝，绝不向 outsideDir 创建目录。
+		if err := os.Chmod(sealedAncestor, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.ensureBackupDirectoryVerified(cfg.UDID, loadedCfg); err == nil {
+			t.Fatal("ensureBackupDirectoryVerified must reject symlink escape after permissions recover")
+		}
+		if _, err := app.resolveBackupIndexSource(context.Background(), cfg.UDID); err == nil {
+			t.Fatal("resolveBackupIndexSource must reject symlink escape after permissions recover")
+		}
+		if _, err := os.Lstat(filepath.Join(outsideDir, "device-out")); !os.IsNotExist(err) {
+			t.Fatalf("escape target inside outsideDir must never be created: %v", err)
 		}
 	})
 }

@@ -135,6 +135,11 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 		notificationManager.Disable()
 	}
 	app.replaceNotificationManager(notificationManager)
+	defer func() {
+		if nm := app.notificationManagerSnapshot(); nm != nil {
+			nm.Close()
+		}
+	}()
 	// 先发布事件总线，再启动任何可能广播状态的后台任务。
 	app.hub = newEventHub()
 
@@ -236,13 +241,11 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 	select {
 	case err := <-serverErr:
 		cancelWorkers()
-		app.notificationManagerSnapshot().Close()
 		return err
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		shutdownErr := server.Shutdown(shutdownCtx)
-		app.notificationManagerSnapshot().Close()
 		if shutdownErr != nil {
 			return fmt.Errorf("shut down HTTP server: %w", shutdownErr)
 		}
