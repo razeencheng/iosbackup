@@ -4,6 +4,10 @@ import "iosbackup/internal/config"
 
 const (
 	wifiBackendNetmuxd = config.WiFiBackendNetmuxd
+	usbModeAuto        = config.USBModeAuto
+	usbModeLocal       = config.USBModeLocal
+	usbModeExternal    = config.USBModeExternal
+	usbModeDisabled    = config.USBModeDisabled
 )
 
 // RuntimeConfig 是进程启动时一次性解析并校验的运行配置。

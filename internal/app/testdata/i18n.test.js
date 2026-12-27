@@ -91,7 +91,14 @@ console.log('shared i18n behaviors passed');
 // A small DOM adapter executes real page scripts; state and translations remain production code.
 
 const login=boot(), loginDOM=dom(login);
+login.api.register(JSON.parse(fs.readFileSync(path.join(root,'../i18n/messages.json'),'utf8')));
+const loginErrorNode=loginDOM.get('loginError');
+loginErrorNode.setAttribute('data-error-code','api.auth_rate_limited');
+loginErrorNode.setAttribute('data-error-params',JSON.stringify({seconds:15}));
+loginErrorNode.textContent='Too many failed sign-in attempts. Wait 15 seconds and retry.';
 vm.runInContext(pageScript('login.html'),login.context);
+assert.equal(loginErrorNode.textContent,'Too many failed sign-in attempts. Wait 15 seconds and retry.','initial applyLanguage must preserve parameterized login error interpolation');
+assert.ok(!loginErrorNode.textContent.includes('{seconds}'),'login error must never leak raw {seconds} placeholder');
 loginDOM.get('password').value='unsaved secret';
 loginDOM.get('togglePassword').handlers.click();
 assert.equal(loginDOM.get('password').type,'text');
@@ -99,6 +106,11 @@ assert.equal(loginDOM.get('togglePassword').textContent,'Hide');
 login.api.setLocale('zh-CN');
 assert.equal(loginDOM.get('togglePassword').textContent,'隐藏');
 assert.equal(loginDOM.get('password').value,'unsaved secret');
+assert.equal(loginErrorNode.textContent,'登录失败次数过多，请等待 15 秒后重试。','switching to zh-CN must re-render parameterized login error');
+login.api.setLocale('en');
+assert.equal(loginErrorNode.textContent,'Too many failed sign-in attempts. Wait 15 seconds and retry.','switching back to en must re-render parameterized login error');
+const loginTemplateHTML=fs.readFileSync(path.join(root,'templates/login.html'),'utf8');
+assert.ok(!loginTemplateHTML.includes('data-i18n="{{.ErrorCode}}"'),'login error alert must not use unparameterized data-i18n');
 const consoleApp=boot(), consoleDOM=dom(consoleApp);
 vm.runInContext(pageScript('index.html'),consoleApp.context);
 const backupPasswordButton=fs.readFileSync(path.join(root,'templates/index.html'),'utf8').match(/<button\b[^>]*onclick="changeBackupPw\('[^']+'\)"[^>]*>/)[0];

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1394,13 +1395,14 @@ func TestHandleSaveConfigDoesNotPublishOnDiskFailure(t *testing.T) {
 }
 
 func TestUSBMuxDExactArgv(t *testing.T) {
+	wantPIDFile := fmt.Sprintf("/var/run/iosbk-usb-%d/usbmuxd.pid", os.Geteuid())
 	tests := []struct {
 		name    string
 		verbose bool
 		want    []string
 	}{
-		{name: "default_quiet_no_preflight", verbose: false, want: []string{"-p"}},
-		{name: "debug_verbose_no_preflight", verbose: true, want: []string{"-p", "-v"}},
+		{name: "default_quiet_no_preflight_euid_pidfile", verbose: false, want: []string{"-p", "-P", wantPIDFile}},
+		{name: "debug_verbose_no_preflight_euid_pidfile", verbose: true, want: []string{"-p", "-P", wantPIDFile, "-v"}},
 	}
 
 	for _, tc := range tests {

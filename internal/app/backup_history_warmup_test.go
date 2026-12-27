@@ -1534,3 +1534,48 @@ func TestRound3SteadyStateConfigsVolUrgentGCSymlinkAndMinFreeSeparation(t *testi
 		}
 	})
 }
+
+func TestWarmWorkdirSkipsOnReadOnlyStoreWithoutMarkingUncertain(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses DAC directory write restrictions")
+	}
+	oldCap := preBackupStorageCapacity
+	defer func() { preBackupStorageCapacity = oldCap }()
+	preBackupStorageCapacity = abundantWarmCapacity
+
+	app := historyTestApp(t)
+	app.runtimeConfig.WarmWorkdirMode = "auto"
+
+	historyCommand(t, app, "finished", "v1", 0, nil)
+	job, err := app.beginBackupJob("CONTROL", "", "", false, backupRequest{Mode: "auto"})
+	if err != nil || app.runBackupJob(job) != nil {
+		t.Fatalf("initial backup failed: %v", err)
+	}
+
+	st, err := app.backupStorage.deviceState("CONTROL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storePath, ok := app.backupStorage.storePath(st.StoreID)
+	if !ok {
+		t.Fatal("missing storePath")
+	}
+	store, err := app.backupStorage.store(st.StoreID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Join(storePath, "work")
+	if err := os.Chmod(workDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(workDir, 0o700) })
+
+	// 真实 ProbeClone 遇到 EACCES 时仅跳过预热，绝不把健康历史库标死为 ErrUncertain。
+	app.prepareWarmWorkForDevice(context.Background(), "CONTROL")
+	if _, ready := app.warmController().peekReady("CONTROL"); ready {
+		t.Fatal("warm workdir must not be marked ready on read-only work dir")
+	}
+	if _, err := store.ReadSnapshot(); err != nil {
+		t.Fatalf("store became unreadable/uncertain after warm ProbeClone EACCES: %v", err)
+	}
+}

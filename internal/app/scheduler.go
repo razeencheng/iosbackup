@@ -49,6 +49,9 @@ func (app *application) autoBackupScheduler(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		// 独立于在线设备列表评估超时未备份告警（确保离线/失联设备正常触发，内部按 1 分钟节流）。
+		app.evaluateBackupStaleAlertsThrottled(app.nowTime())
+
 		// 获取当前在线设备列表
 		onlineDevices := app.getOnlineDevicesWithStatus()
 

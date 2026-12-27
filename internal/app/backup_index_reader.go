@@ -96,7 +96,13 @@ func (limit plistReadLimit) readBackupIndexOverview(ctx context.Context, source 
 	return result, nil
 }
 
+type backupIndexTmpDirPreparer func(manifestBytes int64) (string, func(), error)
+
 func streamLocalBackupIndex(ctx context.Context, source backupIndexSource, encrypted *bool, streamer backupManifestRowStreamer, onRecord func(backupIndexRecord) error) (int, error) {
+	return streamLocalBackupIndexWithTmpDir(ctx, source, encrypted, streamer, nil, onRecord)
+}
+
+func streamLocalBackupIndexWithTmpDir(ctx context.Context, source backupIndexSource, encrypted *bool, streamer backupManifestRowStreamer, prepareTmpDir backupIndexTmpDirPreparer, onRecord func(backupIndexRecord) error) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -112,7 +118,7 @@ func streamLocalBackupIndex(ctx context.Context, source backupIndexSource, encry
 		return 0, err
 	}
 	manifestPath := filepath.Join(source.Directory, "Manifest.db")
-	file, _, err := openBackupIndexRegular(root, "Manifest.db")
+	file, info, err := openBackupIndexRegular(root, "Manifest.db")
 	if err != nil {
 		return 0, indexReadError(i18n.BackupIndexUnavailable, errBackupIndexUnavailable, err)
 	}
@@ -123,8 +129,24 @@ func streamLocalBackupIndex(ctx context.Context, source backupIndexSource, encry
 		return 0, plistCorrupt(errors.New("Manifest.db is not a SQLite database"))
 	}
 	if streamer == nil {
+		manifestBytes := int64(0)
+		if info != nil && info.Size() > 0 {
+			manifestBytes = info.Size()
+		}
+		tmpDir := ""
+		if prepareTmpDir != nil {
+			var cleanup func()
+			var prepErr error
+			tmpDir, cleanup, prepErr = prepareTmpDir(manifestBytes)
+			if prepErr != nil {
+				return 0, prepErr
+			}
+			if cleanup != nil {
+				defer cleanup()
+			}
+		}
 		streamer = func(ctx context.Context, _ string, onRow func(backupManifestRow) error) error {
-			return streamBackupManifestFileRows(ctx, cmdSQLite3, file, onRow)
+			return streamBackupManifestFileRows(ctx, cmdSQLite3, file, tmpDir, onRow)
 		}
 	}
 	count := 0

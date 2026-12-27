@@ -43,15 +43,40 @@ type authManager struct {
 	deviceVersion         uint64
 	deviceFlushedAt       time.Time
 	deviceFlushRetryAfter time.Time
+
+	now         func() time.Time
+	rateLimiter *authRateLimiter
 }
 
 func newBootstrapAuthManager(cfg runtimeConfig) *authManager {
 	manager := &authManager{
-		enabled:  cfg.AuthEnabled,
-		sessions: make(map[[32]byte]time.Time),
+		enabled:     cfg.AuthEnabled,
+		sessions:    make(map[[32]byte]time.Time),
+		now:         time.Now,
+		rateLimiter: newAuthRateLimiter(time.Now),
 	}
 	manager.usernameHash = sha256.Sum256([]byte(basicAuthUsername))
 	return manager
+}
+
+func (a *authManager) nowTime() time.Time {
+	if a == nil || a.now == nil {
+		return time.Now()
+	}
+	return a.now()
+}
+
+func (a *authManager) setClock(now func() time.Time) {
+	if a == nil {
+		return
+	}
+	if now == nil {
+		now = time.Now
+	}
+	a.now = now
+	if a.rateLimiter != nil {
+		a.rateLimiter.now = now
+	}
 }
 
 type authCredentialsFile struct {
@@ -153,6 +178,9 @@ func readAdminPassword(path string, private bool) (string, error) {
 	password := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
 	if len(password) < 24 {
 		return "", errors.New("administrator password file must provide a high-entropy password of at least 24 characters")
+	}
+	if len(password) > maxAuthCredentialBytes {
+		return "", fmt.Errorf("administrator password file must not exceed %d bytes", maxAuthCredentialBytes)
 	}
 	return password, nil
 }

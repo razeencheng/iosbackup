@@ -174,7 +174,17 @@ func (app *application) persistBackupHold(udid, version string, resume bool) err
 		}
 	}
 	app.setBackupHoldUnsafe(udid, current)
+	autoEnabled := false
+	if c := app.configs[udid]; c != nil {
+		autoEnabled = c.AutoBackupEnabled
+	}
 	app.mu.Unlock()
+	if err == nil && app.slaStore != nil {
+		active := autoEnabled && !current.Held
+		if syncErr := app.slaStore.SyncActiveState(udid, active, app.nowTime()); syncErr != nil {
+			app.addWarnLog(udid, fmt.Sprintf("event=sla.state_sync_failed error=%v", syncErr))
+		}
+	}
 	app.broadcastStatus()
 	if err != nil {
 		app.addErrorLog(udid, fmt.Sprintf("event=backup.auto_hold_save_failed error=%v", err))

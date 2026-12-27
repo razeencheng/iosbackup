@@ -18,7 +18,7 @@
   <script src="/static/term-hints.js?v={{.Version}}"></script>
   <script src="/static/theme.js?v={{.Version}}"></script>
 </head>
-<body data-csrf="{{.CSRFToken}}" data-version="{{.Version}}">
+<body data-csrf="{{.CSRFToken}}" data-version="{{.Version}}" data-connector-enabled="{{.ConnectorEnabled}}">
   <main class="iosbk-page app">
     <div class="toast iosbk-toast" id="toast" role="status" aria-live="polite" hidden><svg class="ui-icon toast-icon" aria-hidden="true"><use href="/static/ui-icons.svg#icon-info"></use></svg><span id="toastText"></span></div>
     <div class="iosbk-container wrap">

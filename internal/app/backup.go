@@ -224,6 +224,11 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	if backupDir == "" {
 		backupDir = app.paths.BackupsRoot
 	}
+	if cfg != nil {
+		if err := app.ensureBackupDirectoryVerified(udid, *cfg); err != nil {
+			return err
+		}
+	}
 	// 先停止旧索引扫描，备份进程才能修改这份备份。
 	app.beginBackupIndexWrite(udid, backupDir, true)
 	var warmErr error
@@ -379,6 +384,7 @@ func (app *application) runBackupJob(job *backupJob) (retErr error) {
 	if saveErr != nil {
 		backupLog(fmt.Sprintf("event=backup.metadata_save_failed error=%v", saveErr))
 	}
+	app.resetBackupStaleCooldown(udid, at)
 	backupLog("event=backup.completed")
 	if skipCommit {
 		return nil

@@ -37,8 +37,12 @@ func (app *application) resolveBackupIndexSource(ctx context.Context, udid strin
 	knownConfig := cfg != nil
 	knownDevice := app.devices[udid] != nil
 	root := app.paths.BackupsRoot
-	if cfg != nil && cfg.BackupDirectory != "" {
-		root = cfg.BackupDirectory
+	var cfgCopy backupConfig
+	if cfg != nil {
+		cfgCopy = *cfg
+		if cfg.BackupDirectory != "" {
+			root = cfg.BackupDirectory
+		}
 	}
 	app.mu.RUnlock()
 	if blocked != nil {
@@ -46,6 +50,11 @@ func (app *application) resolveBackupIndexSource(ctx context.Context, udid strin
 	}
 	if !knownConfig && !knownDevice {
 		return backupIndexSource{}, errDeviceNotFound
+	}
+	if knownConfig {
+		if err := app.ensureBackupDirectoryVerified(udid, cfgCopy); err != nil {
+			return backupIndexSource{}, indexReadError(i18n.BackupDirectoryNotAllowed, errBackupIndexUnsafeSource, err)
+		}
 	}
 	actualRoot, releaseSource, err := app.acquireHistoryRead(udid, root)
 	if err != nil {

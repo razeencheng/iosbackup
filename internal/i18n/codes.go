@@ -4,6 +4,7 @@
 package i18n
 
 const (
+	AuthRateLimited                       = "api.auth_rate_limited"
 	AutoAuthBound                         = "api.auto_auth_bound"
 	AutoAuthCooldownCleared               = "api.auto_auth_cooldown_cleared"
 	AutoAuthDeviceMismatch                = "api.auto_auth_device_mismatch"
@@ -225,6 +226,7 @@ const (
 	RestoreFailed                         = "api.restore_failed"
 	RestoreStarted                        = "api.restore_started"
 	SSECapacity                           = "api.sse_capacity"
+	StaleAlertDaysRange                   = "api.stale_alert_days_range"
 	StorageUnavailable                    = "api.storage_unavailable"
 	TrustDenied                           = "api.trust_denied"
 	TrustRequired                         = "api.trust_required"

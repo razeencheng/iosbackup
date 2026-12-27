@@ -1355,11 +1355,11 @@ func (app *application) advanceLastBackupMonotonic(udid string, completedAt time
 		return
 	}
 	app.configPersistMu.Lock()
-	defer app.configPersistMu.Unlock()
 	app.mu.Lock()
 	cfg := app.configs[udid]
 	if cfg == nil || !completedAt.After(cfg.LastBackup) {
 		app.mu.Unlock()
+		app.configPersistMu.Unlock()
 		return
 	}
 	cfg.LastBackup = completedAt
@@ -1371,6 +1371,8 @@ func (app *application) advanceLastBackupMonotonic(udid string, completedAt time
 	if err := app.configStore.Replace(configs); err != nil {
 		app.addWarnLog(udid, fmt.Sprintf("event=backup.history_sealing_last_backup_save_failed error=%v", err))
 	}
+	app.configPersistMu.Unlock()
+	app.resetBackupStaleCooldown(udid, completedAt)
 }
 
 func (app *application) refreshDeviceSealingSnapshot(ctx context.Context, udid string) {

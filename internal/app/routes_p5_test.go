@@ -17,6 +17,7 @@ type homePayload struct {
 	InitialStatus                 statusSnapshot
 	Devices                       []*device
 	Configs                       map[string]*backupConfig
+	StaleAlertDays                map[string]int
 	BackupStatuses                map[string]bool
 	ActiveOperations              map[string]string
 	HasBackupInProgress           bool

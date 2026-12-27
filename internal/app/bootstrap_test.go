@@ -1,14 +1,19 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"iosbackup/internal/buildinfo"
 	"iosbackup/internal/config"
 )
 
@@ -69,5 +74,102 @@ func TestExitErrorsPreserveOriginalDiagnosticAndCause(t *testing.T) {
 		if !errors.Is(err, cause) || !strings.HasSuffix(err.Error(), cause.Error()) {
 			t.Fatalf("exit error changed the original diagnostic or cause: %v", err)
 		}
+	}
+}
+
+func TestHandleCLIArgs(t *testing.T) {
+	var out bytes.Buffer
+	handled, err := handleCLIArgs([]string{"/app/iosbackup", "--version"}, &out)
+	if err != nil || !handled {
+		t.Fatalf("handleCLIArgs(--version) = handled:%v err:%v, want true/nil", handled, err)
+	}
+	if got, want := out.String(), buildinfo.Version+"\n"; got != want {
+		t.Fatalf("version output = %q, want %q", got, want)
+	}
+
+	for _, args := range [][]string{
+		{"/app/iosbackup"},
+		{"/app/iosbackup", "--version", "extra"},
+		{"/app/iosbackup", "--help"},
+	} {
+		out.Reset()
+		handled, err := handleCLIArgs(args, &out)
+		if err != nil || handled || out.Len() != 0 {
+			t.Fatalf("handleCLIArgs(%v) = handled:%v err:%v out:%q, want false/nil/empty", args, handled, err, out.String())
+		}
+	}
+}
+
+func TestRunVersionFlagExitsWithoutBootingService(t *testing.T) {
+	// 即便存在非法运行环境变量，--version 也必须只读打印版本并立即退出，不启动服务。
+	t.Setenv("PORT", "not-a-port")
+	origArgs := os.Args
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		os.Args = origArgs
+		os.Stdout = origStdout
+		_ = r.Close()
+		_ = w.Close()
+	})
+	os.Args = []string{"/app/iosbackup", "--version"}
+	os.Stdout = w
+
+	runErr := Run(context.Background())
+	_ = w.Close()
+	os.Stdout = origStdout
+	data, readErr := io.ReadAll(r)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if runErr != nil {
+		t.Fatalf("Run(--version) failed: %v", runErr)
+	}
+	if got, want := string(data), buildinfo.Version+"\n"; got != want {
+		t.Fatalf("Run(--version) stdout = %q, want %q", got, want)
+	}
+}
+
+func TestRunClosesNotificationManagerOnConfigLoadFailure(t *testing.T) {
+	t.Cleanup(func() { applyRuntimeConfig(defaultRuntimeConfig()) })
+	base := t.TempDir()
+	configsDir := filepath.Join(base, "configs")
+	backupsDir := filepath.Join(base, "backups")
+	if err := os.MkdirAll(configsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(backupsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configsDir, "backup_configs.json"), []byte(`{"broken`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := defaultRuntimeConfig()
+	cfg.ConfigsRoot = configsDir
+	cfg.BackupsRoot = backupsDir
+
+	// 预热一次消除一次性初始化带来的基线漂移。
+	if err := run(context.Background(), cfg); err == nil {
+		t.Fatal("expected corrupt config to fail run()")
+	}
+	runtime.GC()
+	before := runtime.NumGoroutine()
+
+	for i := 0; i < 3; i++ {
+		if err := run(context.Background(), cfg); err == nil {
+			t.Fatalf("iteration %d: expected corrupt config to fail run()", i)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > before+2 && time.Now().Before(deadline) {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if after := runtime.NumGoroutine(); after > before+2 {
+		t.Fatalf("notification workers leaked across failed run() calls: before=%d after=%d", before, after)
 	}
 }

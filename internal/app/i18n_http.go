@@ -7,11 +7,11 @@ import (
 	"iosbackup/internal/i18n"
 )
 
-func localizedLoginError(r *http.Request, code string) string {
+func localizedLoginError(r *http.Request, code string, params map[string]any) string {
 	if code == "" {
 		return ""
 	}
-	return i18n.Text(i18n.ResolveRequest(r), code, nil)
+	return i18n.Text(i18n.ResolveRequest(r), code, params)
 }
 
 // Locale is request-scoped. This middleware does not wrap ResponseWriter, preserving SSE Flusher.

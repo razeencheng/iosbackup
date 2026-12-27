@@ -392,6 +392,53 @@ func (manager *Manager) SendBackupWaitingAuthorizationMode(deviceName, deviceUDI
 	})
 }
 
+// HasDeliveryTargets 报告通知管理器当前已启用且至少存在一个已启用并匹配指定事件规则的通知渠道。
+func (manager *Manager) HasDeliveryTargets(event Type) bool {
+	if manager == nil || manager.closed.Load() {
+		return false
+	}
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	if !manager.enabled {
+		return false
+	}
+	names := manager.notificationRules[string(event)]
+	if len(names) == 0 {
+		return false
+	}
+	allowed := make(map[string]bool, len(names))
+	for _, name := range names {
+		allowed[name] = true
+	}
+	for _, notifier := range manager.notifiers {
+		if notifier != nil && notifier.IsEnabled() && allowed[notifier.GetName()] {
+			return true
+		}
+	}
+	return false
+}
+
+func (manager *Manager) SendBackupStale(deviceName, deviceUDID string, daysSinceBackup, thresholdDays int) {
+	if daysSinceBackup < 0 {
+		daysSinceBackup = 0
+	}
+	if thresholdDays < 1 {
+		thresholdDays = 1
+	}
+	manager.Send(&Message{
+		Type:       BackupStale,
+		Level:      LevelWarning,
+		EventCode:  string(BackupStale),
+		DeviceName: deviceName,
+		DeviceUDID: deviceUDID,
+		BarkGroup:  "iosbackup-stale",
+		Params: map[string]string{
+			"days_since_backup":    strconv.Itoa(daysSinceBackup),
+			"stale_threshold_days": strconv.Itoa(thresholdDays),
+		},
+	})
+}
+
 func (manager *Manager) SendBackupSuccess(deviceName, deviceUDID string) {
 	manager.Send(&Message{Type: BackupSuccess, Level: LevelInfo, EventCode: string(BackupSuccess), DeviceName: deviceName, DeviceUDID: deviceUDID})
 }
@@ -432,12 +479,14 @@ func MergeTemplates(templates map[string]string) map[string]string {
 func ValidateTemplates(templates map[string]string) error {
 	knownTypes := map[string]bool{
 		string(BackupStart): true, string(BackupWaitingAuthorization): true,
+		string(BackupStale):   true,
 		string(BackupSuccess): true, string(BackupFailed): true,
 		string(BackupCheckAttention): true, string(BackupHistoryAttention): true,
 		string(DeviceOnline): true, string(DeviceOffline): true, string(SystemError): true,
 	}
 	knownVariables := map[string]bool{
 		"type": true, "level": true, "title": true, "content": true, "timeout": true,
+		"days_since_backup": true, "stale_threshold_days": true,
 		"execution_result": true, "check_result": true, "history_result": true,
 		"device_name": true, "device_udid": true, "timestamp": true, "reason": true, "diagnostics": true,
 	}
@@ -483,6 +532,7 @@ func renderTemplate(message Message, templates map[string]string) string {
 func ValidateRules(rules map[string][]string, notifiers []map[string]interface{}) error {
 	knownTypes := map[string]bool{
 		string(BackupStart): true, string(BackupWaitingAuthorization): true,
+		string(BackupStale):   true,
 		string(BackupSuccess): true, string(BackupFailed): true,
 		string(BackupCheckAttention): true, string(BackupHistoryAttention): true,
 		string(DeviceOnline): true, string(DeviceOffline): true, string(SystemError): true,
