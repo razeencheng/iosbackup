@@ -56,6 +56,14 @@ History policy updates persist their target and `history_policy_pending` before 
 Run all commands from the **source repository root** :
 
 ```bash
+make check-pr
+```
+
+`make check-pr` (`scripts/check_pr.sh`) runs the local pre-PR checks aligned with `.github/workflows/ci.yml` and `.github/workflows/website.yml`: public-tree and licensing checks (exported cleanly so linked worktrees or ignored local artifacts like `dist/` do not pollute the scan), script self-tests, strict `release/manifest.env` validation, `gofmt`, stdlib-only module check, `go vet`, architecture guards, `gencodes -check`, default-test offline guard (`TestRealNotice`), all 14 Node frontend test commands, Go unit and `-race` tests, 5-platform `iosbk-connector` builds, and Linux `amd64`/`arm64` static release builds. Use `make check-pr-fast` during iteration to run only the fast gates. Any skipped step — including `govulncheck@v1.8.0` (enable with `CHECK_PR_VULN=1`), Docker Stage-1 C toolchain tests, and website checks (`CHECK_PR_WEBSITE=auto|1|0`, requiring Node >= 22.12 and installed `website/node_modules`) — is printed explicitly as `SKIPPED (reason)`.
+
+You can also run the Go commands individually:
+
+```bash
 go vet ./...
 go test -count=1 ./...
 go test -race -count=1 ./...

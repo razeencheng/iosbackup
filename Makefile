@@ -18,7 +18,7 @@ OCI_OUTPUT ?= /tmp/iosbackup-$(TAG).oci
 BUILDER ?=
 BUILDER_FLAG = $(if $(BUILDER),--builder "$(BUILDER)",)
 
-.PHONY: build build-multi check-public test push spk spk-all spk-online
+.PHONY: build build-multi check-public check-pr check-pr-fast test push spk spk-all spk-online
 
 # 默认 build 只在本机生成镜像，绝不隐式推送。
 build:
@@ -44,6 +44,12 @@ build-multi:
 
 check-public:
 	./scripts/check_public_repo.sh --directory .
+
+check-pr:
+	./scripts/check_pr.sh
+
+check-pr-fast:
+	./scripts/check_pr.sh --fast
 
 test:
 	go test -count=1 ./...

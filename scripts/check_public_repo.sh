@@ -59,6 +59,8 @@ compose.yaml
 .github/pull_request_template.md
 scripts/check_public_repo.sh
 scripts/check_public_repo_test.sh
+scripts/check_pr.sh
+scripts/check_pr_test.sh
 scripts/check_sensitive_content.sh
 scripts/sensitive_content_matcher.go
 scripts/sensitive-content-patterns.txt
@@ -112,7 +114,7 @@ check_release_manifest() {
   grep -Fq 'read_release_manifest.sh' "$root/Makefile" || fail 'Makefile does not use the strict release manifest reader'
   grep -Fq 'read_release_manifest.sh' "$root/.github/workflows/ci.yml" || fail 'CI does not use the strict release manifest reader'
   manifest_rel=release/manifest.env
-  for consumer in Makefile .github/workflows/ci.yml .github/workflows/release.yml scripts/check_public_repo.sh scripts/verify_licensing.sh; do
+  for consumer in Makefile .github/workflows/ci.yml .github/workflows/release.yml scripts/check_public_repo.sh scripts/check_pr.sh scripts/verify_licensing.sh; do
     if grep -Fq "include $manifest_rel" "$root/$consumer"; then fail "$consumer executes the release manifest"; fi
     if grep -Fq ". ./$manifest_rel" "$root/$consumer"; then fail "$consumer sources the release manifest"; fi
     if grep -Fq "source $manifest_rel" "$root/$consumer"; then fail "$consumer sources the release manifest"; fi

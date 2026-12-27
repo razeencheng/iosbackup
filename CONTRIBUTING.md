@@ -11,6 +11,12 @@ Use Go 1.25.0 or newer for the root-relative filesystem APIs used by backup stor
 Run `gofmt -w` on the Go files you changed, then validate from the repository root:
 
 ```bash
+make check-pr
+```
+
+Use `make check-pr-fast` during iterative editing to run fast static, policy, i18n, and Node checks while explicitly marking heavier Go/race/cross-build steps as `SKIPPED`. Checks that require network access or container builds (such as `govulncheck@v1.8.0`, Docker Stage-1 C toolchain tests, or website checks when unchanged or missing `website/node_modules`) are also reported as `SKIPPED` with the reason; set `CHECK_PR_WEBSITE=1` or `CHECK_PR_VULN=1` when needed. You can also run individual Go commands directly:
+
+```bash
 go vet ./...
 go test -count=1 ./...
 go test -race -count=1 ./...

@@ -68,6 +68,8 @@ compose.yaml
 .github/pull_request_template.md
 scripts/check_public_repo.sh
 scripts/check_public_repo_test.sh
+scripts/check_pr.sh
+scripts/check_pr_test.sh
 scripts/check_sensitive_content.sh
 scripts/sensitive_content_matcher.go
 scripts/sensitive-content-patterns.txt
