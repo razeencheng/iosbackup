@@ -258,6 +258,10 @@ func (limit plistReadLimit) binaryPlistLimits() bplist.Limits {
 	if budget <= 0 {
 		budget = 1 << 20
 	}
+	// 低预算配置（如 IOSBK_PLIST_MAX_MIB=1）下，单个合法 <1 MiB 的二进制 plist 仍可能包含较多
+	// 节点与 Go map 结构记账开销；保持输入文件上限与 Blob/String 载荷上限严格等于 budget，
+	// 仅给结构总分配留出至少 2 MiB 下限，避免比旧版 plistutil 1 MiB XML 路径更早触发误报超限。
+	allocBudget := max(budget, int64(2<<20))
 	return bplist.Limits{
 		MaxObjects:      250_000,
 		MaxDepth:        32,
@@ -265,7 +269,7 @@ func (limit plistReadLimit) binaryPlistLimits() bplist.Limits {
 		MaxRefEdges:     500_000,
 		MaxBlobBytes:    budget,
 		MaxStringBytes:  budget,
-		MaxAllocBytes:   budget,
+		MaxAllocBytes:   allocBudget,
 	}
 }
 

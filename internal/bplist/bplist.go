@@ -100,7 +100,10 @@ func DefaultMBFileLimits() Limits {
 }
 
 func (l Limits) normalized() Limits {
-	def := DefaultLimits()
+	return l.normalizedWith(DefaultLimits())
+}
+
+func (l Limits) normalizedWith(def Limits) Limits {
 	if l.MaxObjects <= 0 {
 		l.MaxObjects = def.MaxObjects
 	}
@@ -279,6 +282,15 @@ func (s *decodeState) stats() DecodeStats {
 }
 
 func (s *decodeState) visitNode(ctx context.Context) error {
+	if err := s.visitSkippedNode(ctx); err != nil {
+		return err
+	}
+	return s.chargeAlloc(allocPerNodeOverhead)
+}
+
+// visitSkippedNode enforces cancellation and MaxVisitedNodes for structural validation
+// of skipped subtrees without charging materialized-node heap overhead against MaxAllocBytes.
+func (s *decodeState) visitSkippedNode(ctx context.Context) error {
 	if s.visitedNodes&0xff == 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -288,7 +300,7 @@ func (s *decodeState) visitNode(ctx context.Context) error {
 		return fmt.Errorf("%w: visited nodes exceeded %d", ErrLimitExceeded, s.limits.MaxVisitedNodes)
 	}
 	s.visitedNodes++
-	return s.chargeAlloc(allocPerNodeOverhead)
+	return nil
 }
 
 func (s *decodeState) chargeEdges(n uint64) error {
@@ -506,14 +518,15 @@ func (d *Document) readRefAt(pos uint64) (objIndex, error) {
 }
 
 // validateSkippedSubtree walks container references inside a skipped top-level value
-// (such as binary Manifest.plist's Applications dictionary) to enforce cycle detection,
-// reference bounds, depth/node/edge budgets, and dictionary key validity WITHOUT reading
-// or allocating large scalar payloads such as embedded PNG icon blobs.
+// (such as binary Manifest.plist's Applications or Containers dictionaries) to enforce cycle
+// detection, reference bounds, depth/node/edge budgets, and dictionary key marker/length
+// validity WITHOUT reading or allocating scalar payloads or validating duplicate keys inside
+// skipped subtrees.
 func (d *Document) validateSkippedSubtree(ctx context.Context, state *decodeState, idx objIndex, depth int) error {
 	if depth > state.limits.MaxDepth {
 		return fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, state.limits.MaxDepth)
 	}
-	if err := state.visitNode(ctx); err != nil {
+	if err := state.visitSkippedNode(ctx); err != nil {
 		return err
 	}
 	if state.visiting[idx] {
@@ -627,7 +640,7 @@ func (d *Document) validateSkippedStringKey(ctx context.Context, state *decodeSt
 	if depth > state.limits.MaxDepth {
 		return fmt.Errorf("%w: depth %d > %d", ErrDepthLimitExceeded, depth, state.limits.MaxDepth)
 	}
-	if err := state.visitNode(ctx); err != nil {
+	if err := state.visitSkippedNode(ctx); err != nil {
 		return err
 	}
 	if state.visiting[idx] {

@@ -68,7 +68,11 @@ func backupCheckError(err error) (string, string) {
 
 func binaryPlistSkipKeys(name string) map[string]struct{} {
 	switch name {
-	case "Manifest.plist", "Info.plist":
+	case "Manifest.plist":
+		// 跳过嵌入 App 占位图标与容器元数据大字典，避免读取/分配大量非必要元数据；
+		// 仍校验根字典、全部顶层键名、重复键以及跳过子树的循环/深度/引用边界。
+		return map[string]struct{}{"Applications": {}, "Containers": {}}
+	case "Info.plist":
 		// 跳过嵌入 App 占位图标字典，避免读取数十 MiB 的二进制图标；仍校验根字典、全部顶层键名与重复键。
 		return map[string]struct{}{"Applications": {}}
 	default:

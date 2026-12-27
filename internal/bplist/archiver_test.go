@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -80,7 +81,7 @@ func TestDecodeMBFileNonOneRootAndWrappedFieldsAndLazySkip(t *testing.T) {
 		[2]int{b.add(encASCII("GroupID")), b.add(encInt16(501))},
 		[2]int{b.add(encASCII("InodeNumber")), b.add(encInt128(0, 1<<63+7))},
 		[2]int{b.add(encASCII("ProtectionClass")), b.add(encInt8(3))},
-		[2]int{b.add(encASCII("Flags")), b.add(encInt32(0x20))}, // BSD UF_IMMUTABLE / st_flags -> BSDFlags!
+		[2]int{b.add(encASCII("Flags")), b.add(encInt32(0x20))}, // BSD UF_COMPRESSED / st_flags -> BSDFlags!
 		[2]int{b.add(encASCII("RelativePath")), b.add(encUID(1, 6))},
 		[2]int{b.add(encASCII("Target")), b.add(encUID(1, 8))},
 		[2]int{b.add(encASCII("EncryptionKey")), b.add(encUID(1, 2))},
@@ -119,6 +120,12 @@ func TestDecodeMBFileNonOneRootAndWrappedFieldsAndLazySkip(t *testing.T) {
 	}
 	if meta.Mode == nil || *meta.Mode != 0o100644 {
 		t.Fatalf("Mode=%v", meta.Mode)
+	}
+	if meta.UserID == nil || *meta.UserID != 501 {
+		t.Fatalf("UserID=%v, want 501", meta.UserID)
+	}
+	if meta.GroupID == nil || *meta.GroupID != 501 {
+		t.Fatalf("GroupID=%v, want 501", meta.GroupID)
 	}
 	if meta.ProtectionClass == nil || *meta.ProtectionClass != 3 {
 		t.Fatalf("ProtectionClass=%v", meta.ProtectionClass)
@@ -485,4 +492,249 @@ func TestArchiverRejectsInvalidEnvelopeOutOfRangeUIDAndUIDCycles(t *testing.T) {
 			}
 		}
 	})
+}
+
+func makeMBFileWithFields(pairs ...[2][]byte) []byte {
+	b := &rawBplistBuilder{refSize: 1}
+	top := b.add(nil)
+	o0 := b.add(encASCII("$null"))
+	dictPairs := make([][2]int, 0, len(pairs))
+	for _, p := range pairs {
+		dictPairs = append(dictPairs, [2]int{b.add(encASCII(string(p[0]))), b.add(p[1])})
+	}
+	o1 := b.add(b.encDict(dictPairs...))
+	arr := b.add(b.encArray(o0, o1))
+	topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+	b.objects[top] = b.encDict(
+		[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+		[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+		[2]int{b.add(encASCII("$top")), topDict},
+		[2]int{b.add(encASCII("$objects")), arr},
+	)
+	return b.build(top)
+}
+
+func TestDecodeMBFileUnixIDSignedCompatibility(t *testing.T) {
+	const nobody uint32 = 4294967294 // 0xFFFFFFFE == uint32(int32(-2))
+
+	cases := []struct {
+		name    string
+		uid     []byte
+		gid     []byte
+		wantUID uint32
+		wantGID uint32
+	}{
+		{"UserID=-2, GroupID=501", encInt64(-2), encInt16(501), nobody, 501},
+		{"UserID=501, GroupID=-2", encInt16(501), encInt64(-2), 501, nobody},
+		{"UserID=-2, GroupID=-2", encInt64(-2), encInt64(-2), nobody, nobody},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := makeMBFileWithFields(
+				[2][]byte{[]byte("UserID"), tc.uid},
+				[2][]byte{[]byte("GroupID"), tc.gid},
+			)
+			meta, err := DecodeMBFile(context.Background(), raw, DefaultMBFileLimits())
+			if err != nil {
+				t.Fatalf("DecodeMBFile failed: %v", err)
+			}
+			if meta.UserID == nil || *meta.UserID != tc.wantUID {
+				t.Fatalf("UserID=%v, want %d", meta.UserID, tc.wantUID)
+			}
+			if meta.GroupID == nil || *meta.GroupID != tc.wantGID {
+				t.Fatalf("GroupID=%v, want %d", meta.GroupID, tc.wantGID)
+			}
+		})
+	}
+}
+
+func TestDecodeMBFileUnixIDBoundaries(t *testing.T) {
+	validCases := []struct {
+		name string
+		val  int64
+		want uint32
+	}{
+		{"MinInt32", math.MinInt32, 0x80000000},
+		{"-3", -3, 0xFFFFFFFD},
+		{"-2_nobody", -2, 0xFFFFFFFE},
+		{"-1_max_uint32", -1, 0xFFFFFFFF},
+		{"0_root", 0, 0},
+		{"501_mobile", 501, 501},
+		{"MaxInt32+1", math.MaxInt32 + 1, 0x80000000},
+		{"MaxUint32", math.MaxUint32, 0xFFFFFFFF},
+	}
+	for _, field := range []string{"UserID", "GroupID"} {
+		for _, tc := range validCases {
+			t.Run(field+"/"+tc.name, func(t *testing.T) {
+				raw := makeMBFileWithFields([2][]byte{[]byte(field), encInt64(tc.val)})
+				meta, err := DecodeMBFile(context.Background(), raw, DefaultMBFileLimits())
+				if err != nil {
+					t.Fatalf("DecodeMBFile(%s=%d) failed: %v", field, tc.val, err)
+				}
+				got := meta.UserID
+				if field == "GroupID" {
+					got = meta.GroupID
+				}
+				if got == nil || *got != tc.want {
+					t.Fatalf("%s=%v, want %d", field, got, tc.want)
+				}
+			})
+		}
+
+		for _, bad := range []struct {
+			name string
+			val  int64
+		}{
+			{"below_MinInt32", math.MinInt32 - 1},
+			{"MinInt64", math.MinInt64},
+			{"above_MaxUint32", math.MaxUint32 + 1},
+			{"MaxInt64", math.MaxInt64},
+		} {
+			t.Run(field+"/reject_"+bad.name, func(t *testing.T) {
+				raw := makeMBFileWithFields([2][]byte{[]byte(field), encInt64(bad.val)})
+				if _, err := DecodeMBFile(context.Background(), raw, DefaultMBFileLimits()); !errors.Is(err, ErrInvalidMBFile) {
+					t.Fatalf("DecodeMBFile(%s=%d) err=%v, want ErrInvalidMBFile", field, bad.val, err)
+				}
+			})
+		}
+	}
+}
+
+func TestDecodeMBFileUnixIDWireRepresentations(t *testing.T) {
+	t.Run("0x12 uint32 positive 4294967294", func(t *testing.T) {
+		raw := makeMBFileWithFields(
+			[2][]byte{[]byte("UserID"), encInt32(0xFFFFFFFE)},
+			[2][]byte{[]byte("GroupID"), encInt32(0xFFFFFFFF)},
+		)
+		meta, err := DecodeMBFile(context.Background(), raw, DefaultMBFileLimits())
+		if err != nil {
+			t.Fatalf("DecodeMBFile failed: %v", err)
+		}
+		if meta.UserID == nil || *meta.UserID != 0xFFFFFFFE || meta.GroupID == nil || *meta.GroupID != 0xFFFFFFFF {
+			t.Fatalf("got UserID=%v GroupID=%v", meta.UserID, meta.GroupID)
+		}
+	})
+
+	t.Run("UID indirection to 0x13 -2", func(t *testing.T) {
+		b := &rawBplistBuilder{refSize: 1}
+		top := b.add(nil)
+		o0 := b.add(encASCII("$null"))
+		o2 := b.add(encInt64(-2))
+		o1 := b.add(b.encDict(
+			[2]int{b.add(encASCII("UserID")), b.add(encUID(1, 2))},
+			[2]int{b.add(encASCII("GroupID")), b.add(encUID(1, 2))},
+		))
+		arr := b.add(b.encArray(o0, o1, o2))
+		topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+		b.objects[top] = b.encDict(
+			[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+			[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+			[2]int{b.add(encASCII("$top")), topDict},
+			[2]int{b.add(encASCII("$objects")), arr},
+		)
+		meta, err := DecodeMBFile(context.Background(), b.build(top), DefaultMBFileLimits())
+		if err != nil {
+			t.Fatalf("UID-indirected -2 failed: %v", err)
+		}
+		if meta.UserID == nil || *meta.UserID != 0xFFFFFFFE || meta.GroupID == nil || *meta.GroupID != 0xFFFFFFFE {
+			t.Fatalf("got UserID=%v GroupID=%v", meta.UserID, meta.GroupID)
+		}
+	})
+
+	t.Run("0x14 uint64 out of int64 range rejected cleanly", func(t *testing.T) {
+		raw := makeMBFileWithFields([2][]byte{[]byte("UserID"), encInt128(0, 1<<63+1)})
+		if _, err := DecodeMBFile(context.Background(), raw, DefaultMBFileLimits()); !errors.Is(err, ErrInvalidMBFile) {
+			t.Fatalf("0x14 uint64 UserID err=%v, want ErrInvalidMBFile", err)
+		}
+	})
+}
+
+func TestDecodeMBFileUnixIDPresence(t *testing.T) {
+	b := &rawBplistBuilder{refSize: 1}
+	top := b.add(nil)
+	o0 := b.add(encASCII("$null"))
+	o1 := b.add(b.encDict(
+		// UserID -> native null (0x00)
+		[2]int{b.add(encASCII("UserID")), b.add([]byte{0x00})},
+		// GroupID -> UID(0) ($null)
+		[2]int{b.add(encASCII("GroupID")), b.add(encUID(1, 0))},
+	))
+	arr := b.add(b.encArray(o0, o1))
+	topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+	b.objects[top] = b.encDict(
+		[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+		[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+		[2]int{b.add(encASCII("$top")), topDict},
+		[2]int{b.add(encASCII("$objects")), arr},
+	)
+	meta, err := DecodeMBFile(context.Background(), b.build(top), DefaultMBFileLimits())
+	if err != nil {
+		t.Fatalf("null Unix IDs failed: %v", err)
+	}
+	if meta.UserID != nil || meta.GroupID != nil {
+		t.Fatalf("want nil UserID/GroupID for null/$null, got (%v, %v)", meta.UserID, meta.GroupID)
+	}
+
+	rawZero := makeMBFileWithFields(
+		[2][]byte{[]byte("UserID"), encInt8(0)},
+		[2][]byte{[]byte("GroupID"), encInt8(0)},
+	)
+	metaZero, err := DecodeMBFile(context.Background(), rawZero, DefaultMBFileLimits())
+	if err != nil {
+		t.Fatalf("zero Unix IDs failed: %v", err)
+	}
+	if metaZero.UserID == nil || *metaZero.UserID != 0 || metaZero.GroupID == nil || *metaZero.GroupID != 0 {
+		t.Fatalf("explicit 0 Unix IDs got (%v, %v)", metaZero.UserID, metaZero.GroupID)
+	}
+}
+
+func TestDecodeMBFileStrictUnsignedFields(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string
+		val   []byte
+	}{
+		{"negative_Size", "Size", encInt64(-2)},
+		{"negative_ProtectionClass", "ProtectionClass", encInt64(-1)},
+		{"negative_Flags", "Flags", encInt64(-2)},
+		{"negative_InodeNumber", "InodeNumber", encInt64(-1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := makeMBFileWithFields([2][]byte{[]byte(tc.field), tc.val})
+			if _, err := DecodeMBFile(context.Background(), raw, DefaultMBFileLimits()); !errors.Is(err, ErrInvalidMBFile) {
+				t.Fatalf("%s err=%v, want ErrInvalidMBFile", tc.name, err)
+			}
+		})
+	}
+
+	rawInode := makeMBFileWithFields([2][]byte{[]byte("InodeNumber"), encInt128(0, math.MaxUint64-5)})
+	meta, err := DecodeMBFile(context.Background(), rawInode, DefaultMBFileLimits())
+	if err != nil || meta.InodeNumber == nil || *meta.InodeNumber != math.MaxUint64-5 {
+		t.Fatalf("large positive InodeNumber failed: meta=%+v err=%v", meta, err)
+	}
+}
+
+func TestDecodeMBFilePartialLimitsUsesMBFileDefaults(t *testing.T) {
+	// Passing only MaxDepth must keep DefaultMBFileLimits().MaxObjects (4096), NOT widen to DefaultLimits() (250000).
+	b := &rawBplistBuilder{refSize: 2}
+	top := b.add(nil)
+	o0 := b.add(encASCII("$null"))
+	o1 := b.add(b.encDict([2]int{b.add(encASCII("Size")), b.add(encInt8(1))}))
+	refs := make([]int, 0, 4200)
+	refs = append(refs, o0, o1)
+	for i := 0; i < 4150; i++ {
+		refs = append(refs, b.add(encInt16(uint16(i))))
+	}
+	arr := b.add(b.encArray(refs...))
+	topDict := b.add(b.encDict([2]int{b.add(encASCII("root")), b.add(encUID(1, 1))}))
+	b.objects[top] = b.encDict(
+		[2]int{b.add(encASCII("$archiver")), b.add(encASCII("NSKeyedArchiver"))},
+		[2]int{b.add(encASCII("$version")), b.add(encInt32(100000))},
+		[2]int{b.add(encASCII("$top")), topDict},
+		[2]int{b.add(encASCII("$objects")), arr},
+	)
+	raw := b.build(top)
+	if _, err := DecodeMBFile(context.Background(), raw, Limits{MaxDepth: 12}); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("partial Limits{MaxDepth:12} widened MaxObjects instead of using DefaultMBFileLimits: err=%v", err)
+	}
 }

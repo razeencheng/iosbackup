@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -370,6 +371,81 @@ func TestBackupCheckReadPlistBoundedReaderAtForLargeBinaryAndHonestXML(t *testin
 	limitErr = nil
 	if !errors.Is(err, errPlistTooLarge) || !errors.As(err, &limitErr) || limitErr.file != "Info.plist" {
 		t.Fatalf("oversized XML Info.plist err=%v, want plistLimitError", err)
+	}
+}
+
+// TestBackupBinaryPlistManyApplicationsAndContainersLowBudget ensures a realistic iOS 27
+// Manifest.plist with 1,500+ Applications and 1,500+ Containers succeeds under the minimum
+// 1 MiB IOSBK_PLIST_MAX_MIB budget without charging skipped-node overhead against MaxAllocBytes.
+func TestBackupBinaryPlistManyApplicationsAndContainersLowBudget(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	b := &synthBplist{refW: 2}
+	top := b.add(nil)
+	kBundleID := b.add(sbASCII("CFBundleIdentifier"))
+	kPath := b.add(sbASCII("Path"))
+	kVer := b.add(sbASCII("CFBundleVersion"))
+	vVer := b.add(sbASCII("1.0"))
+
+	const appCount = 1500
+	appPairs := make([][2]int, 0, appCount)
+	containerPairs := make([][2]int, 0, appCount)
+	for i := 0; i < appCount; i++ {
+		id := b.add(sbASCII(fmt.Sprintf("com.example.app%04d", i)))
+		p := b.add(sbASCII(fmt.Sprintf("/private/var/containers/Bundle/Application/%04d", i)))
+		entry := b.add(b.dict([2]int{kBundleID, id}, [2]int{kPath, p}, [2]int{kVer, vVer}))
+		appPairs = append(appPairs, [2]int{id, entry})
+		containerPairs = append(containerPairs, [2]int{id, entry})
+	}
+	appsDict := b.add(b.dict(appPairs...))
+	containersDict := b.add(b.dict(containerPairs...))
+	keybag := []byte("synthetic-keybag-bytes")
+	b.objs[top] = b.dict(
+		[2]int{b.add(sbASCII("IsEncrypted")), b.add(sbBool(true))},
+		[2]int{b.add(sbASCII("BackupKeyBag")), b.add(sbData(keybag))},
+		[2]int{b.add(sbASCII("Applications")), appsDict},
+		[2]int{b.add(sbASCII("Containers")), containersDict},
+	)
+	raw := b.build(top)
+	if len(raw) >= 1<<20 {
+		t.Fatalf("fixture unexpectedly exceeds 1 MiB: %d", len(raw))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Manifest.plist"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	const oneMiB = plistReadLimit(1 << 20)
+	got, err := oneMiB.readPlist(context.Background(), root, "Manifest.plist", nil)
+	if err != nil {
+		t.Fatalf("1 MiB readPlist failed on 1500-app Manifest.plist: %v", err)
+	}
+	if got["IsEncrypted"] != true || !bytes.Equal(got["BackupKeyBag"].([]byte), keybag) {
+		t.Fatalf("unexpected decoded Manifest.plist values: %+v", got)
+	}
+	if _, ok := got["Applications"]; ok {
+		t.Fatal("Applications should have been skipped")
+	}
+	if _, ok := got["Containers"]; ok {
+		t.Fatal("Containers should have been skipped")
+	}
+
+	// Verify skipped Containers cycle is still caught!
+	bCyc := &synthBplist{refW: 1}
+	topCyc := bCyc.add(nil)
+	bCyc.objs[topCyc] = bCyc.dict(
+		[2]int{bCyc.add(sbASCII("IsEncrypted")), bCyc.add(sbBool(false))},
+		[2]int{bCyc.add(sbASCII("Containers")), topCyc},
+	)
+	if err := os.WriteFile(filepath.Join(dir, "Manifest.plist"), bCyc.build(topCyc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oneMiB.readPlist(context.Background(), root, "Manifest.plist", nil); !errors.Is(err, errBackupIndexCorrupt) {
+		t.Fatalf("cycle inside skipped Containers err=%v, want errBackupIndexCorrupt", err)
 	}
 }
 

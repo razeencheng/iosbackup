@@ -250,6 +250,11 @@ func (a *Archiver) isNullUID(uid UID) bool {
 //   - HasEncryptionKey/EncryptionKey and HasDigest/Digest distinguish absent (Has*=false),
 //     present-empty (Has*=true, len==0), and present-non-empty, while invalid types fail
 //     with ErrInvalidMBFile.
+//   - UserID and GroupID preserve Darwin's unsigned 32-bit uid_t/gid_t bit pattern:
+//     Apple MobileBackup may archive high-bit IDs (such as nobody/nogroup = 4294967294)
+//     as signed 32-bit integers (-2); values in [math.MinInt32, math.MaxUint32] are converted
+//     via two's-complement uint32(v). Callers performing restore/chown must handle special IDs
+//     (e.g. 0xFFFFFFFF) explicitly rather than treating them as regular accounts.
 //   - BSDFlags holds macOS/iOS BSD file flags (stat.st_flags, stored under key "Flags" in
 //     MBFile). It is strictly distinct from SQLite Manifest.db Files.flags (1=file, 2=dir,
 //     4=symlink) and must never be conflated with file type classification.
@@ -292,9 +297,7 @@ func DecodeMBFileReaderAt(ctx context.Context, r io.ReaderAt, size int64, lim Li
 	if err := ctx.Err(); err != nil {
 		return MBFileMeta{}, err
 	}
-	if lim == (Limits{}) {
-		lim = DefaultMBFileLimits()
-	}
+	lim = lim.normalizedWith(DefaultMBFileLimits())
 	doc, err := Open(r, size, lim)
 	if err != nil {
 		return MBFileMeta{}, err
@@ -400,7 +403,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["UserID"]; ok {
-		v, present, err := dc.resolveOptionalUint32(ctx, ref, "UserID", 4)
+		v, present, err := dc.resolveOptionalUnixID(ctx, ref, "UserID", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -409,7 +412,7 @@ func (a *Archiver) DecodeMBFile(ctx context.Context) (MBFileMeta, error) {
 		}
 	}
 	if ref, ok := fields["GroupID"]; ok {
-		v, present, err := dc.resolveOptionalUint32(ctx, ref, "GroupID", 4)
+		v, present, err := dc.resolveOptionalUnixID(ctx, ref, "GroupID", 4)
 		if err != nil {
 			return MBFileMeta{}, err
 		}
@@ -577,6 +580,8 @@ func (dc *archiverDecodeCtx) resolveOptionalInt64(ctx context.Context, ref objIn
 		return 0, false, nil
 	case int64:
 		return v, true, nil
+	case uint64:
+		return 0, false, fmt.Errorf("%w: %s value %d out of int64 range", ErrInvalidMBFile, field, v)
 	case UID:
 		if a.isNullUID(v) {
 			return 0, false, nil
@@ -605,6 +610,19 @@ func (dc *archiverDecodeCtx) resolveOptionalNonNegInt64(ctx context.Context, ref
 		return 0, false, fmt.Errorf("%w: %s must be non-negative, got %d", ErrInvalidMBFile, field, v)
 	}
 	return v, true, nil
+}
+
+func (dc *archiverDecodeCtx) resolveOptionalUnixID(ctx context.Context, ref objIndex, field string, depth int) (uint32, bool, error) {
+	v, ok, err := dc.resolveOptionalInt64(ctx, ref, field, depth)
+	if err != nil || !ok {
+		return 0, ok, err
+	}
+	if v < math.MinInt32 || v > math.MaxUint32 {
+		return 0, false, fmt.Errorf("%w: %s value %d out of Unix ID range", ErrInvalidMBFile, field, v)
+	}
+	// MobileBackup may archive Darwin uid_t/gid_t (e.g. nobody/nogroup = -2) as signed int32;
+	// preserve the original 32-bit unsigned bit pattern.
+	return uint32(v), true, nil
 }
 
 func (dc *archiverDecodeCtx) resolveOptionalUint32(ctx context.Context, ref objIndex, field string, depth int) (uint32, bool, error) {
