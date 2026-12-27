@@ -509,8 +509,10 @@ func TestHistoryPolicyRecoversUncertainSealingStoreOnlyWithoutReaders(t *testing
 		t.Fatal(err)
 	}
 
+	app.mu.Lock()
 	app.configs["CONTROL"].HistoryPolicyPending = true
 	policy := app.configs["CONTROL"].History
+	app.mu.Unlock()
 
 	// 存在活跃读租约时必须返回 ErrBusy，不得抢恢复。
 	if err := app.applyHistoryPolicy(context.Background(), "CONTROL", policy, nil); !errors.Is(err, backupstore.ErrBusy) {
@@ -638,7 +640,9 @@ func TestSealingAdmissionGatesAcrossEndpoints(t *testing.T) {
 	}
 
 	// 5. 更改备份目录 POST /api/save-config/CONTROL -> 409 且不改目录、不失效索引缓存
+	app.mu.RLock()
 	beforeDir := app.configs["CONTROL"].BackupDirectory
+	app.mu.RUnlock()
 	mgr := app.backupIndexManager()
 	mgr.mu.Lock()
 	beforeEpoch := mgr.epochs["CONTROL"]
@@ -652,8 +656,11 @@ func TestSealingAdmissionGatesAcrossEndpoints(t *testing.T) {
 		"backup_directory": newDir,
 	})
 	assertAdmission(t, "save-config dir change", w, http.StatusConflict, i18n.HistoryPendingWork, "history_pending_work")
-	if app.configs["CONTROL"].BackupDirectory != beforeDir {
-		t.Fatalf("directory changed on 409: got %s, want %s", app.configs["CONTROL"].BackupDirectory, beforeDir)
+	app.mu.RLock()
+	gotDirAfterReject := app.configs["CONTROL"].BackupDirectory
+	app.mu.RUnlock()
+	if gotDirAfterReject != beforeDir {
+		t.Fatalf("directory changed on 409: got %s, want %s", gotDirAfterReject, beforeDir)
 	}
 	mgr.mu.Lock()
 	afterEpoch := mgr.epochs["CONTROL"]
@@ -672,8 +679,11 @@ func TestSealingAdmissionGatesAcrossEndpoints(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("non-directory save-config failed: %d %s", w.Code, w.Body.String())
 	}
-	if app.configs["CONTROL"].MinBatteryLevel != 35 {
-		t.Fatalf("min_battery_level = %d, want 35", app.configs["CONTROL"].MinBatteryLevel)
+	app.mu.RLock()
+	gotMinBattery := app.configs["CONTROL"].MinBatteryLevel
+	app.mu.RUnlock()
+	if gotMinBattery != 35 {
+		t.Fatalf("min_battery_level = %d, want 35", gotMinBattery)
 	}
 
 	// 7. 其他设备 OTHER 备份不受影响 -> 202 Accepted
@@ -928,11 +938,13 @@ func TestSealingScanConcurrencyBarriers(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				app, _, _ := historyHTTPFixture(t)
+				app.mu.Lock()
 				app.configs["CONTROL"].AutoBackupEnabled = true
 				app.configs["CONTROL"].StartTime = "00:00"
 				app.configs["CONTROL"].EndTime = "00:00"
 				app.configs["CONTROL"].BackupInterval = 1
 				app.configs["CONTROL"].LastBackup = time.Now().Add(-3 * time.Hour)
+				app.mu.Unlock()
 
 				// 锁住 backupStorage.mu，让 beginBackupJobWithOptions 停在 scanSealingWork 入口。
 				app.backupStorage.mu.Lock()
@@ -995,18 +1007,25 @@ func TestSealingScanConcurrencyBarriers(t *testing.T) {
 		if wDir.Code != http.StatusOK {
 			t.Fatalf("directory save failed: %d %s", wDir.Code, wDir.Body.String())
 		}
-		if app.configs["CONTROL"].BackupDirectory != newDir {
-			t.Fatalf("backup_directory = %s, want %s", app.configs["CONTROL"].BackupDirectory, newDir)
+		app.mu.RLock()
+		gotDir := app.configs["CONTROL"].BackupDirectory
+		gotMinBattery := app.configs["CONTROL"].MinBatteryLevel
+		app.mu.RUnlock()
+		if gotDir != newDir {
+			t.Fatalf("backup_directory = %s, want %s", gotDir, newDir)
 		}
-		if app.configs["CONTROL"].MinBatteryLevel != 44 {
-			t.Fatalf("concurrent edit lost on re-merge: min_battery_level = %d, want 44", app.configs["CONTROL"].MinBatteryLevel)
+		if gotMinBattery != 44 {
+			t.Fatalf("concurrent edit lost on re-merge: min_battery_level = %d, want 44", gotMinBattery)
 		}
 	})
 
 	t.Run("prepareHistoryPolicyChange does not hold configPersistMu during scan", func(t *testing.T) {
 		app, h, _ := historyHTTPFixture(t)
+		otherCfg := app.defaultBackupConfig("OTHER", "Other Phone")
+		app.mu.Lock()
 		app.devices["OTHER"] = &device{UDID: "OTHER", Name: "Other Phone", IsOnline: true, Connection: connectionTypeDesc(connectTypeUSB), BatteryLevel: 90, IsCharging: true}
-		app.configs["OTHER"] = app.defaultBackupConfig("OTHER", "Other Phone")
+		app.configs["OTHER"] = otherCfg
+		app.mu.Unlock()
 
 		app.backupStorage.mu.Lock()
 		policyDone := make(chan error, 1)

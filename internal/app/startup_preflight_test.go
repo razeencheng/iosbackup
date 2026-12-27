@@ -81,6 +81,7 @@ func TestStartupPreflightAuditsAllPersistentFilesAndNeverOverwrites(t *testing.T
 	}{
 		{name: "backup_configs", relPath: "backup_configs.json"},
 		{name: "backup_configs_last_good", relPath: "backup_configs.json.last-good"},
+		{name: "sla_alerts", relPath: "sla_alerts.json"},
 		{name: "notification_configs", relPath: "notification_configs.json"},
 		{name: "admin_password", relPath: "admin_password"},
 		{name: "secret_key", relPath: "secret_key"},
@@ -123,6 +124,7 @@ func TestStartupPreflightAuditsAllPersistentFilesAndNeverOverwrites(t *testing.T
 			lastGoodHashBefore := sha256File(t, lastGoodPath)
 
 			target := filepath.Join(configsDir, tc.relPath)
+			var targetHashBefore [32]byte
 			if tc.isDir {
 				if err := os.MkdirAll(target, 0o700); err != nil {
 					t.Fatal(err)
@@ -140,6 +142,7 @@ func TestStartupPreflightAuditsAllPersistentFilesAndNeverOverwrites(t *testing.T
 						t.Fatal(err)
 					}
 				}
+				targetHashBefore = sha256File(t, target)
 				if err := os.Chmod(target, 0o000); err != nil {
 					t.Fatal(err)
 				}
@@ -156,10 +159,16 @@ func TestStartupPreflightAuditsAllPersistentFilesAndNeverOverwrites(t *testing.T
 			if !strings.Contains(err.Error(), "startup preflight blocked") || !strings.Contains(err.Error(), "chown -R") {
 				t.Fatalf("unexpected preflight error text: %v", err)
 			}
+			if !strings.Contains(err.Error(), target) {
+				t.Fatalf("preflight error must report blocked path %s, got: %v", target, err)
+			}
 
-			// 恢复权限后核验原配置与 .last-good 字节哈希完全未变，且未提前生成 secret_key/csrf_secret。
+			// 恢复权限后核验目标文件、原配置与 .last-good 字节哈希完全未变，且未提前生成 secret_key/csrf_secret。
 			if !tc.isDir {
 				_ = os.Chmod(target, 0o600)
+				if sha256File(t, target) != targetHashBefore {
+					t.Fatalf("%s was modified despite preflight block", tc.relPath)
+				}
 			}
 			if sha256File(t, primaryPath) != primaryHashBefore {
 				t.Fatal("backup_configs.json was modified despite preflight block")

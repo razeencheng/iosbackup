@@ -77,6 +77,7 @@ func (app *application) runStartupStoragePreflight() error {
 		managedFiles := []string{
 			paths.BackupConfigFile,
 			paths.BackupConfigLastGoodFile,
+			paths.SLAAlertsFile,
 			paths.NotificationConfigFile,
 			paths.SecretsFile,
 			paths.AuthCredentialsFile,
