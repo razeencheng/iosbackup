@@ -63,6 +63,22 @@ int main(void)
     assert(length>0);
     assert(strstr(output,"IOSBK_ACTIVITY 1 waiting_device\n"));
     assert(strstr(output,"IOSBK_ACTIVITY 9 waiting_device\n"));
+    /* Framing reads/writes must not emit IOSBK_PAYLOAD. */
+    if (strstr(output,"IOSBK_PAYLOAD ")) {
+        puts("FAIL: framing I/O unexpectedly emitted IOSBK_PAYLOAD");
+        fflush(stdout);
+        return 1;
+    }
+    fseek(capture,0,SEEK_END);
+    assert(iosbk_receive_payload_raw(NULL,buf,4,&count)==MOBILEBACKUP2_E_SUCCESS && count==4);
+    assert(iosbk_send_payload_raw(NULL,buf,3,&count)==MOBILEBACKUP2_E_SUCCESS && count==3);
+    fflush(stderr);
+    rewind(capture);
+    memset(output,0,sizeof(output));
+    length=fread(output,1,sizeof(output)-1,capture);
+    assert(length>0);
+    assert(strstr(output,"IOSBK_PAYLOAD 4\n"));
+    assert(!strstr(output,"IOSBK_PAYLOAD 3\n"));
     assert(dup2(saved,STDERR_FILENO)>=0);
     close(saved);fclose(capture);
     puts("backup activity: authorization timeout, successful message, byte counters passed");

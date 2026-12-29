@@ -72,7 +72,13 @@
     "body.backup_final_failed": "设备 ${device_name}\n备份执行：${execution_result}\n备份检查：${check_result}\n历史保存：${history_result}\n原因：${reason}",
     "outcome.pending": "待确认",
     "outcome.not_saved": "未保存历史点",
-    "outcome.preparing": "准备中"
+    "outcome.preparing": "准备中",
+    "title.auto_auth_fuse_locked": "🔒 解锁伴侣已熔断锁定: ${device_name}",
+    "body.auto_auth_fuse_locked": "设备 ${device_name} 的解锁伴侣连续 2 次触发未获确认，已永久熔断锁定以保护手机。请确认锁屏密码未更改并排查信任提示，长按硬件 BOOT 键 3 秒后前往“设置 → 解锁伴侣”重新检测。",
+    "title.auto_auth_unconfirmed": "⚠️ 自动授权未确认: ${device_name}",
+    "body.auto_auth_unconfirmed": "设备 ${device_name} 的解锁伴侣已发送授权，但未检测到备份进入传输。服务端已暂停自动派发 6 小时，请检查锁屏密码是否更改或是否弹出“信任此电脑”。",
+    "title.auto_auth_confirm_failed": "⚠️ 解锁伴侣回执未送达: ${device_name}",
+    "body.auto_auth_confirm_failed": "设备 ${device_name} 的备份已完成，但向解锁伴侣发送确认回执失败，硬件熔断计数可能尚未清零。服务端已暂停自动派发 6 小时，请检查伴侣在线状态并在“设置 → 解锁伴侣”重新检测。"
   },
   "en": {
     "title.backup_start": "✅ Backup started",
@@ -147,6 +153,12 @@
     "body.backup_final_failed": "Device ${device_name}\nBackup execution: ${execution_result}\nBackup check: ${check_result}\nHistory saving: ${history_result}\nReason: ${reason}",
     "outcome.pending": "pending review",
     "outcome.not_saved": "no history point saved",
-    "outcome.preparing": "preparing"
+    "outcome.preparing": "preparing",
+    "title.auto_auth_fuse_locked": "🔒 Unlock Companion fuse locked: ${device_name}",
+    "body.auto_auth_fuse_locked": "The Unlock Companion for ${device_name} latched after 2 unconfirmed attempts to protect your iPhone. Verify your passcode and any Trust prompt, hold the physical BOOT button for 3 seconds, then run a check in Settings -> Unlock Companion.",
+    "title.auto_auth_unconfirmed": "⚠️ Auto-authorization unconfirmed: ${device_name}",
+    "body.auto_auth_unconfirmed": "The Unlock Companion sent an unlock attempt for ${device_name}, but backup transfer never started. Automatic unlock is paused for 6 hours; check whether the passcode changed or a Trust prompt is waiting.",
+    "title.auto_auth_confirm_failed": "⚠️ Unlock Companion confirmation failed: ${device_name}",
+    "body.auto_auth_confirm_failed": "Backup completed for ${device_name}, but the confirmation callback to its Unlock Companion failed, so the hardware fuse counter may still be incremented. Automatic unlock is paused for 6 hours; verify companion connectivity in Settings -> Unlock Companion."
   }
 }

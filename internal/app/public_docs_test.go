@@ -83,6 +83,7 @@ func TestPublicDocsAreBilingualAndOperational(t *testing.T) {
 		}
 	}
 	pairs = append(pairs,
+		[2]string{"docs/AUTO_AUTH_PROTOCOL.md", "docs/AUTO_AUTH_PROTOCOL.zh-CN.md"},
 		[2]string{"docs/DEVELOPMENT.md", "docs/DEVELOPMENT.zh-CN.md"},
 		[2]string{"docs/NOTIFICATION_README.en.md", "docs/NOTIFICATION_README.md"},
 		[2]string{"docs/WEBHOOK_GUIDE.en.md", "docs/WEBHOOK_GUIDE.md"},
@@ -279,6 +280,7 @@ func TestPublicDocsLocalLinksExist(t *testing.T) {
 	}
 	paths = append(paths, publicManualFiles(t)...)
 	paths = append(paths,
+		"docs/AUTO_AUTH_PROTOCOL.md", "docs/AUTO_AUTH_PROTOCOL.zh-CN.md",
 		"docs/DEVELOPMENT.md", "docs/DEVELOPMENT.zh-CN.md",
 		"docs/NOTIFICATION_README.md", "docs/NOTIFICATION_README.en.md",
 		"docs/WEBHOOK_GUIDE.md", "docs/WEBHOOK_GUIDE.en.md",
@@ -407,7 +409,7 @@ func TestPublicDocsContainNoReleasePlaceholders(t *testing.T) {
 func TestPublicPagesUseInjectedSourceIdentity(t *testing.T) {
 	for _, path := range []string{
 		"templates/index.html", "templates/login.html", "templates/notifications.html", "templates/onboarding.html",
-		"templates/shortcuts.html", "templates/hook_confirm.html",
+		"templates/shortcuts.html", "templates/auto_auth.html", "templates/hook_confirm.html",
 	} {
 		data, err := templateFS.ReadFile(path)
 		if err != nil {
@@ -448,7 +450,7 @@ func TestPublicRuntimeSecretsAreIgnored(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(readRepoFile(t, ".gitignore")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	privatePaths := []string{"configs/backup-index/v1/example/current.json", ".env", ".env.local", "data/configs/admin_password", "data/backups/example", "configs/admin_password", "configs/secret_key", "configs/auth_credentials.json", "configs/trusted_devices.json", "configs/csrf_secret.json", "configs/secrets.enc", "configs/.admin_password-example", "configs/.secret_key-example", "configs/.auth_credentials.json-example", "configs/.trusted_devices.json-example", "configs/.csrf_secret.json-example", "configs/.secrets.enc-example"}
+	privatePaths := []string{"configs/backup-index/v1/example/current.json", ".env", ".env.local", "data/configs/admin_password", "data/backups/example", "configs/admin_password", "configs/secret_key", "configs/auth_credentials.json", "configs/trusted_devices.json", "configs/csrf_secret.json", "configs/secrets.enc", "configs/auto_auth_configs.json", "configs/.admin_password-example", "configs/.secret_key-example", "configs/.auth_credentials.json-example", "configs/.trusted_devices.json-example", "configs/.csrf_secret.json-example", "configs/.secrets.enc-example", "configs/.auto_auth_configs.json-example"}
 	for _, path := range privatePaths {
 		cmd := exec.Command("git", "-c", "core.excludesfile=/dev/null", "check-ignore", "--no-index", "-q", "--", path)
 		cmd.Dir = root

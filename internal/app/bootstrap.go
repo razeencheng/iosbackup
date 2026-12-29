@@ -125,6 +125,10 @@ func run(ctx context.Context, cfg runtimeConfig) error {
 		return err
 	}
 	app.notificationConfigStore = newNotificationConfigStore(paths.NotificationConfigFile, app.secretStore)
+	app.autoAuth = newAutoAuthManager(paths.AutoAuthConfigFile, app.secretStore, cfg.EffectiveAutoAuthAllowCIDRs(), app.nowTime)
+	if err := app.autoAuth.load(); err != nil {
+		log.Printf("event=autoauth.load_failed error=%v", err)
+	}
 
 	// 初始化通知管理器
 	notificationManager, err := initNotificationManagerFromStore(app.notificationConfigStore, cfg.WebhookAllowCIDRs, app.nowTime)

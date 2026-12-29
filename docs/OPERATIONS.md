@@ -22,6 +22,7 @@ Before enabling a schedule, **complete one USB backup on a non-critical device**
 | [Historical restore points and complete export](manual/backup-history.md) | Default 2-backup retention for new devices, pinning, checks, full export, enable/disable behavior and storage costs |
 | [Configure and verify notifications](manual/notifications.md) | Save rules, check test delivery and observe a real event |
 | [Trigger a backup from iPhone Shortcuts](manual/shortcuts.md) | Create a tokenised URL and start a backup from a shortcut |
+| [Configure Unlock Companion for overnight backups](manual/unlock-companion.md) | Bind a LAN Bluetooth companion without storing your passcode on the server |
 | [Manage devices and storage](manual/device-storage.md) | Remove and re-add devices, check capacity and protect copies |
 | [Restore device data: overview and preparation](manual/restore.md) | Protect the backup and check Finder / Apple Devices prerequisites and validation gaps |
 | [Back up, migrate and recover the instance](manual/instance-recovery.md) | Protect the key, configuration, pairing records and backup sets together |

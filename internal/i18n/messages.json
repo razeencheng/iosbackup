@@ -216,7 +216,21 @@
     "api.hook_unavailable": "The secret store is unavailable, so trigger URLs cannot be created or used.",
     "api.hook_enabled": "Trigger URL is ready.",
     "api.hook_disabled": "Trigger URL disabled.",
-    "api.hook_rotated": "Trigger URL regenerated."
+    "api.hook_rotated": "Trigger URL regenerated.",
+    "api.auto_auth_unavailable": "The secret store is unavailable, so Unlock Companion secrets cannot be saved.",
+    "api.auto_auth_not_configured": "Unlock Companion is not configured for this device.",
+    "api.auto_auth_invalid_bundle": "The pairing config is invalid. Check the pasted JSON and retry.",
+    "api.auto_auth_forbidden_secret": "Rejected: do not paste a passcode or hardware key share into this server.",
+    "api.auto_auth_device_mismatch": "This pairing config was generated for a different device.",
+    "api.auto_auth_risk_ack_required": "Please confirm the safety notice before binding.",
+    "api.auto_auth_endpoint_disallowed": "The companion endpoint is blocked by network policy. Check HTTPS or IOSBK_AUTOAUTH_ALLOW_CIDRS.",
+    "api.auto_auth_spki_invalid": "The TLS certificate fingerprint (spki_sha256) is invalid.",
+    "api.auto_auth_save_failed": "Failed to save Unlock Companion configuration.",
+    "api.auto_auth_bound": "Unlock Companion bound and ready.",
+    "api.auto_auth_updated": "Unlock Companion settings saved.",
+    "api.auto_auth_cooldown_cleared": "Server cooldown cleared.",
+    "api.auto_auth_revoked": "Unlock Companion removed and server secrets wiped.",
+    "api.auto_auth_probe_failed": "Could not reach the Unlock Companion. Check power, Wi-Fi, and network allowlist."
   },
   "zh-CN": {
     "api.operation_failed": "操作未能完成，请重试或查看服务日志。",
@@ -435,6 +449,20 @@
     "api.hook_unavailable": "密钥库不可用，无法创建或使用触发链接。",
     "api.hook_enabled": "触发链接已就绪。",
     "api.hook_disabled": "触发链接已停用。",
-    "api.hook_rotated": "触发链接已重新生成。"
+    "api.hook_rotated": "触发链接已重新生成。",
+    "api.auto_auth_unavailable": "密钥库不可用，无法安全保存解锁伴侣分片密钥。",
+    "api.auto_auth_not_configured": "当前设备尚未绑定解锁伴侣。",
+    "api.auto_auth_invalid_bundle": "配对配置格式或字段无效，请完整粘贴配网工具导出的 JSON。",
+    "api.auto_auth_forbidden_secret": "已拒绝：请勿将锁屏密码或硬件端私钥粘贴到服务端。",
+    "api.auto_auth_device_mismatch": "这份配对配置不是给当前设备生成的，请核对设备码。",
+    "api.auto_auth_risk_ack_required": "绑定前请先勾选安全风险确认。",
+    "api.auto_auth_endpoint_disallowed": "伴侣地址被网络策略拦截，请检查 HTTPS 配置或 IOSBK_AUTOAUTH_ALLOW_CIDRS 白名单。",
+    "api.auto_auth_spki_invalid": "TLS 证书指纹（spki_sha256）格式无效。",
+    "api.auto_auth_save_failed": "保存解锁伴侣配置失败，请检查配置目录权限。",
+    "api.auto_auth_bound": "解锁伴侣已绑定并就绪。",
+    "api.auto_auth_updated": "解锁伴侣设置已保存。",
+    "api.auto_auth_cooldown_cleared": "服务端冷却暂停已解除。",
+    "api.auto_auth_revoked": "已解除绑定并清除服务端分片密钥。",
+    "api.auto_auth_probe_failed": "无法连接解锁伴侣，请检查供电、Wi-Fi 及允许访问网段。"
   }
 }

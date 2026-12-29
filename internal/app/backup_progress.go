@@ -38,6 +38,9 @@ type backupProgress struct {
 // 避免通过状态接口暴露照片、应用或其他私有目录名称。
 type backupProgressUpdate struct {
 	NativeTransfer     bool
+	TransferObserved   bool
+	LeftWaitingAuth    bool
+	Terminal           bool
 	ReceiveRate        int64
 	LastActivityAt     time.Time
 	Phase              string

@@ -313,6 +313,7 @@ func TestNewPathsDerivesAllWritablePaths(t *testing.T) {
 		BackupConfigLastGoodFile: "/srv/config/backup_configs.json.last-good",
 		SLAAlertsFile:            "/srv/config/sla_alerts.json",
 		NotificationConfigFile:   "/srv/config/notification_configs.json",
+		AutoAuthConfigFile:       "/srv/config/auto_auth_configs.json",
 		SecretsFile:              "/srv/config/secrets.enc",
 		AuthCredentialsFile:      "/srv/config/auth_credentials.json",
 		AdminPasswordFile:        "/srv/config/admin_password",
@@ -540,6 +541,52 @@ func TestExplicitSecretFileWhitespaceIsNotUnset(t *testing.T) {
 				t.Fatalf("只有空串视为未设置: %v", err)
 			}
 		})
+	}
+}
+
+func TestLoadAutoAuthAllowCIDRsAndWebhookFallback(t *testing.T) {
+	// Default: no auto-auth CIDR falls back to webhook CIDR if set, else nil.
+	def, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_WEBHOOK_ALLOW_CIDRS": "192.168.10.0/24",
+	}))
+	if err != nil {
+		t.Fatalf("load webhook fallback: %v", err)
+	}
+	wantFallback := []netip.Prefix{mustPrefix("192.168.10.0/24")}
+	if !reflect.DeepEqual(def.EffectiveAutoAuthAllowCIDRs(), wantFallback) {
+		t.Fatalf("EffectiveAutoAuthAllowCIDRs = %v, want %v", def.EffectiveAutoAuthAllowCIDRs(), wantFallback)
+	}
+
+	// Explicit IOSBK_AUTOAUTH_ALLOW_CIDRS overrides webhook CIDRs.
+	explicit, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_WEBHOOK_ALLOW_CIDRS":  "192.168.10.0/24",
+		"IOSBK_AUTOAUTH_ALLOW_CIDRS": "10.20.30.42/32,100.64.0.0/16",
+	}))
+	if err != nil {
+		t.Fatalf("load explicit autoauth CIDRs: %v", err)
+	}
+	wantExplicit := []netip.Prefix{mustPrefix("10.20.30.42/32"), mustPrefix("100.64.0.0/16")}
+	if !reflect.DeepEqual(explicit.EffectiveAutoAuthAllowCIDRs(), wantExplicit) {
+		t.Fatalf("EffectiveAutoAuthAllowCIDRs = %v, want %v", explicit.EffectiveAutoAuthAllowCIDRs(), wantExplicit)
+	}
+
+	// IPv4-mapped IPv6 private prefix is normalized to IPv4 so it matches unmapped dials.
+	mapped, err := config.Load(mapEnv(map[string]string{
+		"IOSBK_AUTOAUTH_ALLOW_CIDRS": "::ffff:192.168.50.0/120",
+	}))
+	if err != nil {
+		t.Fatalf("load mapped prefix: %v", err)
+	}
+	wantMapped := []netip.Prefix{mustPrefix("192.168.50.0/24")}
+	if !reflect.DeepEqual(mapped.EffectiveAutoAuthAllowCIDRs(), wantMapped) {
+		t.Fatalf("mapped CIDR = %v, want %v", mapped.EffectiveAutoAuthAllowCIDRs(), wantMapped)
+	}
+
+	// Non-private or supernet CIDRs are rejected.
+	for _, bad := range []string{"127.0.0.1/32", "8.8.8.0/24", "10.0.0.0/1", "192.168.1.1"} {
+		if _, err := config.Load(mapEnv(map[string]string{"IOSBK_AUTOAUTH_ALLOW_CIDRS": bad})); err == nil {
+			t.Fatalf("expected error for invalid IOSBK_AUTOAUTH_ALLOW_CIDRS=%q", bad)
+		}
 	}
 }
 

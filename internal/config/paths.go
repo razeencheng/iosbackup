@@ -16,6 +16,7 @@ type Paths struct {
 	BackupConfigLastGoodFile string
 	SLAAlertsFile            string
 	NotificationConfigFile   string
+	AutoAuthConfigFile       string
 	SecretsFile              string
 	AuthCredentialsFile      string
 	AdminPasswordFile        string
@@ -39,6 +40,7 @@ func NewPaths(cfg Runtime) Paths {
 		BackupConfigLastGoodFile: filepath.Join(cfg.ConfigsRoot, "backup_configs.json.last-good"),
 		SLAAlertsFile:            filepath.Join(cfg.ConfigsRoot, "sla_alerts.json"),
 		NotificationConfigFile:   filepath.Join(cfg.ConfigsRoot, "notification_configs.json"),
+		AutoAuthConfigFile:       filepath.Join(cfg.ConfigsRoot, "auto_auth_configs.json"),
 		SecretsFile:              filepath.Join(cfg.ConfigsRoot, "secrets.enc"),
 		AuthCredentialsFile:      filepath.Join(cfg.ConfigsRoot, "auth_credentials.json"),
 		AdminPasswordFile:        filepath.Join(cfg.ConfigsRoot, "admin_password"),

@@ -83,6 +83,7 @@ func TestStartupPreflightAuditsAllPersistentFilesAndNeverOverwrites(t *testing.T
 		{name: "backup_configs_last_good", relPath: "backup_configs.json.last-good"},
 		{name: "sla_alerts", relPath: "sla_alerts.json"},
 		{name: "notification_configs", relPath: "notification_configs.json"},
+		{name: "auto_auth_configs", relPath: "auto_auth_configs.json"},
 		{name: "admin_password", relPath: "admin_password"},
 		{name: "secret_key", relPath: "secret_key"},
 		{name: "secrets_enc", relPath: "secrets.enc"},

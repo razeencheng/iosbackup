@@ -23,6 +23,7 @@ type backupJob struct {
 	startedAt                         time.Time
 	id, udid                          string
 	automatic                         bool
+	source                            string
 	connEpoch                         uint64
 	connEpochSet                      bool
 	ctx                               context.Context
@@ -35,6 +36,19 @@ type backupJob struct {
 	failureDiag                       *backupFailureDiagnostic
 	resultSet, finished, stopAccepted bool
 	commandFinished                   bool
+}
+
+func (job *backupJob) triggerSource() string {
+	if job == nil {
+		return "manual"
+	}
+	if job.source != "" {
+		return job.source
+	}
+	if job.automatic {
+		return "automatic"
+	}
+	return "manual"
 }
 
 // 停止风险取自任务接收时的配置快照，不读取随后编辑的设备设置。
@@ -287,7 +301,7 @@ func (app *application) beginBackupJobWithOptions(udid, connection, sessionID st
 	app.sealingWorkers.Add(1)
 	var workerDoneOnce sync.Once
 	workerDone := func() { workerDoneOnce.Do(app.sealingWorkers.Done) }
-	job := &backupJob{request: request, startedAt: app.nowTime(), id: sessionID, udid: udid, automatic: automatic, connEpoch: connEpoch, connEpochSet: true, ctx: ctx, cancel: cancel, device: d, config: cfg, release: release, workerDone: workerDone}
+	job := &backupJob{request: request, startedAt: app.nowTime(), id: sessionID, udid: udid, automatic: automatic, source: source, connEpoch: connEpoch, connEpochSet: true, ctx: ctx, cancel: cancel, device: d, config: cfg, release: release, workerDone: workerDone}
 	if hold := app.backupHoldUnsafe(udid); opts.resumeHold && hold.Held {
 		job.resumeHoldVersion = hold.Version
 	}
