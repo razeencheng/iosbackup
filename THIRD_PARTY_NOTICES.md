@@ -79,7 +79,7 @@ iOS Backup 的 Go 应用本身仅使用 Go 标准库，源码采用 `AGPL-3.0-on
 
 - **Debian bookworm** build tools (apt packages): `build-essential`, `pkg-config`, `git`, `autoconf`, `automake`, `libtool-bin`, `cmake`, `patch`
 - **Rust** toolchain: rust:bookworm 镜像；netmuxd 的 Cargo 依赖由锁定的上游 commit 决定，包级许可证表达式记录在 `third_party/netmuxd-cargo-licenses.tsv`
-- **Go** toolchain: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 (linux/amd64, linux/arm64/v8)
+- **Go** toolchain: golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa (linux/amd64, linux/arm64/v8)
 
 ## Verification and updates
 
