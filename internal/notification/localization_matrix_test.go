@@ -123,6 +123,14 @@ func TestNotificationChannelLanguageMatrix(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					for header, want := range map[string]string{"From": config.From, "To": config.To} {
+						if got := parsed.Header.Get(header); got != want {
+							t.Errorf("email header %s=%q, want %q", header, got, want)
+						}
+					}
+					if sent, err := parsed.Header.Date(); err != nil || time.Since(sent).Abs() > time.Minute {
+						t.Errorf("email header Date=%q err=%v, want the sending time", parsed.Header.Get("Date"), err)
+					}
 					gotSubject, err := new(mime.WordDecoder).DecodeHeader(parsed.Header.Get("Subject"))
 					if err != nil {
 						t.Fatal(err)

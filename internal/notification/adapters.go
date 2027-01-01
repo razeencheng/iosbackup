@@ -173,7 +173,8 @@ func (notifier *EmailNotifier) Send(message *Message) error {
 		copyFor(message.Locale, "label.type"), message.Type,
 		copyFor(message.Locale, "label.level"), message.Level,
 		copyFor(message.Locale, "label.time"), message.Timestamp.Format(time.RFC3339), message.Content)
-	mailMessage := fmt.Sprintf("To: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s", notifier.config.To, subject, body)
+	// RFC 5322 3.6：Date 与 From 是必填首部，严格的 SMTP 服务器（如 QQ 邮箱）会拒收缺少 From 的邮件。
+	mailMessage := fmt.Sprintf("Date: %s\r\nFrom: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s", time.Now().Format(time.RFC1123Z), notifier.config.From, notifier.config.To, subject, body)
 	address := fmt.Sprintf("%s:%d", notifier.config.SMTPHost, notifier.config.SMTPPort)
 	if err := notifier.sendSMTP(address, []byte(mailMessage)); err != nil {
 		return fmt.Errorf("send email: %v", err)
